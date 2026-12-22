@@ -538,11 +538,17 @@ class CuaTestCase(unittest.TestCase):
     def invocations(self) -> list[dict]:
         if not self.log_file.is_file():
             return []
-        return [
-            json.loads(line)
-            for line in self.log_file.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        entries = []
+        for line in self.log_file.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                entries.append(json.loads(line))
+            except json.JSONDecodeError as error:
+                raise AssertionError(
+                    f"invalid JSONL line {line!r} in {self.log_file}"
+                ) from error
+        return entries
 
     def cli_calls(self) -> list[dict]:
         return [item for item in self.invocations() if item.get("kind") == "cli"]
