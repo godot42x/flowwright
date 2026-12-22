@@ -67,6 +67,9 @@ def socket_value(args):
 
 def marker_path(args):
     sock = socket_value(args)
+    if sock and os.name == "nt" and sock.startswith("\\\\.\\pipe\\"):
+        name = sock.rsplit("\\", 1)[-1]
+        return os.path.join(os.path.dirname(state_path), name + ".running")
     return (sock + ".running") if sock else (state_path + ".default.running")
 
 
