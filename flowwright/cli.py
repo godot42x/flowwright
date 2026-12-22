@@ -1051,7 +1051,7 @@ def build_parser() -> argparse.ArgumentParser:
     otel_check.add_argument("path", metavar="FILE")
     otel_check.set_defaults(func=_cmd_otel_check)
 
-    console = subparsers.add_parser("console", help="Serve the read-only workspace console.")
+    console = subparsers.add_parser("console", help="Serve the local workspace console and execution queue.")
     console.add_argument("--workspace", required=True, metavar="FILE")
     console.add_argument("--host", default="127.0.0.1", help="Bind address (default: loopback).")
     console.add_argument("--port", type=int, default=0, help="Port; 0 picks a free one.")

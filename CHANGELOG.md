@@ -3,6 +3,25 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
+## [Unreleased]
+
+### Added
+
+- Console Run view: preview every Flow, select runnable Flows by hand, approve destructive
+  Actions explicitly, and start one serial batch. `POST /api/executions` enqueues the
+  selected Flow ids, `GET /api/executions` / `GET /api/executions/<id>` expose item
+  states, timings, evidence run names and redacted errors, and
+  `POST /api/executions/<id>/cancel` stops the active child and cancels pending items.
+  Execution shells out to the `flowwright run` CLI child process per Flow, stays
+  loopback-only with JSON content-type/bounded bodies, and requires `artifact_root`.
+
+### Fixed
+
+- Standalone CI installs the core runtime dependency, resolves the local Playwright extra
+  path explicitly, and keeps Windows test fixtures portable (POSIX catalog paths, raw
+  newlines for file writes, named-pipe markers for the fake CUA daemon, and a cross-process
+  lock for concurrent JSONL invocation logs).
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

@@ -647,7 +647,7 @@ environment to each cell. Suite lifecycle policies (`setup`, `teardown`, `skip`,
 filtered suite; filters apply before axes expansion); `catalog` and `coverage` derive
 their flow rows and coverage from the filtered Flows so displayed rows and coverage
 agree. `catalog` also lists workspace suites with selected Flows, lifecycle Flows and
-modifiers; the read-only console exposes `/api/suites`, shows suite/tag/requirement pills
+modifiers; the console exposes `/api/suites`, shows suite/tag/requirement pills
 and metadata in flow detail, filters flow search on them, and summarizes declared suites
 on its overview.
 
@@ -670,15 +670,28 @@ artifact paths; HTML is a self-contained escaped page. GitHub annotations emit `
 for failures/errors and `::warning` for flaky passes, with `%`, newlines, `:` and `,`
 escaped. All report output passes through the workspace redactor.
 
-## Console (Step 6)
+## Console
 
-`flowwright console` serves a read-only single-page workbench from the standard library:
-Flows and their static graph, the Action snapshot, and every evidence run under
-`artifact_root` (manifest/outcome, trace events, screenshots and other files). It binds
-loopback by default, accepts GET only, and refuses paths outside a run directory. There is
-no editing, no Flow execution and no project-code import; the page reads the same
-workspace and snapshot the static tools use. No Node or CDN is involved; the console
-server itself uses only the standard library (Flow YAML decoding uses PyYAML).
+`flowwright console` serves a local single-page workbench from the standard library:
+Flows and their static graph, the Action snapshot, every evidence run under
+`artifact_root` (manifest/outcome, trace events, screenshots and other files), and a
+human-triggered execution view. It binds loopback by default and refuses paths outside a
+run directory. No Node or CDN is involved; the console server itself uses only the
+standard library (Flow YAML decoding uses PyYAML).
+
+The Run view previews every Flow and lets a person select runnable Flows, explicitly
+approve destructive Actions, and start a serial batch. `POST /api/executions` with
+`Content-Type: application/json` and `{"flows": [...], "approvals": [...]}` validates the
+request against the workspace inventory and enqueues one batch; only one batch runs at a
+time. The console process never imports project provider modules: each Flow runs through
+the `flowwright run` CLI child process (the stable JSON/CLI seam), writes normal evidence
+under `artifact_root`, and reports progress through `GET /api/executions` and
+`GET /api/executions/<id>` (`pending`/`running`/`passed`/`failed`/`error`/`cancelled`
+items, timings, run names and errors). `POST /api/executions/<id>/cancel` stops the
+running child and cancels pending items. Mutating endpoints require a loopback client,
+an `application/json` content type, bounded JSON bodies, and explicit approvals for every
+destructive Action used by the selected Flows; execution is unavailable when the
+workspace has no `artifact_root`. There is still no Flow editing.
 
 A run detail also exposes a recording when one is stored in the run directory or named by
 the manifest inside the workspace, and OTel spans either from an OTel JSON artifact or
@@ -777,7 +790,7 @@ flowwright/
   cli.py          fmt / lint / hook-step-descriptions / actions / snapshot / catalog /
                   coverage / graph / run / replay / matrix / suite / report /
                   adapter-template / otel-check / console
-  console.py      read-only HTTP server and JSON views
+  console.py      HTTP server, JSON views and serial execution queue
   console_assets/ index.html, app.css, app.js (no external assets)
   recording.py    Action-stream recorder, no-engine replayer, outcome checks
   faults.py       deterministic per-Action fault registry
@@ -838,13 +851,12 @@ rejects raw `start_new_session`, `creationflags`, `os.killpg`,
 the extensions package; `scripts/check_boundary.py` limits core imports to the standard
 library, PyYAML and `flowwright` itself. Both gates ship mutation `--self-test`s.
 
-Verified on darwin/arm64: 316 core tests and 54 extension tests (two optional live tests
+Verified on darwin/arm64: 320 core tests and 54 extension tests (two optional live tests
 skipped without Playwright or `cua-driver`; the live read-only check-permissions/
 list-apps/list-windows/screen-size smoke ran against local cua-driver 0.21.0 using a
-private daemon socket, and left no daemon running) run in roughly 7s and 5s respectively;
-the non-live suites are repeat-stable across consecutive runs. Linux
-and Windows branches are unit-tested with mocked platform switches/taskkill and are
-exercised by the packaged CI workflow; this checkout has no real Linux or Windows runner.
+private daemon socket, and left no daemon running) run in roughly 11s and 5s respectively;
+the non-live suites are repeat-stable across consecutive runs. Linux, Windows and macOS
+branches are exercised by the packaged CI workflow on hosted runners.
 `tests/test_stability.py` guards repeated-run trace determinism, a 400-step Flow scale run
 and parallel session cleanup; real-app stability stays with `flowwright matrix --repeat`,
 replay and smoke Flow entries.

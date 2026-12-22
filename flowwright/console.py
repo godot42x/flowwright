@@ -1,17 +1,27 @@
-"""The read-only Flowwright console: one local HTTP server with no web framework.
+"""The local Flowwright console: one HTTP server with no web framework.
 
-The console is a viewer, not a control plane. It serves a small HTML/CSS/JS application
-plus JSON derived from the workspace: Flows, the static graph, the Action catalog, and
-the evidence runs under `artifact_root`. Every endpoint is a GET; there is no editing,
-no Flow execution, and no project code import.
+The console serves a small HTML/CSS/JS workbench plus JSON derived from the workspace:
+Flows, static graphs, the Action catalog and evidence runs under `artifact_root`. It can
+also submit human-triggered Flow runs through the `flowwright run` CLI seam; the server
+keeps one serial execution queue, answers execution state over JSON, and never imports
+project provider modules into the console process itself.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import ipaddress
 import json
 import mimetypes
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
 import webbrowser
+from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -21,12 +31,16 @@ from .catalog import build_graph, build_inventory, load_flow
 from .errors import InputError
 from .matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA
 from .otel import build_document, validate as validate_otel
+from .process_control import new_process_group_kwargs, terminate_process_tree
 from .suite import SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA
 from .trace import TraceEvent
 from .workspace import Workspace, load_workspace
 
 ASSETS = Path(__file__).with_name("console_assets")
 INDEX = ASSETS / "index.html"
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+_MAX_BODY_BYTES = 64 * 1024
+_MAX_RECENT_EXECUTIONS = 20
 _CONTENT_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".html": "text/html; charset=utf-8",
@@ -88,14 +102,343 @@ def _read_trace(path: Path) -> list[Any]:
     return events
 
 
+def _execution_environment() -> dict[str, str]:
+    environment = dict(os.environ)
+    existing = environment.get("PYTHONPATH")
+    environment["PYTHONPATH"] = str(PACKAGE_ROOT) + (
+        os.pathsep + existing if existing else ""
+    )
+    return environment
+
+
+def _tail(text: str, limit: int = 2000) -> str:
+    stripped = text.strip()
+    return stripped[-limit:] if len(stripped) > limit else stripped
+
+
+class ConsoleExecutor:
+    """One serial queue of `flowwright run` child processes for the console."""
+
+    def __init__(self, workspace: Workspace, flows: Mapping[str, Mapping[str, Any]]) -> None:
+        if workspace.path is None:
+            raise ValueError("console execution requires a workspace loaded from a file")
+        if workspace.artifact_root is None:
+            raise ValueError("console execution requires a workspace artifact_root")
+        self.workspace = workspace
+        self.flows = flows
+        self._lock = threading.Lock()
+        self._jobs: list[dict[str, Any]] = []
+        self._active_id: str | None = None
+        self._cancel: threading.Event | None = None
+        self._thread: threading.Thread | None = None
+        self._closing = False
+
+    def _find_locked(self, job_id: str) -> dict[str, Any]:
+        for job in self._jobs:
+            if job["id"] == job_id:
+                return job
+        raise ConsoleError(404, f"unknown execution: {job_id}")
+
+    def _snapshot_locked(self, job: Mapping[str, Any]) -> dict[str, Any]:
+        now = time.time()
+        items = []
+        counts = {
+            "pending": 0,
+            "running": 0,
+            "passed": 0,
+            "failed": 0,
+            "error": 0,
+            "cancelled": 0,
+        }
+        for item in job["items"]:
+            status = str(item["status"])
+            counts[status] = counts.get(status, 0) + 1
+            started = item.get("started")
+            finished = item.get("finished")
+            duration_s = None
+            if started is not None:
+                duration_s = round(max(0.0, (finished if finished is not None else now) - started), 3)
+            items.append({
+                "flow_id": item["flow_id"],
+                "status": status,
+                "exit_code": item.get("exit_code"),
+                "started": started,
+                "finished": finished,
+                "duration_s": duration_s,
+                "run_name": item.get("run_name"),
+                "error": item.get("error"),
+                "error_category": item.get("error_category"),
+            })
+        started = job.get("started")
+        finished = job.get("finished")
+        duration_s = None
+        if started is not None:
+            duration_s = round(max(0.0, (finished if finished is not None else now) - started), 3)
+        return {
+            "id": job["id"],
+            "status": job["status"],
+            "created": job["created"],
+            "started": started,
+            "finished": finished,
+            "duration_s": duration_s,
+            "flows": list(job["flows"]),
+            "approvals": list(job["approvals"]),
+            "totals": counts,
+            "items": items,
+        }
+
+    def submit(self, flow_ids: Sequence[str], approvals: Sequence[str]) -> dict[str, Any]:
+        with self._lock:
+            if self._closing:
+                raise ConsoleError(503, "console is shutting down")
+            if self._active_id is not None:
+                raise ConsoleError(409, f"execution {self._active_id} is already running")
+            job_id = uuid.uuid4().hex[:12]
+            now = time.time()
+            job = {
+                "id": job_id,
+                "status": "running",
+                "created": now,
+                "started": now,
+                "finished": None,
+                "flows": list(flow_ids),
+                "approvals": list(approvals),
+                "items": [
+                    {
+                        "flow_id": flow_id,
+                        "status": "pending",
+                        "exit_code": None,
+                        "started": None,
+                        "finished": None,
+                        "run_name": None,
+                        "error": None,
+                        "error_category": None,
+                    }
+                    for flow_id in flow_ids
+                ],
+            }
+            self._jobs.insert(0, job)
+            self._jobs = self._jobs[:_MAX_RECENT_EXECUTIONS]
+            cancel = threading.Event()
+            self._active_id = job_id
+            self._cancel = cancel
+            self._thread = threading.Thread(
+                target=self._run_job,
+                args=(job, list(approvals), cancel),
+                name=f"flowwright-console-{job_id}",
+                daemon=True,
+            )
+            self._thread.start()
+            return self._snapshot_locked(job)
+
+    def _update_item(self, job: dict[str, Any], index: int, **fields: Any) -> None:
+        with self._lock:
+            job["items"][index].update(fields)
+
+    def _run_job(
+        self,
+        job: dict[str, Any],
+        approvals: list[str],
+        cancel: threading.Event,
+    ) -> None:
+        cancelled = False
+        try:
+            for index, item in enumerate(job["items"]):
+                if cancel.is_set():
+                    self._update_item(
+                        job, index, status="cancelled", finished=time.time()
+                    )
+                    cancelled = True
+                    continue
+                self._update_item(job, index, status="running", started=time.time())
+                try:
+                    outcome = self._run_flow(str(item["flow_id"]), approvals, cancel)
+                except Exception as error:  # one failed Flow must not stop the batch
+                    outcome = {
+                        "status": "error",
+                        "exit_code": None,
+                        "run_name": None,
+                        "error": f"{type(error).__name__}: {error}",
+                        "error_category": "infrastructure",
+                    }
+                if outcome.get("status") == "cancelled":
+                    cancelled = True
+                outcome.setdefault("finished", time.time())
+                self._update_item(job, index, **outcome)
+        finally:
+            with self._lock:
+                job["status"] = "cancelled" if cancelled else "completed"
+                job["finished"] = time.time()
+                if self._active_id == job["id"]:
+                    self._active_id = None
+                    self._cancel = None
+                    self._thread = None
+
+    def _run_flow(
+        self,
+        flow_id: str,
+        approvals: Sequence[str],
+        cancel: threading.Event,
+    ) -> dict[str, Any]:
+        argv = [
+            sys.executable,
+            "-m",
+            "flowwright",
+            "run",
+            flow_id,
+            "--workspace",
+            str(self.workspace.path),
+            "--artifacts",
+            str(self.workspace.artifact_root),
+        ]
+        for action in approvals:
+            argv.extend(["--allow-danger", action])
+        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+            try:
+                process = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout_file,
+                    stderr=stderr_file,
+                    env=_execution_environment(),
+                    **new_process_group_kwargs(),
+                )
+            except OSError as error:
+                return {
+                    "status": "error",
+                    "exit_code": None,
+                    "run_name": None,
+                    "error": f"cannot start flowwright run: {error}",
+                    "error_category": "infrastructure",
+                }
+            cancelled = False
+            while process.poll() is None:
+                if cancel.wait(0.1):
+                    cancelled = True
+                    terminate_process_tree(process, 2.0)
+                    break
+            try:
+                process.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                terminate_process_tree(process, 2.0)
+            stdout_file.seek(0)
+            stderr_file.seek(0)
+            stdout = stdout_file.read().decode("utf-8", errors="replace")
+            stderr = stderr_file.read().decode("utf-8", errors="replace")
+        if cancelled:
+            return {
+                "status": "cancelled",
+                "exit_code": process.returncode,
+                "run_name": None,
+                "error": None,
+                "error_category": None,
+            }
+        payload: dict[str, Any] | None = None
+        text = stdout.strip()
+        if text:
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                payload = parsed
+        run_dir: Path | None = None
+        outcome: dict[str, Any] = {}
+        artifact_root = self.workspace.artifact_root
+        if payload is not None and isinstance(payload.get("artifacts"), str):
+            candidate = Path(payload["artifacts"])
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                resolved = None
+            if (
+                resolved is not None
+                and artifact_root is not None
+                and resolved.is_relative_to(artifact_root.resolve())
+                and resolved.is_dir()
+            ):
+                run_dir = resolved
+                document = _read_json(run_dir / "outcome.json")
+                if isinstance(document, dict):
+                    outcome = document
+        status = payload.get("status") if payload is not None else None
+        if status not in ("passed", "failed", "error"):
+            status = outcome.get("status")
+        if status not in ("passed", "failed", "error"):
+            status = "passed" if process.returncode == 0 else (
+                "failed" if process.returncode == 1 else "error"
+            )
+        error: str | None = None
+        candidates = [outcome.get("error")]
+        if payload is not None:
+            candidates.append(payload.get("error"))
+        for candidate_error in candidates:
+            if isinstance(candidate_error, str) and candidate_error:
+                error = candidate_error
+                break
+        if error is None and process.returncode not in (0, None) and stderr.strip():
+            error = _tail(stderr)
+        category = outcome.get("error_category")
+        return {
+            "status": status,
+            "exit_code": process.returncode,
+            "run_name": run_dir.name if run_dir is not None else None,
+            "error": error,
+            "error_category": category if isinstance(category, str) else None,
+        }
+
+    def executions(self) -> dict[str, Any]:
+        with self._lock:
+            active = (
+                self._snapshot_locked(self._find_locked(self._active_id))
+                if self._active_id is not None
+                else None
+            )
+            recent = [
+                self._snapshot_locked(job)
+                for job in self._jobs[:10]
+                if job["id"] != self._active_id
+            ]
+        return {
+            "schema": "flowwright.console.executions/v1",
+            "active": active,
+            "recent": recent,
+        }
+
+    def execution(self, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            return self._snapshot_locked(self._find_locked(job_id))
+
+    def cancel(self, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._find_locked(job_id)
+            if job["id"] != self._active_id:
+                raise ConsoleError(409, f"execution {job_id} is not running")
+            if self._cancel is not None:
+                self._cancel.set()
+            return self._snapshot_locked(job)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closing = True
+            if self._cancel is not None:
+                self._cancel.set()
+            thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=3.0)
+
+
 class ConsoleState:
-    """Derived, read-only data for one workspace."""
+    """Derived data and the serial Flow execution queue for one workspace."""
 
     def __init__(self, workspace: Workspace) -> None:
         self.workspace = workspace
         self.redactor = workspace.redactor
         self.inventory = build_inventory(workspace)
         self._flows = {row["id"]: row for row in self.inventory["flows"]}
+        self._executor: ConsoleExecutor | None = None
+        if workspace.path is not None and workspace.artifact_root is not None:
+            self._executor = ConsoleExecutor(workspace, self._flows)
 
     def _respond_json(self, document: Any, status: int = 200) -> Response:
         return _json_response(self.redactor.redact(document), status)
@@ -121,6 +464,12 @@ class ConsoleState:
             return self._respond_json(self.flow_detail(unquote(path[len("/api/flows/"):])))
         if path == "/api/actions":
             return self._respond_json(self.workspace.catalog.snapshot())
+        if path == "/api/executions":
+            return self._respond_json(self.executions())
+        if path.startswith("/api/executions/"):
+            return self._respond_json(
+                self.execution_detail(unquote(path[len("/api/executions/"):]))
+            )
         if path == "/api/runs":
             return self._respond_json(self.runs())
         if path == "/api/runs/compare":
@@ -149,6 +498,122 @@ class ConsoleState:
                 return self._respond_json(self.run_otel(unquote(rest[:-5])))
             return self._respond_json(self.run_detail(unquote(rest)))
         raise ConsoleError(404, f"not found: {path}")
+
+    def _execution_unavailable_reason(self) -> str | None:
+        if self.workspace.path is None:
+            return "workspace was not loaded from a file"
+        if self.workspace.artifact_root is None:
+            return "workspace has no artifact_root"
+        return None
+
+    def executions(self) -> dict[str, Any]:
+        if self._executor is None:
+            reason = self._execution_unavailable_reason()
+            return {
+                "schema": "flowwright.console.executions/v1",
+                "available": False,
+                "reason": reason,
+                "active": None,
+                "recent": [],
+            }
+        document = self._executor.executions()
+        document["available"] = True
+        document["reason"] = None
+        return document
+
+    def execution_detail(self, job_id: str) -> dict[str, Any]:
+        if self._executor is None:
+            raise ConsoleError(404, f"unknown execution: {job_id}")
+        return {
+            "schema": "flowwright.console.execution/v1",
+            "execution": self._executor.execution(job_id),
+        }
+
+    def start_execution(self, document: Mapping[str, Any]) -> dict[str, Any]:
+        if self._executor is None:
+            raise ConsoleError(400, self._execution_unavailable_reason() or "execution unavailable")
+        raw_flows = document.get("flows")
+        if not isinstance(raw_flows, list) or not raw_flows:
+            raise ConsoleError(400, "execution body needs a non-empty 'flows' list")
+        if len(raw_flows) > 1000:
+            raise ConsoleError(400, "too many Flows in one execution")
+        flows: list[str] = []
+        seen: set[str] = set()
+        for value in raw_flows:
+            if not isinstance(value, str) or not value:
+                raise ConsoleError(400, "each Flow id must be a non-empty string")
+            if value in seen:
+                raise ConsoleError(400, f"duplicate Flow in execution: {value}")
+            seen.add(value)
+            row = self._flows.get(value)
+            if row is None:
+                raise ConsoleError(404, f"unknown Flow: {value}")
+            if not row.get("runnable"):
+                raise ConsoleError(400, f"Flow {value!r} is reusable and cannot be run directly")
+            if not isinstance(row.get("provider"), str) or not row["provider"]:
+                raise ConsoleError(400, f"Flow {value!r} has no run.provider")
+            flows.append(value)
+        allowed: list[str] = []
+        for flow_id in flows:
+            for action in self._flows[flow_id].get("danger", []):
+                spec = self.workspace.catalog.get(action)
+                if (
+                    isinstance(spec, Mapping)
+                    and spec.get("danger") == "destructive"
+                    and action not in allowed
+                ):
+                    allowed.append(action)
+        raw_approvals = document.get("approvals", [])
+        if raw_approvals is None:
+            raw_approvals = []
+        if not isinstance(raw_approvals, list):
+            raise ConsoleError(400, "'approvals' must be a list of Action names")
+        approvals: list[str] = []
+        for value in raw_approvals:
+            if not isinstance(value, str) or not value:
+                raise ConsoleError(400, "each approval must be a non-empty Action name")
+            if value not in allowed:
+                raise ConsoleError(
+                    400,
+                    f"approval {value!r} is not a destructive Action of the selected Flows",
+                )
+            if value not in approvals:
+                approvals.append(value)
+        return self._executor.submit(flows, approvals)
+
+    def respond_post(self, path: str, body: bytes, content_type: str) -> Response:
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        if media_type != "application/json":
+            raise ConsoleError(415, "execution requests require Content-Type: application/json")
+        if path == "/api/executions":
+            try:
+                document = json.loads(body.decode("utf-8")) if body else None
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ConsoleError(400, f"invalid JSON body: {error}") from error
+            if not isinstance(document, dict):
+                raise ConsoleError(400, "execution body must be a JSON object")
+            return self._respond_json(
+                {
+                    "schema": "flowwright.console.execution/v1",
+                    "execution": self.start_execution(document),
+                },
+                202,
+            )
+        if path.startswith("/api/executions/") and path.endswith("/cancel"):
+            job_id = unquote(path[len("/api/executions/"):-len("/cancel")])
+            if not job_id or "/" in job_id:
+                raise ConsoleError(404, f"unknown execution: {job_id}")
+            if self._executor is None:
+                raise ConsoleError(409, "execution is unavailable")
+            return self._respond_json({
+                "schema": "flowwright.console.execution/v1",
+                "execution": self._executor.cancel(job_id),
+            })
+        raise ConsoleError(404, f"not found: {path}")
+
+    def close(self) -> None:
+        if self._executor is not None:
+            self._executor.close()
 
     def overview(self) -> dict[str, Any]:
         flows = self.inventory["flows"]
@@ -707,17 +1172,9 @@ class ConsoleState:
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
-    server_version = "FlowwrightConsole/1.0"
+    server_version = "FlowwrightConsole/1.1"
 
-    def do_GET(self) -> None:
-        parsed = urlsplit(self.path)
-        try:
-            response = self.server.state.respond(parsed.path, parsed.query)  # type: ignore[attr-defined]
-        except ConsoleError as error:
-            response = _error_response(error)
-        except Exception as error:  # a console bug must answer, not kill the connection
-            print(f"flowwright console: {type(error).__name__}: {error}", flush=True)
-            response = _error_response(ConsoleError(500, "internal console error"))
+    def _send(self, response: Response) -> None:
         self.send_response(response.status)
         self.send_header("Content-Type", response.content_type)
         self.send_header("Content-Length", str(len(response.body)))
@@ -725,6 +1182,54 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if response.body:
             self.wfile.write(response.body)
+
+    def _handle(self, action) -> None:
+        try:
+            response = action()
+        except ConsoleError as error:
+            response = _error_response(error)
+        except Exception as error:  # a console bug must answer, not kill the connection
+            print(f"flowwright console: {type(error).__name__}: {error}", flush=True)
+            response = _error_response(ConsoleError(500, "internal console error"))
+        self._send(response)
+
+    def _loopback_client(self) -> bool:
+        try:
+            address = ipaddress.ip_address(str(self.client_address[0]).split("%", 1)[0])
+            mapped = getattr(address, "ipv4_mapped", None)
+            if mapped is not None:
+                address = mapped
+            return address.is_loopback
+        except ValueError:
+            return False
+
+    def do_GET(self) -> None:
+        parsed = urlsplit(self.path)
+        self._handle(
+            lambda: self.server.state.respond(parsed.path, parsed.query)  # type: ignore[attr-defined]
+        )
+
+    def do_POST(self) -> None:
+        parsed = urlsplit(self.path)
+
+        def process() -> Response:
+            if not self._loopback_client():
+                raise ConsoleError(403, "execution control is loopback-only")
+            raw_length = self.headers.get("Content-Length")
+            try:
+                length = int(raw_length) if raw_length is not None else 0
+            except ValueError as error:
+                raise ConsoleError(400, "invalid Content-Length") from error
+            if length < 0:
+                raise ConsoleError(400, "invalid Content-Length")
+            if length > _MAX_BODY_BYTES:
+                raise ConsoleError(413, "request body is too large")
+            body = self.rfile.read(length) if length else b""
+            return self.server.state.respond_post(  # type: ignore[attr-defined]
+                parsed.path, body, self.headers.get("Content-Type", "")
+            )
+
+        self._handle(process)
 
     def log_message(self, _format: str, *args: Any) -> None:
         pass
@@ -736,6 +1241,12 @@ class ConsoleServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], state: ConsoleState) -> None:
         super().__init__(address, ConsoleHandler)
         self.state = state
+
+    def server_close(self) -> None:
+        state = getattr(self, "state", None)
+        if state is not None:
+            state.close()
+        super().server_close()
 
 
 def create_server(

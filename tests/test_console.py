@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -40,6 +41,29 @@ def get_json(url: str):
         return json.loads(response.read().decode("utf-8"))
 
 
+def post_json(url: str, body, content_type: str = "application/json"):
+    data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+    headers = {"Content-Type": content_type} if content_type is not None else {}
+    request = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read().decode("utf-8"))
+
+
+def wait_for_execution(base: str, timeout: float = 10.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        document = get_json(base + "/api/executions")
+        if document["active"] is None:
+            if not document["recent"]:
+                raise AssertionError("execution finished without a recent record")
+            return document["recent"][0]
+        time.sleep(0.1)
+    raise AssertionError("execution did not finish in time")
+
+
 class ConsoleTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -62,7 +86,7 @@ class ConsoleTests(unittest.TestCase):
             "schema": "flowwright.flow/v1",
             "id": "console.root",
             "title": "Console root",
-            "description": "Exercises the read-only console.",
+            "description": "Exercises the local console.",
             "suite": "engine",
             "tags": ["smoke", "ui"],
             "run": {
@@ -426,6 +450,281 @@ class ConsoleTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError, msg=path) as caught:
                     urllib.request.urlopen(base + path, timeout=5)
                 self.assertEqual(caught.exception.code, 404, path)
+
+
+class ConsoleExecutionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+    def write_workspace(
+        self,
+        flows: dict[str, dict],
+        *,
+        artifact_root: str | None = "evidence",
+        destructive_actions: list[str] | None = None,
+        redaction: dict | None = None,
+    ) -> None:
+        for name, flow in flows.items():
+            write_json(self.root / "flows" / f"{name}.flow.json", flow)
+        workspace = {"schema": "flowwright.workspace/v1", "roots": ["flows"]}
+        if artifact_root is not None:
+            workspace["artifact_root"] = artifact_root
+        if redaction is not None:
+            workspace["redaction"] = redaction
+        if destructive_actions:
+            actions = []
+            registrations = []
+            for name in destructive_actions:
+                actions.append({
+                    "name": name,
+                    "args": {"type": "object"},
+                    "result": {"type": "object"},
+                    "effects": ["mutate"],
+                    "danger": "destructive",
+                    "providers": ["fake"],
+                })
+                registrations.append(
+                    f"    registry.register({name!r}, "
+                    "lambda context, args: {'destroyed': True}, "
+                    "args_schema={'type': 'object'}, result_schema={'type': 'object'}, "
+                    "effects=('mutate',), danger='destructive')\n"
+                )
+            write_json(self.root / "actions.json", {
+                "schema": "flowwright.actions/v1",
+                "registry_version": "console-exec-1",
+                "actions": actions,
+            })
+            workspace["actions"] = [{
+                "manifest": "actions.json",
+                "path": ".",
+                "module": "test_console_actions",
+                "factory": "create_registry",
+            }]
+            (self.root / "test_console_actions.py").write_text(
+                "from flowwright.actions import ActionRegistry\n"
+                "def create_registry(options=None):\n"
+                "    registry = ActionRegistry('console-exec-1')\n"
+                + "".join(registrations)
+                + "    return registry\n",
+                encoding="utf-8",
+            )
+        write_json(self.root / "workspace.json", workspace)
+
+    def test_execution_runs_selected_flows_serially_and_preserves_failures(self):
+        self.write_workspace({
+            "run.one": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.one",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Sleep briefly before the next Flow starts",
+                    "call": "fake.sleep",
+                    "args": {"seconds": 0.15},
+                }],
+            },
+            "run.two": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.two",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Fail with an assertion without stopping the batch",
+                    "call": "fake.fail",
+                    "args": {"category": "assertion", "message": "expected console failure password=hunter2"},
+                }],
+            },
+            "run.three": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.three",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Echo after the failed Flow",
+                    "call": "fake.echo",
+                    "args": {"value": 3},
+                }],
+            },
+        }, redaction={"replacement": "***"})
+        with running(self.root / "workspace.json") as base:
+            initial = get_json(base + "/api/executions")
+            self.assertEqual(initial["schema"], "flowwright.console.executions/v1")
+            self.assertTrue(initial["available"])
+            self.assertIsNone(initial["active"])
+            self.assertEqual(initial["recent"], [])
+
+            status, payload = post_json(base + "/api/executions", {
+                "flows": ["run.one", "run.two", "run.three"],
+            })
+            self.assertEqual(status, 202)
+            job_id = payload["execution"]["id"]
+            self.assertEqual(payload["execution"]["status"], "running")
+            self.assertEqual(len(payload["execution"]["items"]), 3)
+
+            final = wait_for_execution(base)
+            self.assertEqual(final["id"], job_id)
+            self.assertEqual(final["status"], "completed")
+            self.assertEqual(final["flows"], ["run.one", "run.two", "run.three"])
+            statuses = [item["status"] for item in final["items"]]
+            self.assertEqual(statuses, ["passed", "failed", "passed"])
+            self.assertEqual(final["items"][1]["error_category"], "assertion")
+            self.assertIn("expected console failure password=***", final["items"][1]["error"])
+            self.assertNotIn("hunter2", json.dumps(final))
+            self.assertEqual(final["totals"]["passed"], 2)
+            self.assertEqual(final["totals"]["failed"], 1)
+            for item in final["items"]:
+                self.assertTrue(item["run_name"], item)
+            self.assertGreaterEqual(final["duration_s"], 0.1)
+            self.assertGreaterEqual(
+                final["items"][1]["started"], final["items"][0]["finished"]
+            )
+            self.assertGreaterEqual(
+                final["items"][2]["started"], final["items"][1]["finished"]
+            )
+
+            detail = get_json(base + f"/api/executions/{job_id}")
+            self.assertEqual(detail["schema"], "flowwright.console.execution/v1")
+            self.assertEqual(detail["execution"]["id"], job_id)
+            runs = {run["name"] for run in get_json(base + "/api/runs")["runs"]}
+            for item in final["items"]:
+                self.assertIn(item["run_name"], runs)
+            run_detail = get_json(base + f"/api/runs/{final['items'][0]['run_name']}")
+            self.assertEqual(run_detail["outcome"]["status"], "passed")
+
+    def test_execution_rejects_bad_requests_and_serializes_one_active_batch(self):
+        self.write_workspace({
+            "run.ok": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.ok",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Echo one value",
+                    "call": "fake.echo",
+                    "args": {"value": 1},
+                }],
+            },
+            "run.reusable": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.reusable",
+                "steps": [{
+                    "description": "Reusable Flow without a run block",
+                    "call": "fake.echo",
+                    "args": {"value": 2},
+                }],
+            },
+            "run.slow": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.slow",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Sleep until the batch is cancelled",
+                    "call": "fake.sleep",
+                    "args": {"seconds": 5},
+                }],
+            },
+        })
+        with running(self.root / "workspace.json") as base:
+            self.assertEqual(post_json(base + "/api/executions", {"flows": []})[0], 400)
+            self.assertEqual(post_json(base + "/api/executions", {"flows": ["missing"]})[0], 404)
+            self.assertEqual(post_json(base + "/api/executions", {"flows": ["run.reusable"]})[0], 400)
+            self.assertEqual(post_json(base + "/api/executions", {"flows": ["run.ok", "run.ok"]})[0], 400)
+            self.assertEqual(
+                post_json(base + "/api/executions", b"{", "application/json")[0], 400
+            )
+            self.assertEqual(
+                post_json(base + "/api/executions", {"flows": ["run.ok"]}, "text/plain")[0], 415
+            )
+            self.assertEqual(
+                post_json(base + "/api/executions", {
+                    "flows": ["run.ok"], "approvals": ["fake.echo"],
+                })[0],
+                400,
+            )
+            self.assertEqual(post_json(base + "/api/executions/nope/cancel", {})[0], 404)
+
+            status, payload = post_json(base + "/api/executions", {"flows": ["run.slow"]})
+            self.assertEqual(status, 202)
+            job_id = payload["execution"]["id"]
+            self.assertEqual(post_json(base + "/api/executions", {"flows": ["run.ok"]})[0], 409)
+            self.assertEqual(
+                post_json(base + f"/api/executions/{job_id}/cancel", {}, "text/plain")[0], 415
+            )
+            status, cancelled = post_json(
+                base + f"/api/executions/{job_id}/cancel", {}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(cancelled["execution"]["id"], job_id)
+            final = wait_for_execution(base, timeout=10.0)
+            self.assertEqual(final["status"], "cancelled")
+            self.assertEqual(final["items"][0]["status"], "cancelled")
+            self.assertLess(final["duration_s"], 4.0)
+            self.assertEqual(
+                post_json(base + f"/api/executions/{job_id}/cancel", {})[0], 409
+            )
+
+            status, payload = post_json(base + "/api/executions", {"flows": ["run.ok"]})
+            self.assertEqual(status, 202)
+            final = wait_for_execution(base)
+            self.assertEqual(final["status"], "completed")
+            self.assertEqual(final["items"][0]["status"], "passed")
+
+    def test_execution_requires_explicit_destructive_approval(self):
+        self.write_workspace({
+            "run.destroy": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.destroy",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Call the destructive fixture Action",
+                    "call": "test.destroy",
+                    "args": {},
+                }],
+            },
+        }, destructive_actions=["test.destroy"])
+        with running(self.root / "workspace.json") as base:
+            flows = get_json(base + "/api/flows")["flows"]
+            self.assertEqual(flows[0]["danger"], ["test.destroy"])
+            self.assertEqual(
+                post_json(base + "/api/executions", {
+                    "flows": ["run.destroy"], "approvals": ["fake.echo"],
+                })[0],
+                400,
+            )
+            status, _ = post_json(base + "/api/executions", {"flows": ["run.destroy"]})
+            self.assertEqual(status, 202)
+            final = wait_for_execution(base)
+            self.assertEqual(final["items"][0]["status"], "error")
+            self.assertEqual(final["items"][0]["exit_code"], 2)
+            self.assertEqual(final["items"][0]["error_category"], "infrastructure")
+            self.assertIn("not approved", final["items"][0]["error"])
+
+            status, _ = post_json(base + "/api/executions", {
+                "flows": ["run.destroy"], "approvals": ["test.destroy"],
+            })
+            self.assertEqual(status, 202)
+            final = wait_for_execution(base)
+            self.assertEqual(final["items"][0]["status"], "passed")
+            self.assertEqual(final["approvals"], ["test.destroy"])
+
+    def test_execution_is_unavailable_without_artifact_root(self):
+        self.write_workspace({
+            "run.ok": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.ok",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Echo one value",
+                    "call": "fake.echo",
+                    "args": {"value": 1},
+                }],
+            },
+        }, artifact_root=None)
+        with running(self.root / "workspace.json") as base:
+            document = get_json(base + "/api/executions")
+            self.assertFalse(document["available"])
+            self.assertIn("artifact_root", document["reason"])
+            status, payload = post_json(base + "/api/executions", {"flows": ["run.ok"]})
+            self.assertEqual(status, 400)
+            self.assertIn("artifact_root", payload["error"])
 
 
 if __name__ == "__main__":
