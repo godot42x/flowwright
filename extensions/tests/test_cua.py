@@ -82,10 +82,42 @@ def record(entry, state=None):
             name: os.environ.get(name) for name in probe if isinstance(name, str)
         }
     data = (json.dumps(entry, ensure_ascii=True) + "\n").encode("utf-8")
+    with open(log_path + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+
+            lock.seek(0)
+            deadline = time.monotonic() + 5.0
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
+            try:
+                append_log(data)
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                append_log(data)
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def append_log(data):
     flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
     descriptor = os.open(log_path, flags, 0o644)
     try:
-        os.write(descriptor, data)
+        remaining = memoryview(data)
+        while remaining:
+            remaining = remaining[os.write(descriptor, remaining):]
     finally:
         os.close(descriptor)
 
