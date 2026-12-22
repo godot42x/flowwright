@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flowwright</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">FW</span>
+    <span class="name">Flowwright</span>
+    <span class="tag">read-only</span>
+  </div>
+  <div class="workspace" id="workspace">loading…</div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar">
+    <div class="search">
+      <input id="flow-search" type="search" placeholder="Filter flows" autocomplete="off" spellcheck="false" aria-label="Filter flows">
+      <kbd>/</kbd>
+    </div>
+    <nav class="nav" id="nav" aria-label="Views">
+      <button type="button" data-view="overview" class="active">Overview</button>
+      <button type="button" data-view="runs">Runs</button>
+      <button type="button" data-view="matrices">Matrices</button>
+      <button type="button" data-view="suite-results">Suite runs</button>
+      <button type="button" data-view="actions">Actions</button>
+    </nav>
+    <div class="section-title">Flows <span id="flow-count" class="count"></span></div>
+    <div class="flow-list" id="flow-list"></div>
+    <div class="sidebar-foot" id="artifact-root"></div>
+  </aside>
+  <main class="main" id="view">
+    <div class="empty">Loading the workspace…</div>
+  </main>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

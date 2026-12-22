@@ -1,0 +1,864 @@
+{
+  "schema": "flowwright.actions/v1",
+  "registry_version": "flowwright-extensions-browser-1",
+  "actions": [
+    {
+      "name": "browser.assert_clean",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "max_console_errors": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_page_errors": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.attribute",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attribute": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "attribute"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.click",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "enum": [
+              "left",
+              "right",
+              "middle"
+            ]
+          },
+          "click_count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "external"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.console",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "enum": [
+              "error",
+              "warning",
+              "info",
+              "log",
+              "debug"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.count",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.fill",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "external"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.goto",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1
+          },
+          "wait_until": {
+            "enum": [
+              "load",
+              "domcontentloaded",
+              "networkidle",
+              "commit"
+            ]
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "effects": [
+        "external"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.hover",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "external"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.page_info",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.press",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "effects": [
+        "external"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.screenshot",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "full_page": {
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.select_option",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "external"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.text",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trim": {
+            "type": "boolean"
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    },
+    {
+      "name": "browser.wait_for",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "attached",
+              "detached",
+              "visible",
+              "hidden"
+            ]
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "selector": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "test_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "exact": {
+            "type": "boolean"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "selector"
+            ]
+          },
+          {
+            "required": [
+              "role"
+            ]
+          },
+          {
+            "required": [
+              "label"
+            ]
+          },
+          {
+            "required": [
+              "text"
+            ]
+          },
+          {
+            "required": [
+              "test_id"
+            ]
+          }
+        ]
+      },
+      "effects": [
+        "read"
+      ],
+      "danger": "none",
+      "result": {
+        "type": "object"
+      },
+      "providers": [
+        "browser"
+      ]
+    }
+  ]
+}

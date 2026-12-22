@@ -1,0 +1,80 @@
+{
+  "schema": "flowwright.actions/v1",
+  "registry_version": "test-1",
+  "actions": [
+    {
+      "name": "demo.scene.get_active",
+      "args": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "string"
+      },
+      "effects": ["read"],
+      "danger": "none",
+      "providers": ["demo"]
+    },
+    {
+      "name": "demo.scene.load",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string"}
+        },
+        "required": ["path"]
+      },
+      "result": {"type": "object"},
+      "effects": ["mutate"],
+      "danger": "none",
+      "providers": ["demo"]
+    },
+    {
+      "name": "demo.ui.click",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entry": {"type": "string"},
+          "widget": {"type": "string"}
+        },
+        "required": ["entry", "widget"]
+      },
+      "result": {"type": "object"},
+      "effects": ["mutate"],
+      "danger": "none",
+      "providers": ["demo"]
+    },
+    {
+      "name": "demo.ui.dump",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "entry": {"type": "string"}
+        },
+        "required": ["entry"]
+      },
+      "result": {"type": "object"},
+      "effects": ["read"],
+      "danger": "none",
+      "providers": ["demo"]
+    },
+    {
+      "name": "demo.wait.frames",
+      "args": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "frames": {"type": "integer"}
+        },
+        "required": ["frames"]
+      },
+      "result": {"type": "object"},
+      "effects": ["read"],
+      "danger": "none",
+      "providers": ["demo"]
+    }
+  ]
+}

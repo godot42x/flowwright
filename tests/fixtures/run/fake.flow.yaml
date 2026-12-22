@@ -1,0 +1,45 @@
+schema: flowwright.flow/v1
+id: fake.yaml.run
+title: YAML Flow using the fake provider
+description: |-
+  Exercises YAML decoding with nested args, bindings, assertions and a
+  projection step.
+run:
+  provider: fake
+steps:
+  - description: Echo a nested mapping and assert its count to prove YAML becomes Action args.
+    call: fake.echo
+    args:
+      value:
+        count: 2
+        label: yaml
+    bind: echoed
+    assert:
+      value: ${echoed.count}
+      eq: 2
+      message: nested YAML mapping reaches the Action args
+  - description: Add two integers and assert 5 to cover scalar typing and bindings.
+    call: fake.add
+    args:
+      a: 2
+      b: 3
+    bind: total
+    assert:
+      value: ${total}
+      eq: 5
+  - description: Return a list so the next step has a collection to project.
+    call: fake.list
+    args:
+      items:
+        - alpha
+        - beta
+        - gamma
+    bind: items
+  - description: Keep the first two items and assert beta survived the projection.
+    select:
+      from: ${items}
+      limit: 2
+    bind: first_two
+    assert:
+      value: ${first_two}
+      contains: beta

@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to Flowwright are documented here. The `flowwright` core and the
+optional `flowwright-extensions` package are released together from this repository.
+
+## [0.1.0] - 2026-12-22
+
+### Added
+
+- Standalone `flowwright` core package (Python 3.12/3.13, PyYAML only) with the
+  `flowwright` console script and `python -m flowwright` entry points: `fmt`, `lint`,
+  `hook-step-descriptions`, `actions`, `snapshot`, `catalog`, `coverage`, `graph`, `run`,
+  `replay`, `matrix`, `suite`, `report`, `adapter-template`, `otel-check` and `console`.
+- JSON/YAML Flow sources sharing one IR; strict schema/expression subsets; static lint,
+  catalog, coverage and graph; runner-owned provider lifecycle with retries, timeouts,
+  cancellation, `finally` cleanup, failure capture hooks, recording/replay, OTel, matrix
+  sharding/merging, suites, reports, redaction and evidence retention policies.
+- Generic `flowwright.contrib` process provider and file/process/http/time/log/image
+  Actions; Adapter SDK (`flowwright.sdk`) for descriptors, conformance checks and adapter
+  templates.
+- Stable adapter API contract `flowwright.API_VERSION = "1"` with
+  `PUBLIC_MODULES`/`PUBLIC_SYMBOLS`; `flowwright.matrix.execute_matrix` is the canonical
+  Python matrix entry and `flowwright.cli.execute_matrix` remains a compatibility alias.
+- Optional `flowwright-extensions` package under `extensions/` with Playwright `browser`
+  and cua-driver `cua` providers/Actions, static extension manifests
+  (`flowwright.extension/v1`), Action snapshots and workspace extension collection
+  (`extensions.paths/include/exclude`, including installed-state discovery).
+- Repository gates: `scripts/check_boundary.py`, `scripts/check_portability.py`,
+  `scripts/check_wheel.py`, `extensions/scripts/check_wheel.py`, and the release preflight
+  `scripts/check_release.py`; CI covers Ubuntu/Windows/macOS on Python 3.12/3.13 with a
+  Playwright job.
+
+### Verification
+
+- `python scripts/check_release.py` passes on darwin/arm64: boundary and portability
+  mutation self-tests, 315 core tests, 54 extension tests (2 optional live tests skipped),
+  and both wheel install checks when built into the same `dist/` directory.
+- Linux/Windows CI jobs are defined in `.github/workflows/ci.yml`; this release was
+  prepared on darwin/arm64 with mocked platform branches for Linux/Windows.
+
+[0.1.0]: https://github.com/godot42x/flowwright/releases/tag/v0.1.0

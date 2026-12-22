@@ -1,0 +1,141 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "demo.ui.sweep",
+  "title": "Click every enabled button on the demo screen",
+  "suite": "demo/control",
+  "run": {
+    "provider": "demo",
+    "target": {
+      "kind": "session",
+      "mode": "headless",
+      "project": "fixtures/demo/demo.project"
+    },
+    "covers": [
+      "demo.ui.dump",
+      "demo.ui.click"
+    ]
+  },
+  "steps": [
+    {
+      "description": "Load the DemoScreen scene before inspecting its live widgets.",
+      "call": "demo.scene.load",
+      "args": {
+        "path": "scenes/demo.scene.json"
+      }
+    },
+    {
+      "description": "Wait until DemoScreen is active; retry while the scene load settles.",
+      "call": "demo.scene.get_active",
+      "bind": "scene",
+      "assert": {
+        "value": "${scene}",
+        "eq": "DemoScreen"
+      },
+      "retry": {
+        "attempts": 40,
+        "backoff_ms": 50
+      }
+    },
+    {
+      "description": "Dump the live DemoScreen UI tree so buttons can be queried by structure.",
+      "call": "demo.ui.dump",
+      "args": {
+        "entry": "DemoScreen"
+      },
+      "bind": "ui"
+    },
+    {
+      "description": "Project visible button widgets from the dump, capped to the iteration bound.",
+      "select": {
+        "from": "${ui.entries}",
+        "expand": "widgets",
+        "where": "${item.type == 'button' && item.visible}",
+        "limit": 64
+      },
+      "bind": "buttons"
+    },
+    {
+      "description": "Click every visible button in turn and advance a frame so each handler settles.",
+      "foreach": "${buttons}",
+      "as": "item",
+      "max_iterations": 64,
+      "steps": [
+        {
+          "description": "Deliver a real click to the current button widget.",
+          "call": "demo.ui.click",
+          "args": {
+            "entry": "DemoScreen",
+            "widget": "${item.id}"
+          }
+        },
+        {
+          "description": "Pump one frame so the button handler and repaint complete.",
+          "call": "demo.wait.frames",
+          "args": {
+            "frames": 1
+          }
+        }
+      ]
+    },
+    {
+      "description": "Exercise the optional branch when the UI contains entries.",
+      "if": "${ui.entries}",
+      "then": [
+        {
+          "description": "Advance one frame before the final dump assertion.",
+          "call": "demo.wait.frames",
+          "args": {
+            "frames": 1
+          }
+        }
+      ]
+    },
+    {
+      "description": "Cover two independent frame-advance branches running concurrently.",
+      "parallel": {
+        "branches": [
+          [
+            {
+              "description": "Advance one frame in the first parallel branch.",
+              "call": "demo.wait.frames",
+              "args": {
+                "frames": 1
+              }
+            }
+          ],
+          [
+            {
+              "description": "Advance one frame in the second parallel branch.",
+              "call": "demo.wait.frames",
+              "args": {
+                "frames": 1
+              }
+            }
+          ]
+        ],
+        "max_concurrency": 2
+      }
+    },
+    {
+      "description": "Run the reusable login flow and keep its session binding.",
+      "call_flow": "login",
+      "inputs": {
+        "user": "admin"
+      },
+      "outputs": {
+        "session": "session"
+      }
+    },
+    {
+      "description": "Dump again and assert the entries still contain the discovered buttons.",
+      "call": "demo.ui.dump",
+      "args": {
+        "entry": "DemoScreen"
+      },
+      "assert": {
+        "value": "${ui.entries}",
+        "contains": "buttons"
+      }
+    }
+  ]
+}

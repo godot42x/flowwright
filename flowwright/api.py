@@ -1,0 +1,102 @@
+"""Stable public API contract for adapters, extensions and embedded runners.
+
+Modules in `PUBLIC_MODULES` and symbols in `PUBLIC_SYMBOLS` are supported for project
+adapters, external extension packages and project-owned runners. Other modules are
+implementation details and may change without a major package version. Update
+`API_VERSION` and the contract tests when this surface changes.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+API_VERSION: Final = "1"
+
+PUBLIC_MODULES: Final = (
+    "flowwright",
+    "flowwright.actions",
+    "flowwright.api",
+    "flowwright.artifacts",
+    "flowwright.cli",
+    "flowwright.coverage",
+    "flowwright.errors",
+    "flowwright.fake",
+    "flowwright.fmt",
+    "flowwright.hooks",
+    "flowwright.image",
+    "flowwright.lint",
+    "flowwright.matrix",
+    "flowwright.process_control",
+    "flowwright.provider",
+    "flowwright.redaction",
+    "flowwright.runner",
+    "flowwright.schema",
+    "flowwright.sdk",
+    "flowwright.source",
+    "flowwright.suite",
+    "flowwright.trace",
+    "flowwright.web_driver",
+    "flowwright.workspace",
+)
+
+PUBLIC_SYMBOLS: Final = {
+    "flowwright": ("__version__", "API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS"),
+    "flowwright.actions": ("ActionContext", "ActionRegistry", "ActionSpec", "ActionCallable"),
+    "flowwright.api": ("API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS"),
+    "flowwright.artifacts": ("EvidencePolicy", "truncate_text"),
+    "flowwright.cli": ("main", "execute_matrix", "execute_suite"),
+    "flowwright.coverage": ("CoveragePolicy", "CoverageWaiver"),
+    "flowwright.errors": (
+        "Diagnostic", "FlowwrightError", "UsageError", "InputError", "ConfigurationError",
+        "ActionError", "AssertionFailure", "RetryError", "ActionTimeout", "EvaluationError",
+        "ExecutionError",
+    ),
+    "flowwright.fake": ("FakeActionRegistry", "FakeProvider", "FakeSession"),
+    "flowwright.fmt": ("format_text", "format_path", "serialize_document", "canonical_object"),
+    "flowwright.hooks": (
+        "DEFAULT_WORKSPACE_NAME", "check_staged_flow_descriptions", "staged_flow_paths",
+        "repository_root",
+    ),
+    "flowwright.image": (
+        "Image", "ImageError", "Box", "Stats", "Diff", "SUPPORTED", "read_png",
+        "read_png_bytes", "stats", "diff", "describe", "write_heatmap",
+    ),
+    "flowwright.lint": ("lint_files", "Linter"),
+    "flowwright.matrix": (
+        "MatrixCell", "execute_matrix", "load_matrix", "matrix_id", "expand", "parse_shard",
+        "select_shard", "totals", "exit_code_for", "summary_document", "merge_summaries",
+        "SCHEMA", "SUMMARY_SCHEMA",
+    ),
+    "flowwright.process_control": (
+        "new_process_group_kwargs", "signal_process_tree", "terminate_process_tree",
+    ),
+    "flowwright.provider": ("Provider", "BaseProvider", "CloseOutcome", "FailureContext"),
+    "flowwright.redaction": ("Redactor", "DEFAULT_KEYS", "DEFAULT_PATTERNS", "DEFAULT_REPLACEMENT"),
+    "flowwright.runner": ("FlowRunner", "RunResult"),
+    "flowwright.schema": ("validate", "validate_subschema", "load_schema", "SCHEMA_NAMES"),
+    "flowwright.sdk": (
+        "check_provider_contract", "ProviderConformanceMixin", "write_adapter_template",
+        "PROVIDER_SCHEMA",
+    ),
+    "flowwright.source": (
+        "FLOW_SUFFIXES", "FlowSourceError", "flow_files", "flow_format",
+        "flow_id_from_path", "is_flow_file", "parse_flow_file", "parse_flow_text",
+    ),
+    "flowwright.suite": (
+        "Suite", "SuitePlan", "load_suite", "resolve_suite", "effective_flow", "flow_tags",
+        "matches_flow_filters", "merge_inputs", "modifier_for", "suite_environment",
+        "select_flows", "SCHEMA", "SUMMARY_SCHEMA",
+    ),
+    "flowwright.trace": ("TraceEvent", "TraceWriter", "trace_duration_s"),
+    "flowwright.web_driver": (
+        "CdpConnection", "ChromeBrowser", "WebDriverError", "find_chrome",
+        "image_diff_ratio", "screenshot_metrics",
+    ),
+    "flowwright.workspace": (
+        "Workspace", "ActionCatalog", "DEFAULT_EXTENSION_ROOT", "load_workspace",
+        "load_action_manifest", "load_action_manifests", "load_action_registry",
+        "load_action_sources", "load_provider",
+    ),
+}
+
+__all__ = ["API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS"]

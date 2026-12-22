@@ -1,0 +1,35 @@
+{
+  "$schema": "https://flowwright.dev/schema/provider/v1",
+  "schema": "flowwright.provider/v1",
+  "id": "browser",
+  "title": "Playwright browser",
+  "description": "Launches a Playwright browser or attaches to an existing Chromium CDP endpoint; optional extension dependency flowwright-extensions[playwright].",
+  "capabilities": ["browser", "playwright"],
+  "target": {
+    "type": "object",
+    "additionalProperties": false,
+    "if": {"required": ["connect_over_cdp"]},
+    "then": {"properties": {"browser": {"const": "chromium"}}},
+    "properties": {
+      "base_url": {"type": "string", "minLength": 1},
+      "browser": {"enum": ["chromium", "firefox", "webkit"]},
+      "channel": {"type": "string", "minLength": 1},
+      "headless": {"type": "boolean"},
+      "connect_over_cdp": {"type": "string", "minLength": 1},
+      "existing_page": {"type": "boolean"},
+      "executable_path": {"type": "string", "minLength": 1},
+      "args": {"type": "array", "items": {"type": "string", "minLength": 1}},
+      "viewport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["width", "height"],
+        "properties": {
+          "width": {"type": "integer", "minimum": 1},
+          "height": {"type": "integer", "minimum": 1}
+        }
+      },
+      "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+      "startup_timeout_s": {"type": "number", "exclusiveMinimum": 0}
+    }
+  }
+}

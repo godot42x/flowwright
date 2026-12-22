@@ -1,0 +1,9 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "call.run_target",
+  "steps": [
+    {
+      "call_flow": "with_run"
+    }
+  ]
+}

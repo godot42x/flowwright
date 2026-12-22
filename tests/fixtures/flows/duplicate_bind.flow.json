@@ -1,0 +1,14 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "bad.duplicate_bind",
+  "steps": [
+    {
+      "call": "demo.scene.get_active",
+      "bind": "x"
+    },
+    {
+      "call": "demo.scene.get_active",
+      "bind": "x"
+    }
+  ]
+}

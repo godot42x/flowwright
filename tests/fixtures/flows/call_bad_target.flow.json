@@ -1,0 +1,9 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "call.bad_target",
+  "steps": [
+    {
+      "call_flow": "missing.flow"
+    }
+  ]
+}

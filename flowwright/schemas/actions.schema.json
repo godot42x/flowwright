@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowwright.dev/schema/actions/v1",
+  "title": "Flowwright Action manifest snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "actions"],
+  "properties": {
+    "schema": {"const": "flowwright.actions/v1"},
+    "registry_version": {"type": "string"},
+    "actions": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/action"}
+    }
+  },
+  "$defs": {
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 3,
+          "pattern": "^[a-z0-9][a-z0-9_-]*\\.[a-z0-9][a-z0-9._-]*$"
+        },
+        "description": {"type": "string"},
+        "args": {"type": "object"},
+        "result": {"type": "object"},
+        "effects": {
+          "type": "array",
+          "items": {"enum": ["read", "mutate", "external", "destructive"]},
+          "uniqueItems": true
+        },
+        "danger": {"enum": ["none", "guarded", "destructive"]},
+        "scope": {"type": "string"},
+        "providers": {
+          "type": "array",
+          "items": {"type": "string"},
+          "uniqueItems": true
+        },
+        "required": {"type": "boolean"}
+      }
+    }
+  }
+}

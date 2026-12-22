@@ -1,0 +1,35 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "login",
+  "inputs": {
+    "properties": {
+      "user": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "user"
+    ],
+    "type": "object"
+  },
+  "outputs": {
+    "properties": {
+      "session": {
+        "type": "object"
+      }
+    },
+    "type": "object"
+  },
+  "steps": [
+    {
+      "call": "demo.scene.get_active",
+      "bind": "scene"
+    },
+    {
+      "call": "demo.wait.frames",
+      "args": {
+        "frames": 1
+      }
+    }
+  ]
+}

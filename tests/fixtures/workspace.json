@@ -1,0 +1,8 @@
+{
+  "schema": "flowwright.workspace/v1",
+  "roots": ["flows", "reusable"],
+  "actions": [
+    {"manifest": "actions.json"}
+  ],
+  "artifact_root": "artifacts"
+}

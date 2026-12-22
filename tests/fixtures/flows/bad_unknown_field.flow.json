@@ -1,0 +1,6 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "bad.unknown_field",
+  "steps": [],
+  "bogus": true
+}

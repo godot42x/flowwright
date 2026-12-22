@@ -1,0 +1,22 @@
+{
+  "schema": "flowwright.extension/v1",
+  "id": "browser",
+  "title": "Playwright browser bridge",
+  "description": "Optional external bridge exposing the Playwright browser provider and deterministic browser.* Flow Actions.",
+  "root": "../..",
+  "providers": [
+    {
+      "id": "browser",
+      "descriptor": "browser.provider.json",
+      "module": "flowwright_extensions.browser.browser_provider",
+      "factory": "create_provider"
+    }
+  ],
+  "actions": [
+    {
+      "manifest": "browser.actions.json",
+      "module": "flowwright_extensions.browser.browser_actions",
+      "factory": "create_registry"
+    }
+  ]
+}

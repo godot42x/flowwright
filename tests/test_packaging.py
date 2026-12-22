@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+import re
+import tomllib
+import unittest
+from importlib import resources
+from pathlib import Path
+
+import flowwright
+from flowwright import schema
+
+
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+
+
+class PackagingTests(unittest.TestCase):
+    def test_pyproject_matches_runtime_version_and_console_entrypoint(self):
+        document = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        project = document["project"]
+        self.assertEqual(project["name"], "flowwright")
+        self.assertNotIn("dynamic", project)
+        self.assertEqual(project["version"], flowwright.__version__)
+        self.assertEqual(project["scripts"], {"flowwright": "flowwright.cli:main"})
+        self.assertEqual(document["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"], ["flowwright"])
+        self.assertRegex(flowwright.__version__, r"^\d+\.\d+\.\d+$")
+        self.assertIn(">=3.12", project["requires-python"])
+        self.assertIn("pyyaml", project["dependencies"][0].lower())
+        self.assertNotIn("playwright", project.get("optional-dependencies", {}))
+
+    def test_package_data_resources_are_loadable_from_the_package(self):
+        root = resources.files("flowwright")
+        for name in schema.SCHEMA_NAMES:
+            self.assertTrue(root.joinpath("schemas", f"{name}.schema.json").is_file(), name)
+            self.assertIsInstance(schema.load_schema(name), dict)
+        for asset in ("index.html", "app.js", "app.css"):
+            self.assertTrue(root.joinpath("console_assets", asset).is_file(), asset)
+        self.assertTrue(root.joinpath("contrib", "process.provider.json").is_file())
+        self.assertFalse(root.joinpath("contrib", "browser.provider.json").exists())
+        self.assertFalse(root.joinpath("contrib", "cua.provider.json").exists())
+        self.assertTrue(re.search(r"main", (PACKAGE_ROOT / "flowwright" / "__main__.py").read_text()))
+
+
+if __name__ == "__main__":
+    unittest.main()

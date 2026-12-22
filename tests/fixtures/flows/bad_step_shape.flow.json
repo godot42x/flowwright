@@ -1,0 +1,15 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "bad.step_shape",
+  "steps": [
+    {
+      "call": "demo.wait.frames",
+      "select": {
+        "from": "${inputs.entries}"
+      },
+      "args": {
+        "frames": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "bad.unknown_action",
+  "steps": [
+    {
+      "call": "demo.nope"
+    }
+  ]
+}

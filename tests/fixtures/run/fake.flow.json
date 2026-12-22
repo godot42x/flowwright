@@ -1,0 +1,21 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "fake.run",
+  "run": {
+    "provider": "fake"
+  },
+  "steps": [
+    {
+      "description": "Echo 1 and assert the bound result to cover the minimal fake-provider round trip.",
+      "call": "fake.echo",
+      "args": {
+        "value": 1
+      },
+      "bind": "x",
+      "assert": {
+        "value": "${x}",
+        "eq": 1
+      }
+    }
+  ]
+}

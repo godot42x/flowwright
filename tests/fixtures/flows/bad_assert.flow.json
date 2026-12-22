@@ -1,0 +1,15 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "bad.assert",
+  "run": {
+    "provider": "demo"
+  },
+  "steps": [
+    {
+      "call": "demo.scene.get_active",
+      "assert": {
+        "eq": "DemoScreen"
+      }
+    }
+  ]
+}

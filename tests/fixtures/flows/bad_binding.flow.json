@@ -1,0 +1,12 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "bad.binding",
+  "steps": [
+    {
+      "call": "demo.wait.frames",
+      "args": {
+        "frames": "${missing}"
+      }
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowwright.dev/schema/recording/v1",
+  "title": "Flowwright run recording",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "flow_id", "flow_hash", "registry_hash", "provider", "inputs", "actions", "outcome"],
+  "properties": {
+    "schema": {"const": "flowwright.recording/v1"},
+    "flow_id": {"type": "string", "minLength": 1},
+    "flow_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "registry_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "provider": {"type": "string", "minLength": 1},
+    "inputs": {"type": "object"},
+    "actions": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/action"}
+    },
+    "outcome": {"$ref": "#/$defs/outcome"},
+    "close": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "clean": {"type": "boolean"},
+        "reason": {"type": "string"},
+        "notes": {"type": "string"}
+      }
+    }
+  },
+  "$defs": {
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer", "action", "args", "status"],
+      "properties": {
+        "pointer": {"type": "string"},
+        "action": {"type": "string", "minLength": 1},
+        "args": {"type": "object"},
+        "status": {"enum": ["ok", "error"]},
+        "result": {},
+        "category": {"enum": ["assertion", "environment", "infrastructure", "timeout"]},
+        "error": {"type": "string"}
+      }
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "exit_code"],
+      "properties": {
+        "status": {"type": "string"},
+        "exit_code": {"type": "integer"},
+        "error_category": {"type": ["string", "null"]},
+        "error": {"type": ["string", "null"]},
+        "cleanup_error": {"type": ["string", "null"]},
+        "cleanup_category": {"type": ["string", "null"]},
+        "failure_capture": {"type": ["object", "null"]},
+        "soft_failures": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    }
+  }
+}

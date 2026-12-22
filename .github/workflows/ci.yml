@@ -1,0 +1,62 @@
+name: flowwright
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install build requirements
+        run: python -m pip install --upgrade pip hatchling
+      - name: Core boundary gate
+        run: |
+          python scripts/check_boundary.py --self-test
+          python scripts/check_boundary.py
+      - name: Process portability gate
+        run: |
+          python scripts/check_portability.py --self-test
+          python scripts/check_portability.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t .
+      - name: Extension unit tests
+        working-directory: extensions
+        env:
+          PYTHONPATH: ..
+        run: python -m unittest discover -s tests -t .
+      - name: Build wheel
+        run: python -m pip wheel . --no-deps -w dist
+      - name: Check wheel data files and console script
+        run: python scripts/check_wheel.py dist
+      - name: Build extension wheel
+        run: python -m pip wheel ./extensions --no-deps -w dist
+      - name: Check extension wheel
+        run: python extensions/scripts/check_wheel.py dist
+
+  playwright:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install core, extension Playwright extra and Chromium
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install . "extensions[playwright]"
+          python -m playwright install --with-deps chromium
+      - name: Browser conformance and live provider tests
+        working-directory: extensions
+        env:
+          FLOWWRIGHT_PLAYWRIGHT_LIVE: "1"
+        run: python -m unittest discover -s tests -t . -p "test_browser.py"

@@ -1,0 +1,908 @@
+# Flowwright
+
+Flowwright is the Flow runner and static validator. A Flow is the only case unit:
+a `*.flow.json`, `*.flow.yaml` or `*.flow.yml` document with steps and, when it is
+directly runnable, a `run` block. JSON and YAML decode into the same Flow document, so
+project capabilities registered as Actions through a manifest snapshot do not care which
+source format wrote the Flow; the core does not know the engine, images, logs, UI or
+project paths.
+
+The `flowwright` console script (also available as `python -m flowwright`) exposes
+`fmt`/`lint`/`hook-step-descriptions`/`actions`/`snapshot`, `catalog`/`coverage`/`graph`,
+`run`, `replay`, `matrix`, `suite`, `report`, `adapter-template`, `otel-check`, and
+`console`. The standalone package depends only on Python 3.12/3.13 and PyYAML; project
+capabilities are registered through workspace-discovered adapters, the bundled generic
+contrib Actions, or an optional external extension package.
+
+## Commands
+
+```bash
+flowwright fmt --check path/to/flow.flow.json
+flowwright fmt path/to/flow.flow.yaml
+flowwright lint path/to/flow.flow.json --workspace path/to/flowwright.workspace.json
+flowwright lint path/to/flows --workspace path/to/flowwright.workspace.json --json
+flowwright hook-step-descriptions --workspace path/to/flowwright.workspace.json
+flowwright actions --workspace path/to/flowwright.workspace.json
+flowwright snapshot --workspace path/to/flowwright.workspace.json --out path/to/actions.json
+flowwright snapshot --workspace path/to/flowwright.workspace.json --out path/to/actions.json --check
+flowwright catalog --workspace path/to/flowwright.workspace.json
+flowwright coverage --workspace path/to/flowwright.workspace.json
+flowwright coverage --check --workspace path/to/flowwright.workspace.json
+flowwright graph example.flow --workspace path/to/flowwright.workspace.json
+flowwright run example.flow --workspace path/to/flowwright.workspace.json --artifacts artifacts/flowwright
+flowwright run example.flow --workspace path/to/flowwright.workspace.json \
+  --record artifacts/flowwright/example.recording.json --otel artifacts/flowwright/example.otel.json
+flowwright replay artifacts/flowwright/example.recording.json \
+  --workspace path/to/flowwright.workspace.json --artifacts artifacts/flowwright-replay
+flowwright matrix --workspace path/to/flowwright.workspace.json --matrix path/to/matrix.json \
+  --artifacts artifacts/flowwright-matrix --shard 1/2
+flowwright matrix --workspace path/to/flowwright.workspace.json --matrix path/to/matrix.json \
+  --suite path/to/suite.json --artifacts artifacts/flowwright-matrix
+flowwright matrix --merge shard-1.json shard-2.json --out merged.json
+flowwright suite path/to/suite.json --workspace path/to/flowwright.workspace.json \
+  --artifacts artifacts/flowwright-suite --report-dir artifacts/flowwright-reports
+flowwright report artifacts/flowwright/<run-dir> --report-dir artifacts/flowwright-reports
+flowwright report artifacts/flowwright/<run-dir> --annotations github
+flowwright adapter-template path/to/new-adapter --id my-adapter
+flowwright otel-check artifacts/flowwright/example.otel.json
+flowwright console --workspace path/to/flowwright.workspace.json --port 8765 --open
+```
+
+A workspace lists the Flow roots, providers, Action sources and the artifact root:
+
+```json
+{
+  "schema": "flowwright.workspace/v1",
+  "roots": ["flows"],
+  "actions": [
+    {
+      "manifest": "flowwright.actions.json",
+      "module": "flowwright.contrib.registry",
+      "factory": "create_registry"
+    }
+  ],
+  "providers": [
+    {
+      "id": "process",
+      "module": "flowwright.contrib.process_provider",
+      "factory": "create_provider",
+      "descriptor": "providers/process.provider.json"
+    }
+  ],
+  "suites": ["suites/*.suite.json"],
+  "artifact_root": "artifacts/flowwright",
+  "redaction": {
+    "keys": ["password", "token"],
+    "patterns": ["(?i)Bearer\\s+(?P<secret>[A-Za-z0-9._~+/=-]+)"],
+    "replacement": "[REDACTED]"
+  },
+  "evidence": {"keep_runs": 20, "max_trace_events": 5000, "max_log_bytes": 262144},
+  "coverage": {
+    "required": ["file.*", "http.*"],
+    "waivers": [
+      {
+        "action": "http.assert_status",
+        "reason": "covered by the project API suite",
+        "owner": "qa",
+        "expires": "2027-03-31"
+      }
+    ]
+  }
+}
+```
+
+The Action manifest is a snapshot, not a second registration mechanism. Lint reads it
+instead of importing project code, so the static tool and the executor cannot disagree
+about what an Action is. `flowwright snapshot` builds the snapshot from the code registry
+named by the workspace; the file is committed and a drift check keeps it current.
+`providers[].capabilities` and `suites` are optional: capabilities are the provider's
+declared requirement vocabulary, and suite paths/globs feed catalog/console suite views.
+A provider entry may also reference a `descriptor` (`flowwright.provider/v1`, JSON Schema
+in `schemas/provider.schema.json`): a static JSON document with `id`, `capabilities`, the
+JSON Schema for `run.target`, and optional JSON Schema for factory `options`. Workspace
+loading validates the descriptor, that its `id` matches the entry, and that entry options
+match its schema; descriptor capabilities are merged with entry capabilities. Lint
+reports `FLOW-038` when a Flow's `run.target` violates the declared provider target schema,
+and runtime validates the same target (an `environment` error before provider lifecycle).
+The contrib process descriptor ships inside the package at
+`flowwright/contrib/process.provider.json`; a workspace points `descriptor` at a copy or
+installed path.
+
+Adapter SDK helpers live in `flowwright.sdk`: `check_provider_contract` checks a provider
+against its descriptor (required lifecycle methods, capabilities, sample target),
+`ProviderConformanceMixin` supplies reusable unittest cases for adapter test suites, and
+`flowwright adapter-template DIR --id ID` writes a descriptor, provider, Action registry,
+workspace fragment and conformance test starter. Project adapters should run the mixin in
+their own tests.
+
+`redaction` and `evidence` are optional evidence policies: omission keeps the built-in
+credential redaction (common key names and `Bearer`/`Basic`, `password=...`, URL userinfo
+patterns) and no retention/truncation limits. `redaction.enabled: false` turns redaction
+off; custom `keys`/`patterns` replace the defaults (a pattern may name the `secret` group
+to replace only that span). `evidence.keep_runs` keeps the newest N matching run
+directories, `max_trace_events` caps the written trace with a `trace.truncated` marker, and
+`max_log_bytes` bounds provider/action log excerpts.
+
+`coverage` is the project-owned coverage policy; Action manifests do not carry waivers
+(they may mark an Action `required: true`). `coverage.required` adds Action name/glob
+patterns (`fnmatchcase`) on top of manifest `required` Actions. `coverage.waivers` holds
+time-bounded entries with `action` (name or glob), `reason`, `owner` and `expires`
+(`YYYY-MM-DD`); a matching waiver keeps a required Action out of
+`required_uncovered` until its `expires` date has passed. Coverage output includes
+`required`, `required_uncovered`, `waived`, `expired_waivers` and `unmatched_required`
+(required patterns matching no known Action). `coverage --check` exits 1 when
+`required_uncovered`, `expired_waivers` or `unmatched_required` is non-empty and 0
+otherwise; without `--check` the command only reports inventory. The console overview
+and gaps view surface waived, expired-waiver and unmatched-pattern counts.
+
+## Generic contrib providers and Actions
+
+Flowwright core ships only stdlib generic adapters under `flowwright.contrib`: the local
+process provider and Flow-level file/process/http/time/log/image Actions. Third-party
+driver bridges live in the separate `flowwright-extensions` package described under
+"External extension packages"; they are not imported or registered by core.
+
+- Provider `process` (`flowwright.contrib.process_provider`, descriptor
+  `flowwright/contrib/process.provider.json`): target requires `command` (string or string
+  list) with optional `args`, `cwd`, `env` and `stop_grace_s`. It starts one process with
+  `stdin=DEVNULL`, captures combined stdout/stderr to a temporary log, exposes wait/signal/
+  log helpers, stops the process group on `close`/`abort`, and `capture_failure` writes a
+  redacted/truncated `failure.log` excerpt.
+- Action registry `flowwright.contrib.registry` (`create_registry`, version
+  `flowwright-contrib-5`) registers only the generic Actions below:
+  - `file.*`: `file.exists` (report), `file.read_text`, `file.read_json`,
+    `file.write_text` (guarded), `file.glob`, `file.assert_contains`; relative paths
+    resolve from the process working directory, while `heatmap` outputs under artifacts.
+  - `process.*`: `process.exit_code`, `process.wait` (bounded timeout + cancel/deadline),
+    `process.signal`, `process.log_text`, `process.log_contains` (literal or regex,
+    optional wait).
+  - `http.*`: `http.request` and `http.assert_status` via `urllib` (status, lower-case
+    headers, text body and parsed JSON; 4xx/5xx return as results unless asserted).
+  - `time.*`: `time.sleep` (cooperative with cancel/deadline) and `time.now`.
+  - `log.*`: `log.count`, `log.tail`, `log.assert_contains` over text files.
+  - `image.assert_baseline`: stdlib PNG (8-bit, non-interlaced grayscale/RGB/RGBA)
+    comparison with `max_ratio`/`max_delta` budgets, exact-by-default, and optional
+    `heatmap` output under the run artifacts.
+
+A workspace can use them without importing project code:
+
+```json
+{
+  "actions": [{
+    "manifest": "flowwright.actions.json",
+    "module": "flowwright.contrib.registry",
+    "factory": "create_registry"
+  }],
+  "providers": [{
+    "id": "process",
+    "descriptor": "path/to/process.provider.json",
+    "module": "flowwright.contrib.process_provider",
+    "factory": "create_provider"
+  }]
+}
+```
+
+Generate the Action manifest with `flowwright snapshot --workspace ... --source
+flowwright.contrib.registry --out flowwright.actions.json`. Copy the shipped process
+descriptor next to the workspace or point `descriptor` at the packaged file.
+
+## External extension packages
+
+Driver-specific bridges belong to the optional `flowwright-extensions` package in
+`extensions/`, outside the core `flowwright` wheel, default Action registry and
+documentation of core dependencies. Flowwright core only defines the Provider/Action
+contracts and static extension manifests; a workspace chooses which extensions to
+collect. The default extension directory in a source checkout is the repository's `extensions/`
+directory, or a workspace can specify extension descriptor collection rules and paths explicitly.
+
+The shipped package contains:
+
+- `flowwright_extensions.browser`: Playwright `browser` provider and `browser.*` Actions
+  (optional `playwright` dependency);
+- `flowwright_extensions.cua`: TryCua `cua-driver` `cua` provider and `cua.*` Actions
+  (external CLI, no Python dependency);
+- `browser.extension.json` / `cua.extension.json` manifests, provider descriptors
+  (`browser.provider.json` / `cua.provider.json`) and generated Action snapshots
+  (`browser.actions.json` / `cua.actions.json`);
+- `pyproject.toml` for the `flowwright-extensions` distribution and its `playwright`
+  extra, plus its own tests and wheel check.
+
+A workspace opts in with an `extensions` block. Omitting the block leaves the workspace
+unchanged.
+
+```json
+"extensions": {
+  "paths": ["extensions"],
+  "include": ["**/*.extension.json"],
+  "exclude": []
+}
+```
+
+All keys are optional. `paths` entries resolve relative to the workspace file (or may be
+absolute); an entry may be a directory or a direct extension manifest file. When `paths`
+is omitted, collection uses the default package-adjacent directory
+`<flowwright-root>/extensions` (in a source checkout the repository's `extensions/`
+directory; installed core falls back to the installed `flowwright_extensions` package
+directory). Directory entries are scanned with glob patterns from `include` (default
+`["*.extension.json", "**/*.extension.json"]`); matching files whose path relative to the
+directory matches any `exclude` pattern are skipped. `paths: []` disables extension
+collection explicitly; a missing path or a directory matching no extension descriptors is
+a configuration error.
+
+Each extension manifest uses `flowwright.extension/v1` (`schemas/extension.schema.json`):
+`id` is unique across collected manifests, optional `root` is the import root relative to
+the manifest directory (default `.`), and `providers` / `actions` contain workspace-shaped
+entries whose `descriptor` / `manifest` paths resolve relative to the manifest directory.
+Extension collection validates manifests, adds each `root` to the import path, resolves
+entries, merges providers, descriptors, Action manifests and Action sources into the
+workspace (duplicate provider ids and Action names fail), and includes extension Action
+sources in `flowwright snapshot` / `load_action_sources`. Lint still reads only static
+manifests; provider and Action code is imported only when running or snapshotting a
+workspace.
+
+```json
+{
+  "schema": "flowwright.extension/v1",
+  "id": "browser",
+  "title": "Playwright browser bridge",
+  "root": "../..",
+  "providers": [{
+    "id": "browser",
+    "descriptor": "browser.provider.json",
+    "module": "flowwright_extensions.browser.browser_provider",
+    "factory": "create_provider"
+  }],
+  "actions": [{
+    "manifest": "browser.actions.json",
+    "module": "flowwright_extensions.browser.browser_actions",
+    "factory": "create_registry"
+  }]
+}
+```
+
+Install the extension package from the checkout when a workspace uses it:
+
+```bash
+python -m pip install "./extensions[playwright]"
+python -m playwright install chromium
+```
+
+The core distribution does not declare a Playwright extra and its wheel does not contain
+the browser/CUA descriptors or Action manifests.
+
+### Playwright browser extension
+
+`flowwright_extensions.browser.browser_provider` (descriptor
+`extensions/flowwright_extensions/browser/browser.provider.json`) requires the extension
+package's `playwright` extra. Target fields: `base_url` (relative URL base for
+`browser.goto`), `browser` (`chromium`/`firefox`/`webkit`, default `chromium`), `channel`,
+`headless` (default true), `executable_path`, `args`, `viewport` (`width`/`height`),
+`timeout_s` (default 30s action wait), `startup_timeout_s`, and either launch a fresh
+browser or set `connect_over_cdp` to attach to an existing Chromium debugging endpoint
+(Tauri/Electron/WebView2 or Chrome). `existing_page` (default true) attaches to the first
+existing page for CDP; false creates a new context/page. Launch owns its Playwright
+context; CDP attach leaves the attached page open and only disconnects on close.
+
+All Playwright sync API calls run on one actor worker thread, so parallel Flow branches
+serialize through it and Action deadlines/cancellation become Playwright timeouts.
+Playwright wait timeouts raise `AssertionFailure` (retryable as assertions), while a
+missing extra, missing browser or crash is an `environment` error. `abort` closes the
+owned browser/page; `capture_failure` writes `failure.png` and a redacted/bounded
+`failure.json` (URL/title, page errors, console tail) under the run artifacts. Actions
+return JSON only and never expose Playwright handle objects; `replay` feeds recorded
+answers without starting a browser.
+
+Actions (`browser.*`; each locator action takes exactly one target among `selector`,
+`role` with optional `name`/`exact`, `label` with optional `exact`, `text` with optional
+`exact`, or `test_id`):
+
+- `browser.goto` (`url`, `wait_until`: `load`/`domcontentloaded`/`networkidle`/`commit`),
+  `browser.page_info`
+- `browser.wait_for` (`state`: `attached`/`detached`/`visible`/`hidden`), `browser.click`
+  (`button`, `click_count`), `browser.fill`, `browser.press` (page or target),
+  `browser.hover`, `browser.select_option`
+- `browser.text` (`trim`), `browser.attribute` (`attribute`), `browser.count`
+- `browser.screenshot` (`path` relative to artifacts, `full_page`), `browser.console`
+  (`level`, `limit`), `browser.assert_clean` (`max_console_errors`, `max_page_errors`;
+  writes `browser-console.log`)
+
+The extension manifest registers the `browser` provider and `browser.*` Action source in
+a workspace with `"extensions": {}` (default checkout directory) or an explicit
+`extensions.paths` entry; the extension Action snapshot is committed as
+`browser.actions.json` and checked against the registry. Model-driven CUA/computer-use
+agent loops are not provider dependencies: their nondeterministic decisions are unsuitable
+for gates. Keep committed Flows on deterministic `browser.*`, `cua.*` or app-specific
+white-box Actions; `browser` covers web and CDP-exposed WebView surfaces without replacing
+app-specific providers.
+
+### cua-driver desktop extension
+
+`flowwright_extensions.cua.cua_provider` (descriptor
+`extensions/flowwright_extensions/cua/cua.provider.json`) drives desktop applications
+through the external TryCua `cua-driver` CLI and its MCP JSON-RPC tool server. There is no
+Python package dependency. The executable is resolved from `run.target.command` (string
+or string list), then `FLOWWRIGHT_CUA_COMMAND`, then `cua-driver` on PATH, then
+`~/.local/bin/cua-driver` (`cua-driver.exe` on Windows); a missing executable is an
+`environment` error.
+
+Target fields: `command`, `env` (extra environment for the daemon and MCP process),
+`socket` (explicit daemon socket or named-pipe endpoint), `start_daemon` (default true),
+`permissions_gate` (default false), `session` (stable public session label; a
+`flowwright-...` id is generated when omitted), `pid` (default process), `window_id`
+(default window), `timeout_s` (default per-Action budget, 30s) and `startup_timeout_s`
+(default 15s for daemon, MCP initialization and `start_session`).
+
+By default a session owns a private daemon on a per-session socket/pipe under its
+temporary directory: `cua-driver serve --socket ... --no-permissions-gate` starts it,
+`cua-driver mcp --socket ...` connects to it, and `close` ends the session, closes the
+MCP process and stops the owned daemon. A private endpoint keeps sessions isolated from
+any daemon the user already runs and avoids the cua-driver permission gate UI; set
+`permissions_gate: true` only when that gate is intentionally wanted. With an explicit
+`socket` and `start_daemon: false`, the provider attaches to an already-running daemon
+(using the default cua-driver endpoint when `socket` is omitted), fails with an
+`environment` error when none is running, and never stops an external daemon. OS
+permissions still follow the caller's macOS TCC attribution; use `cua.check_permissions`
+with `prompt: false` for read-only inspection.
+
+Each provider session keeps one persistent, serialized `cua-driver mcp` child speaking
+newline-delimited JSON-RPC (`initialize`, `notifications/initialized`, `tools/call`) on
+stdout/stdin, with stderr captured to the session log. Parallel Flow Actions queue behind
+one session lock. The session label is automatically sent only to tools whose input schema
+accepts `session`. Action deadlines, cancellation and provider `abort` terminate the MCP
+process tree, including child processes of an in-flight tool call; the next normal Action
+reports the unavailable session, while `capture_failure` and `close` may start a fresh MCP
+process to recover evidence and end the daemon session.
+
+Per-Action `pid` and `window_id` overrides switch processes and windows within one Flow;
+changing `pid` without naming `window_id` drops the default window. Coordinate desktop
+input (`cua.click`, `cua.drag`, `cua.type_text`, `cua.press_key`, `cua.hotkey`,
+`cua.scroll`) accepts `scope: desktop` without `pid`/`window_id` or element targeting.
+`cua.state` calls `get_window_state`, returns its structured result (including
+`snapshot_id`, `elements` and `tree_markdown`), and caches `snapshot_id` per
+`(pid, window_id)` so later `element_index` Actions inject it automatically; explicit
+`snapshot_id` and `element_token` remain available, and a failed state call forgets the
+cached snapshot.
+
+Actions (`cua.*`; all return the cua-driver tool's structured JSON result):
+
+- inspection and session tools: `cua.health_report`, `cua.check_permissions`,
+  `cua.list_apps`, `cua.list_windows`, `cua.accessibility_tree`, `cua.screen_size`,
+  `cua.desktop_state` (writes a screenshot to `path` or `cua-<step>.png` under artifacts),
+  `cua.clipboard_read`, `cua.clipboard_write` (exactly one of `text`, `image_path` or
+  `file_path`)
+- window/app management: `cua.launch_app` (`bundle_id` or `name`, optional `urls`,
+  `additional_arguments`, `creates_new_application_instance`, `webkit_inspector_port`),
+  `cua.kill_app` (danger `destructive`, so flows need `--allow-danger`),
+  `cua.bring_to_front`, `cua.set_window_frame`, `cua.invoke_menu` (`path` list),
+  `cua.move_cursor`
+- state and verification: `cua.state` (`query`, `max_elements`, `max_depth`, optional
+  `screenshot`/`path`), `cua.wait` (`verify_state` with 1–8 `expect` predicates,
+  `timeout_ms` 0–10000, `stable_samples` 1–5, optional `screenshot`/`path`; any status
+  other than `satisfied` raises `AssertionFailure`)
+- input: `cua.click` (`element_index`/`element_token`/`snapshot_id` or `x`/`y`, `button`,
+  `count`, `modifier`, `action`, `delivery_mode`, `from_zoom`, `scope`),
+  `cua.double_click`, `cua.right_click`, `cua.drag`, `cua.type_text`, `cua.press_key`,
+  `cua.hotkey`, `cua.set_value`, `cua.scroll`
+
+Screenshots are written by cua-driver's `screenshot_out_file` argument for
+`get_window_state`/`get_desktop_state`; for `verify_state` the driver extracts the MCP
+image content block into the requested artifact path. Both paths validate the PNG and
+attach a `screenshot` object with path, dimensions, scale and MIME type. Input Actions are
+`external` effects; no model/agent loop is part of the runtime, so committed Flows stay
+deterministic `cua.*` Actions that can be recorded, replayed and accumulated as ordinary
+Flowwright evidence.
+
+Tool-level `isError` results keep the MCP connection alive and map to Flowwright
+categories: codes containing `not_found`, `stale`, `mismatch` or `unsatisfied` (for
+example `window_id_not_found`, `stale_snapshot`) are `assertion` failures; `invalid_*`,
+`missing_field`, `unknown_field` and unknown-tool errors are `infrastructure`; nested
+refusals such as `protected_resource_scope_invalid` and other tool/permission failures are
+`environment`. JSON-RPC errors and malformed MCP output are `infrastructure`; terminated
+or crashed MCP processes and missing/unreadable screenshots are `environment`.
+`capture_failure` writes a redacted, bounded `failure.json` (using the last `pid`/
+`window_id` state, or falling back to `get_accessibility_tree`) and `failure.png`, even
+after an abort triggers a fresh MCP connection.
+
+The extension manifest registers the `cua` provider and `cua.*` Action source in a
+workspace with `"extensions": {}` or an explicit `extensions.paths` entry; the committed
+`cua.actions.json` snapshot is checked against the registry. The model/agent loop stays
+outside the runtime: committed Flows use deterministic `cua.*` Actions and can be
+recorded, replayed and accumulated as ordinary Flowwright evidence.
+
+## Flow source formats
+
+Flow files accept JSON and YAML: `*.flow.json`, `*.flow.yaml`, `*.flow.yml`. Both decode
+into the same JSON-compatible document, so schema validation, lint, catalog, runner,
+evidence and `flow_hash` are shared; existing JSON Flows need no migration. YAML uses a
+strict YAML 1.2 core-style scalar subset: only `true`/`false` are booleans (`yes`, `no`,
+`on`, `off` stay strings), dates stay strings, keys must be strings, and duplicate keys
+or non-JSON values and tags (`.inf`, `.nan`, `!!timestamp`, `!!binary`, ...) are rejected.
+Source syntax errors report line and column as `FLOW-001`. A runnable example is
+`tests/fixtures/run/fake.flow.yaml`.
+
+`flowwright fmt` canonicalizes each source in its own format with the same key order;
+formatting YAML rewrites the document and does not preserve comments. `FLOW-002` checks
+canonical form for both formats. Workspace, matrix, Action manifest snapshots, recordings
+and evidence remain JSON.
+
+## Step descriptions
+
+Every step declares a `description` string in both JSON and YAML. Use it to say what the
+step does, why it exists, and what outcome the following assertion expects;
+`assert.message` remains the precise failure explanation. `description` belongs to the
+IR: `fmt` emits it first in each step, `catalog graph` carries it on the step node, and
+the console renders it under the step.
+
+`FLOW-035` reports every step whose `description` is missing, non-string, or blank,
+including nested `then`/`else`/`steps`/`parallel.branches`. Direct lint enables it with
+`flowwright lint --require-step-descriptions`. The pre-commit `flow-step-descriptions`
+row runs Flow lint on staged newly added or edited workspace Flows (under workspace
+roots) from their staged blobs with this rule enabled. Untouched legacy Flows are outside
+this row's diff and are not description-linted or asked to backfill descriptions; pure
+renames are skipped. Editing a Flow brings its whole file under `FLOW-035`, so add
+descriptions for its steps in the same change. Top-level `finally` steps follow the same
+description rule.
+
+The generic check ships in the core CLI as `flowwright hook-step-descriptions`
+(`--workspace FILE`, `--root DIR`; defaults to `flowwright.workspace.json` at the git
+top-level and the current git repository). It discovers staged Flow blobs with git,
+filters them to the workspace roots, runs the same lint including provider capability and
+descriptor target metadata, and never imports project Action code. Other projects can
+install it in their own commit hook without project tooling:
+
+```sh
+# .githooks/pre-commit
+flowwright hook-step-descriptions --workspace flowwright.workspace.json || exit 1
+```
+
+Exit codes are 0 for no relevant staged Flows or a clean lint, 1 for diagnostics and 2 for
+git/workspace/usage failures.
+
+## Verification entry points
+
+Flowwright is verified at four levels. Pick the cheapest one that can see the change;
+a real-app proof is only needed when the behavior lives outside the fake executor or
+contrib providers.
+
+| What changed | Entry | Evidence |
+| --- | --- | --- |
+| Flow JSON/YAML, bindings, Action manifest | `flowwright lint`, `flowwright snapshot --check` | diagnostics and snapshot drift |
+| Framework code (runner, expressions, evidence) | unit tests and `scripts/check_wheel.py` | unittest output and wheel install check |
+| Provider or Action behavior | a provider-driven Flow (`flowwright run`) | evidence manifest, trace, outcome, captures |
+| Reproduce a failure without the original process | `flowwright replay` | same recorded outcome |
+| Multiple inputs or machines | `flowwright matrix` with `--shard` / `--merge` | matrix summary |
+| Trace in external tooling | `--otel FILE`, `flowwright otel-check FILE` | OTLP/JSON |
+| Reports/CI annotations | `--report-dir DIR`, `flowwright report PATH` | JUnit/Markdown/HTML/annotations |
+| Commit-time step descriptions | `flowwright hook-step-descriptions` | FLOW-035 diagnostics |
+| Before landing | package unittest suite plus project gates | one gate result |
+
+Project-specific adapters add their own verification entries; a behavior-level proof
+should exercise the user path, not a test-only setter, and should capture the action plus
+the resulting state and side effects.
+
+## Runtime (Step 2)
+
+`FlowRunner` owns the provider lifecycle and executes the Step AST against an injected
+`ActionRegistry`. The Step 2 test double lives in `fake.py`:
+
+```python
+from flowwright.fake import FakeActionRegistry, FakeProvider
+from flowwright.runner import FlowRunner
+
+runner = FlowRunner(
+    FakeActionRegistry(),
+    {"fake": FakeProvider()},
+    flows={"login": reusable_flow_document},
+)
+result = runner.run(flow_document)
+assert result.passed, result.error
+```
+
+`result.trace` is an in-memory tuple of events; `result.exit_code` is 0 for pass, 1 for an
+assertion failure and 2 for environment/infrastructure errors.
+
+`flowwright run` executes a Flow with the provider named by its `run` block and writes
+`manifest.json`/`trace.jsonl`/`outcome.json` under the artifact root. The manifest carries
+`flow_hash` (normalized AST + referenced Flows + registry version) and `registry_hash`.
+Action evidence (screenshots, census JSON, image summaries) lands in the same run
+directory, so one outcome names everything it was judged on. A failed run also writes
+`failure-bundle.json` (`flowwright.failure-bundle/v1`) with the verdict, `failure_capture`,
+`soft_failures`, trace truncation metadata and the artifact file listing.
+
+Redaction and retention apply uniformly to evidence, recordings, OTel documents, matrix/
+suite summaries, provider/action logs and console reads: structured mappings are redacted
+by sensitive key, and strings by the text patterns. Console re-redacts files on read even
+when an older run wrote them before the policy existed. The artifact policies live in the
+workspace `redaction`/`evidence` blocks (see above); provider failure capture receives the
+active redactor and log byte limit through `FailureContext`.
+
+A runnable Flow may declare top-level `finally` steps. They run after the main sequence
+attempt, whether it passed or failed, with the same environment and before
+`provider.close`; a cleanup failure is recorded as `cleanup_error`/`cleanup_category` and
+does not replace an earlier failure. Reusable Flows cannot declare `finally` (`FLOW-036`).
+Providers may implement the optional `capture_failure(session, failure)` hook; on failure
+the runner invokes it while the session is still open (before `finally`), records a
+`provider.capture_failure` trace event and stores a returned metadata mapping as
+`failure_capture` in the outcome. Hook errors are traced without masking the Flow error.
+
+`run.timeout_s` bounds the whole run and a step's `timeout_s` bounds that step's subtree,
+including its retries. The effective deadline is the earliest active budget. Actions
+receive `ActionContext.deadline` (a monotonic timestamp), `ActionContext.cancel` (a
+`threading.Event`, also exposed as `cancelled`), `remaining_s` and `check_active()`.
+When a deadline expires or the run is cancelled, the runner sets `cancel`, calls the
+provider's optional `abort(session, reason)` hook once (`provider.abort` trace), and fails
+with an `ActionTimeout`: status `error`, exit code 2, category `timeout`, plus one `timeout`
+trace event. A provider's `abort` hook should terminate the process or session; an error
+raised by it is traced without masking the timeout. When a deadline is active, blocking
+Actions run on a daemon worker with the remaining budget so an Action that cannot observe
+`cancel` or `check_active()` cannot stall the run. After a timeout or cancellation,
+`finally` runs under a fresh `cancel` event with a bounded 30-second grace budget (unless
+a cleanup step declares its own shorter `timeout_s`).
+
+Project providers implement these hooks for their own resources; `abort` stops an
+owned process tree or session, and `capture_failure` writes bounded evidence into the run
+artifact directory and returns metadata. A mocked or custom provider can implement either
+hook independently.
+
+A Flow may declare `run.requirements`, a list of lowercase capability tokens
+(`^[a-z0-9][a-z0-9._:-]*$`). Before `provider.build`, the runner checks each name through
+the provider's optional `check_requirement(requirement, run)` hook or the provider's
+`capabilities` set; `BaseProvider` satisfies names in `capabilities` and rejects others.
+Each check emits a `requirement` trace event; an unmet requirement is an `environment`
+error (exit 2) before any provider lifecycle starts. When a workspace provider entry
+declares `capabilities`, lint reports `FLOW-037` for requirements outside that set. A
+`danger: destructive` Action is refused unless the run passes `--allow-danger <name>`;
+provider-specific target, locking and control-channel rules belong to the adapter.
+
+## Record, replay, matrix, OTel (Step 7)
+
+`run --record FILE` writes a `flowwright.recording/v1` document: every Action call's
+evaluated args plus its result or failure category, including `timeout` failures and
+cleanup steps. `replay` feeds those answers back to the same Flow with a no-op provider,
+so no engine, build or adapter module is needed. The Flow hash and registry hash must
+match; a changed Flow, a diverging Action stream or a different verdict is an
+infrastructure error, not a pass. Replay reconstructs the recorded close outcome and
+`failure_capture`, re-raises a recorded timeout as `ActionTimeout`, and compares
+`cleanup_error`/`cleanup_category` as part of the outcome.
+
+`run --fault ACTION=CATEGORY[@N]` injects a deterministic failure on one Action
+occurrence, for exercising retry and exit classification. `run --otel FILE` writes the
+trace as OTLP/JSON; `otel-check FILE` validates ids, parent links, timestamps, status and
+attributes without a collector. `timeout`, `provider.abort` and `provider.capture_failure`
+appear as span events (with `flow.reason` / `flow.failure_capture` attributes) on the
+active step or flow span, whose status is `error`.
+
+A matrix (`flowwright.matrix/v1`) is a list of Flows and ordered input axes. Each cell gets
+its own evidence directory. Cell rows and attempt rows carry `error_category`,
+`cleanup_error`, `cleanup_category` and `failure_capture` in addition to the evidence
+`outcome.json`. `--shard I/N` selects cells by their stable index; `--repeat N`
+marks a cell that only passes on a later attempt as flaky, and `--flake-budget R` turns a
+flake rate above the budget into exit 1. `matrix --merge` recombines shard summaries and
+rejects duplicate cells or summaries from another matrix. Python callers can run the same
+matrix through `flowwright.matrix.execute_matrix(..., on_cell=callback)`; the callback sees
+`"start"` before each cell and `"end"` with the result row after it, which lets a project
+runner add its own per-cell policy (such as desktop notices) without copying the loop.
+
+## Suites
+
+A suite (`flowwright.suite/v1`) is a standalone JSON document that selects runnable
+Flows and declares suite-level configuration and lifecycle:
+
+```json
+{
+  "schema": "flowwright.suite/v1",
+  "id": "sample.headless",
+  "title": "Sample headless suite",
+  "tags": ["smoke"],
+  "flows": ["sample.ui.*"],
+  "exclude": ["sample.ui.windowed"],
+  "flow_suite": "sample/control",
+  "flow_tags": ["smoke"],
+  "defaults": {
+    "provider": "sample",
+    "target": {"project": "SampleApp"},
+    "timeout_s": 120
+  },
+  "variables": {"marker": "shared"},
+  "environment": {"FLOWWRIGHT_MODE": "headless"},
+  "setup": ["suite.boot"],
+  "teardown": ["suite.shutdown"],
+  "skip": ["sample.ui.slow"],
+  "xfail": ["sample.ui.known"],
+  "quarantine": ["sample.ui.flaky"]
+}
+```
+
+Flow documents may carry `suite` and `tags` metadata for selection. `flows` is a list of
+Flow-id glob patterns; `exclude` removes matches; `flow_suite` matches the Flow `suite`
+field; `flow_tags` requires every listed tag. Every selected Flow and every setup or
+teardown match must be runnable, and an include pattern that matches nothing is an
+error. `defaults` fills a missing `run.provider`/`run.timeout_s` and merges `target`
+(Flow target keys win); `variables` are base Flow inputs overridden by CLI or matrix
+inputs; `environment` is applied to the runner process (and inherited subprocesses) for
+the suite run and restored afterwards.
+
+Setup Flows run in order once before selected Flows; teardown Flows run once afterwards
+even when setup or a selected Flow fails. Every executed Flow, including setup and
+teardown, gets its own provider session and artifact directory. If a setup Flow does not
+pass, the remaining setup Flows stop, selected Flows are recorded as skipped with reason
+`setup failed`, and teardown still runs. Modifier precedence is skip, then xfail, then
+quarantine: skipped Flows do not run; an xfail failure becomes `xfailed` (exit 0) while an
+xpass becomes `xpassed` (exit 1); a quarantined failure becomes `quarantined` (exit 0) with
+the original flow outcome preserved. `flowwright suite` writes `summary.json` with entry
+rows (role, effective status/exit code, original flow status, tags, cleanup/failure fields,
+artifacts) and returns the maximum effective entry exit code.
+
+A matrix may reference a suite path via its `"suite"` field (relative to the matrix file)
+or CLI `--suite FILE`. The matrix intersects that suite's selected Flows with its own
+`flows` list (preserving matrix order) and applies the suite's defaults, variables and
+environment to each cell. Suite lifecycle policies (`setup`, `teardown`, `skip`, `xfail`,
+`quarantine`) belong to the `suite` runner, not matrix expansion; matrix still owns flows
+× axes and cell rows.
+
+`suite`, `matrix`, `catalog`/`inventory` and `coverage` accept flow metadata filters:
+`--flow GLOB` (Flow id), `--tag TAG` (repeatable, all required), and `--flow-suite GLOB`
+(`--suite GLOB` alias on catalog/coverage) for the Flow `suite` field. `suite` and
+`matrix` apply them to their selected/matrix flows (setup/teardown still run for a
+filtered suite; filters apply before axes expansion); `catalog` and `coverage` derive
+their flow rows and coverage from the filtered Flows so displayed rows and coverage
+agree. `catalog` also lists workspace suites with selected Flows, lifecycle Flows and
+modifiers; the read-only console exposes `/api/suites`, shows suite/tag/requirement pills
+and metadata in flow detail, filters flow search on them, and summarizes declared suites
+on its overview.
+
+## Reports and CI annotations
+
+`run`, `replay`, `matrix` and `suite` accept `--report-dir DIR`, which writes
+`junit.xml`, `summary.md`, `summary.html` and `annotations.txt` after the command while
+stdout keeps its normal JSON payload. `flowwright report PATH` renders the same outputs
+later from a run evidence directory (or from a matrix/suite summary JSON file or its
+directory); `--junit FILE`, `--markdown FILE`, `--html FILE` and `--report-dir DIR` write
+files, `--annotations github` prints GitHub Actions workflow commands to stdout, and with
+no output option it prints the Markdown summary. The report command's exit code mirrors
+the input verdict. `--workspace FILE` selects a custom redaction policy.
+
+JUnit groups cases by provider or suite role: `failed`/`xpassed` become `<failure>`,
+`error` becomes `<error>`, and `skipped`/`xfailed`/`quarantined` become `<skipped>`;
+durations come from trace timestamps or recorded row timings. Markdown and HTML include
+totals, inputs, error category/message, cleanup and soft failures, failure capture, and
+artifact paths; HTML is a self-contained escaped page. GitHub annotations emit `::error`
+for failures/errors and `::warning` for flaky passes, with `%`, newlines, `:` and `,`
+escaped. All report output passes through the workspace redactor.
+
+## Console (Step 6)
+
+`flowwright console` serves a read-only single-page workbench from the standard library:
+Flows and their static graph, the Action snapshot, and every evidence run under
+`artifact_root` (manifest/outcome, trace events, screenshots and other files). It binds
+loopback by default, accepts GET only, and refuses paths outside a run directory. There is
+no editing, no Flow execution and no project-code import; the page reads the same
+workspace and snapshot the static tools use. No Node or CDN is involved; the console
+server itself uses only the standard library (Flow YAML decoding uses PyYAML).
+
+A run detail also exposes a recording when one is stored in the run directory or named by
+the manifest inside the workspace, and OTel spans either from an OTel JSON artifact or
+derived from the trace (`/api/runs/<name>/otel` returns the full document and structural
+validation problems). Matrix summary directories (`/api/matrices`, `/api/matrices/<name>`)
+and suite result directories (`/api/suite-results`, `/api/suite-results/<name>`) have
+their own tables; nested matrix/suite cell runs can be opened by their directory name.
+two runs can be compared via `/api/runs/compare?left=NAME&right=NAME` or the run page's
+compare control: verdicts, flow/registry hashes, trace-kind event counts, the first
+normalized event difference (timestamps ignored) and artifact file-set/size changes.
+All console JSON and text/JSON/JSONL file reads pass through the workspace redactor.
+
+`flowwright catalog` derives coverage, reachability and danger closures from the same
+workspace roots; `flowwright graph` emits step pointers that match the runner's trace
+(`/steps/0`, `/steps/3/then/0`, `/steps/4/parallel/branches/0/0`).
+
+## Expressions, assertions, retry and schema subsets
+
+`${...}` interpolation uses a deliberately small CEL-like subset, never `eval`. It
+supports `null`/booleans/numbers/strings, variables, member and index access, unary
+`not`/`!`/`-`, arithmetic `+ - * / %`, comparisons `== != < <= > >= in`, boolean
+`&& || and or`, and the functions `size`, `contains`, `startsWith`, `endsWith`, `lower`,
+`upper`, `matches`. A whole-string `${...}` keeps its value type; mixed strings render
+interpolated pieces as text. Unknown variables, missing fields, type-invalid operators
+and division by zero are evaluation errors. There is no ternary, lambda, custom-function,
+method-definition or arbitrary external call surface.
+
+Lint infers expression types from Flow `inputs`/`outputs` and Action result schemas and
+reports `FLOW-034` when a known type conflicts with the expected position: `if`,
+`select.where` and `retry.when` booleans, `select.from`/`foreach` arrays, Action argument
+types, Flow/call_flow input/output schemas, and assertion predicates (`regex` needs a
+string, `in_range` a number, ordering comparisons a number or string, `contains` a
+string/array/map). Unknown schemas and untyped values stay permissive rather than guessing.
+
+Assertions accept `"soft": true`; failed soft assertions record failed `assert` trace
+events, mark the containing step failed, continue execution, and are collected in
+`RunResult.soft_failures` (also `outcome.json`/recordings). If no hard failure occurs, the
+run ends as an assertion failure with all soft messages combined; a later hard/cleanup/
+close failure takes precedence while soft failures remain recorded.
+
+`retry` accepts `attempts`, `timeout_s`, `backoff_ms`, optional `on` (non-empty subset of
+`assertion`/`environment`/`infrastructure`) and optional `when` (`${...}` boolean over
+`error.category`, `error.message`, and `attempt`). Failures outside `on` or `when` are
+re-raised immediately unchanged; matching failures retry until attempts/timeout is
+exhausted. `ActionTimeout` is never retried and cancels the run; a step `timeout_s`
+bounds the whole retry subtree, capping backoff waits. Non-retried failures emit a
+`retry.stop` trace event with the reason (`category`, `predicate`, or `timeout`).
+
+Inline Action args/result, Flow inputs/outputs and provider descriptor target/options
+schemas are validated by the strict draft 2020-12 subset in `schema.py`. The subset
+accepts `$schema`/`$id`/`title`/`description` metadata, local `$ref`/`$defs`
+(current-document JSON Pointer only; sibling keywords still apply alongside `$ref`),
+`type`, `const`, `enum`, `required`, `properties`, `additionalProperties`, `items`
+(single schema, not tuple arrays), `minItems`/`maxItems`, `uniqueItems`,
+`minLength`/`maxLength`, `pattern`, `minimum`/`maximum` with exclusive variants,
+`allOf`/`anyOf`/`oneOf`/`not`, and `if`/`then`/`else`. Keyword value shapes are checked
+(`type` entries, unique `required`, non-negative bounds, compiled `pattern` via Python
+`re`); JSON Schema `format` is an annotation only and is not supported here.
+
+Every other keyword (`format`, `patternProperties`, `prefixItems`, `contains`,
+`minProperties`/`maxProperties`, `dependentRequired`, `unevaluated*`, remote refs, ...)
+is rejected by `validate_subschema` instead of silently ignored, and malformed keyword
+values are rejected too. Action authors hit this boundary eagerly:
+`ActionRegistry.register`, manifest loading/`flowwright snapshot`, provider descriptors
+and Flow lint (with the runner repeating the Flow input/output check before the provider
+lifecycle and before `call_flow`) all call `validate_subschema`; runtime validation never
+guesses at an unsupported keyword. The shipped schemas remain standard JSON Schema
+documents and can be validated by a full external validator, but Flowwright itself only
+implements this subset.
+
+## Adapter API contract
+
+`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"1"`) versions the
+stable Python surface for project adapters, external extension packages and embedded
+project runners. `flowwright.PUBLIC_MODULES` and `flowwright.PUBLIC_SYMBOLS` are the
+machine-readable contract; `tests/test_public_api.py` freezes them and proves every
+declared symbol imports. Changes to this surface update the API version and contract
+test; modules outside the list are implementation details.
+
+| Group | Public modules and key symbols |
+|---|---|
+| Execution entries | `flowwright.matrix.execute_matrix` (`flowwright.cli.execute_matrix` is the compatibility alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `load_suite`, `resolve_suite`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
+| Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
+| Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
+| Runtime and evidence helpers | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control`, `flowwright.image`, `flowwright.web_driver` |
+
+`flowwright.matrix.execute_matrix(workspace, matrix, ..., on_cell=callback)` executes a
+matrix from Python and returns its summary; the `on_cell` hook gets `"start"` before and
+`"end"` with the result row after each cell. `flowwright.cli.execute_matrix` re-exports
+the same function object.
+
+## Layout
+
+```text
+flowwright/
+  cli.py          fmt / lint / hook-step-descriptions / actions / snapshot / catalog /
+                  coverage / graph / run / replay / matrix / suite / report /
+                  adapter-template / otel-check / console
+  console.py      read-only HTTP server and JSON views
+  console_assets/ index.html, app.css, app.js (no external assets)
+  recording.py    Action-stream recorder, no-engine replayer, outcome checks
+  faults.py       deterministic per-Action fault registry
+  matrix.py       matrix expansion, sharding, summary merge, flake budget
+  suite.py        suite loader, flow selection/filters, defaults/env, effects
+  otel.py         OTLP/JSON exporter and structural validator
+  source.py       Flow source discovery and strict JSON/YAML decoding
+  fmt.py          canonical JSON/YAML serializer shared with lint's format check
+  lint.py         schema, step shape, bindings, Action references, call graph
+  hooks.py        generic staged-Flow description commit hook over git's index
+  expr.py         ${...} extraction and CEL-subset root identifiers
+  eval.py         CEL-subset evaluation and interpolation
+  schema.py       schema loader and strict draft 2020-12 subset validator
+  workspace.py    workspace + Action manifest snapshots
+  actions.py      Action registry, context and runtime args/result checks
+  process_control.py  cross-platform process groups, signals and tree termination
+  provider.py     provider lifecycle protocol and CloseOutcome
+  runner.py       FlowRunner: Step AST, assert, retry, parallel, call_flow
+  trace.py        in-memory trace events
+  fake.py         FakeProvider and FakeActionRegistry test doubles
+  catalog.py      inventory, coverage, reachability, danger closure, static graph
+  evidence.py     canonical flow/registry hash and manifest/trace/outcome writer
+  redaction.py    structured/text credential redaction policy for all artifacts
+  artifacts.py    evidence retention/truncation policy and UTF-8 text truncation
+  reports.py      JUnit XML, Markdown, HTML and GitHub annotation renderers
+  descriptor.py   provider descriptor loader and target/options schema validation
+  sdk.py          adapter contract checks, conformance mixin and template scaffold
+  image.py        stdlib PNG reader, luminance stats and screenshot diff
+  web_driver.py   stdlib Chrome DevTools driver, profiles, metrics and cleanup
+  contrib/        process provider + file/process/http/time/log/image generic Actions
+  schemas/        flow, actions, workspace, provider, extension, recording, matrix and suite schemas
+tests/            unittest suite and fixtures
+scripts/          check_boundary.py, check_portability.py, check_wheel.py, check_release.py gates
+.github/          CI workflow (Ubuntu/Windows/macOS, Python 3.12/3.13, optional Playwright job)
+extensions/       separate flowwright-extensions package (Playwright browser + cua-driver bridges)
+  flowwright_extensions/  browser/, cua/, manifest and Action snapshot JSON files
+  tests/          extension workspace collection, browser and cua tests
+  scripts/        extension wheel check
+```
+
+The core package's only mandatory third-party dependency is PyYAML, used to decode YAML
+Flow sources. Playwright is an optional extra of the separate `flowwright-extensions`
+package and is not needed by Flowwright core.
+`schema.py` implements exactly the draft 2020-12 keywords the shipped schemas use. The
+schemas themselves remain standard JSON Schema and can be validated by a full
+implementation when one is available.
+
+## Cross-platform and stability
+
+Core code uses `pathlib` and `sys.executable` in tests, not POSIX shells. Child process
+groups and tree termination live in `flowwright/process_control.py`: POSIX starts a new
+session and sends SIGTERM then SIGKILL to the process group; Windows uses
+`CREATE_NEW_PROCESS_GROUP` and `taskkill /PID ... /T` (then `/F` when needed) with a
+`terminate()` fallback. `web_driver`, the contrib process provider, the external CUA
+extension and downstream GUI/Web providers share these helpers. `scripts/check_portability.py`
+rejects raw `start_new_session`, `creationflags`, `os.killpg`,
+`CREATE_NEW_PROCESS_GROUP` and `taskkill` outside `process_control.py` across core and
+the extensions package; `scripts/check_boundary.py` limits core imports to the standard
+library, PyYAML and `flowwright` itself. Both gates ship mutation `--self-test`s.
+
+Verified on darwin/arm64: 315 core tests and 54 extension tests (two optional live tests
+skipped without Playwright or `cua-driver`; the live read-only check-permissions/
+list-apps/list-windows/screen-size smoke ran against local cua-driver 0.21.0 using a
+private daemon socket, and left no daemon running) run in roughly 7s and 5s respectively;
+the non-live suites are repeat-stable across consecutive runs. Linux
+and Windows branches are unit-tested with mocked platform switches/taskkill and are
+exercised by the packaged CI workflow; this checkout has no real Linux or Windows runner.
+`tests/test_stability.py` guards repeated-run trace determinism, a 400-step Flow scale run
+and parallel session cleanup; real-app stability stays with `flowwright matrix --repeat`,
+replay and smoke Flow entries.
+
+## Packaging and install
+
+This repository is the standalone `flowwright` core package plus the separate
+`flowwright-extensions` package under `extensions/`. The core version is declared
+statically in `pyproject.toml` and checked against `flowwright/__init__.py` by the
+packaging tests; wheels include the schemas, console assets and the contrib process
+descriptor as package data, and the `flowwright` console script dispatches to
+`flowwright.cli:main`. `python -m flowwright` is equivalent. The supported interpreter
+range is Python 3.12–3.13; the only runtime dependency is PyYAML. Release history and the
+0.1.0 verification summary live in [CHANGELOG.md](CHANGELOG.md).
+
+```bash
+uv build --wheel --out-dir dist
+uv build --wheel --out-dir dist extensions
+flowwright --version
+python scripts/check_wheel.py dist
+python extensions/scripts/check_wheel.py dist
+```
+
+`scripts/check_wheel.py` inspects the wheel contents and entry point, installs it into a
+temporary virtual environment, runs the console script and module entry point, and loads
+every schema and packaged resource from the installed copy. `python -m unittest discover
+-s tests -t .` runs the same tests when invoked with `PYTHONPATH=.` or from the package
+root. Project-specific adapters and Flows live outside this package; each project keeps
+its adapter guide alongside its workspace and Flow definitions.
+
+## Verification
+
+From the repository root (or an installed wheel):
+
+```bash
+python scripts/check_release.py
+# build both wheels into dist/, then include install checks:
+python scripts/check_release.py --dist dist
+```
+
+`scripts/check_release.py` runs the boundary/portability gates with their mutation
+self-tests, the core and extension unit tests, and — when `--dist DIR` names a directory
+containing both wheels — installs and checks both wheels. Individual commands remain
+available:
+```bash
+python scripts/check_boundary.py --self-test
+python scripts/check_boundary.py
+python scripts/check_portability.py --self-test
+python scripts/check_portability.py
+python -m unittest discover -s tests -t .
+python -m flowwright --version
+python scripts/check_wheel.py dist
+```
+
+`.github/workflows/ci.yml` runs the boundary and portability gates (including their
+self-tests), core and extension unit tests, and both wheel install checks on Ubuntu,
+Windows and macOS for Python 3.12 and 3.13, plus the optional Playwright job. It builds
+the core and extension wheels into the same `dist` directory so the extension wheel check
+runs against the real installed core wheel and default extension discovery.
+Project-specific verification belongs to the adapter README of the project adapter in
+that project's repository.

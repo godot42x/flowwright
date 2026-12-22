@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowwright.dev/schema/matrix/v1",
+  "title": "Flowwright matrix",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "flows"],
+  "properties": {
+    "schema": {"const": "flowwright.matrix/v1"},
+    "flows": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "suite": {"type": "string", "minLength": 1},
+    "axes": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/axis"}
+    }
+  },
+  "$defs": {
+    "axis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "values"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "values": {"type": "array", "minItems": 1}
+      }
+    }
+  }
+}

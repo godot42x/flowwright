@@ -1,0 +1,15 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "with_run",
+  "run": {
+    "provider": "demo"
+  },
+  "steps": [
+    {
+      "call": "demo.wait.frames",
+      "args": {
+        "frames": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "flowwright.flow/v1",
+  "id": "cycle.b",
+  "steps": [
+    {
+      "call_flow": "cycle.a"
+    }
+  ]
+}

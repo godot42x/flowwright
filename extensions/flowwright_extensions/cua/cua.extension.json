@@ -1,0 +1,22 @@
+{
+  "schema": "flowwright.extension/v1",
+  "id": "cua",
+  "title": "cua-driver desktop bridge",
+  "description": "Optional external bridge exposing the cua-driver desktop provider and deterministic cua.* Flow Actions.",
+  "root": "../..",
+  "providers": [
+    {
+      "id": "cua",
+      "descriptor": "cua.provider.json",
+      "module": "flowwright_extensions.cua.cua_provider",
+      "factory": "create_provider"
+    }
+  ],
+  "actions": [
+    {
+      "manifest": "cua.actions.json",
+      "module": "flowwright_extensions.cua.cua_actions",
+      "factory": "create_registry"
+    }
+  ]
+}

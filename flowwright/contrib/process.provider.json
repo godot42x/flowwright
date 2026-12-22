@@ -1,0 +1,25 @@
+{
+  "$schema": "https://flowwright.dev/schema/provider/v1",
+  "schema": "flowwright.provider/v1",
+  "id": "process",
+  "title": "Local process",
+  "description": "Starts one local process, captures its combined stdout/stderr log and stops it on close or abort.",
+  "capabilities": ["process", "filesystem"],
+  "target": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["command"],
+    "properties": {
+      "command": {
+        "oneOf": [
+          {"type": "string", "minLength": 1},
+          {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+        ]
+      },
+      "args": {"type": "array", "items": {"type": "string"}},
+      "cwd": {"type": "string", "minLength": 1},
+      "env": {"type": "object", "additionalProperties": {"type": "string"}},
+      "stop_grace_s": {"type": "number", "minimum": 0}
+    }
+  }
+}
