@@ -27,6 +27,14 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("pyyaml", project["dependencies"][0].lower())
         self.assertNotIn("playwright", project.get("optional-dependencies", {}))
 
+    def test_ci_workflow_installs_runtime_dependencies_and_local_extension_extra(self):
+        workflow = (PACKAGE_ROOT / ".github" / "workflows" / "ci.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("python -m pip install -e .", workflow)
+        self.assertIn('python -m pip install . "./extensions[playwright]"', workflow)
+        self.assertNotIn('python -m pip install . "extensions[playwright]"', workflow)
+
     def test_package_data_resources_are_loadable_from_the_package(self):
         root = resources.files("flowwright")
         for name in schema.SCHEMA_NAMES:
