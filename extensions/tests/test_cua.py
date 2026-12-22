@@ -81,8 +81,13 @@ def record(entry, state=None):
         entry["env"] = {
             name: os.environ.get(name) for name in probe if isinstance(name, str)
         }
-    with open(log_path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=True) + "\n")
+    data = (json.dumps(entry, ensure_ascii=True) + "\n").encode("utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(log_path, flags, 0o644)
+    try:
+        os.write(descriptor, data)
+    finally:
+        os.close(descriptor)
 
 
 def pick(state, key):
@@ -1114,7 +1119,9 @@ class CuaActionTests(CuaTestCase):
         self.assertEqual(first["max_elements"], 10)
         self.assertEqual(first["max_depth"], 3)
         self.assertIs(first["include_screenshot"], True)
-        self.assertTrue(first["screenshot_out_file"].endswith("shots/state.png"))
+        self.assertEqual(
+            Path(first["screenshot_out_file"]).resolve(), saved.resolve()
+        )
 
         self.invoke("cua.click", {"element_index": 2}, session)
         click_args = self.tool_calls("click")[-1]["arguments"]
@@ -1238,7 +1245,9 @@ class CuaActionTests(CuaTestCase):
         self.assertEqual(saved.read_bytes(), PNG)
         args = self.tool_calls("get_desktop_state")[-1]["arguments"]
         self.assertEqual(args["session"], "sess-1")
-        self.assertTrue(args["screenshot_out_file"].endswith("shots/desk.png"))
+        self.assertEqual(
+            Path(args["screenshot_out_file"]).resolve(), saved.resolve()
+        )
         default_path = self.artifacts / "cua-steps-0.png"
         result = self.invoke("cua.desktop_state", {}, session)
         self.assertEqual(result["screenshot"]["path"], str(default_path))

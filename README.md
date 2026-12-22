@@ -838,7 +838,7 @@ rejects raw `start_new_session`, `creationflags`, `os.killpg`,
 the extensions package; `scripts/check_boundary.py` limits core imports to the standard
 library, PyYAML and `flowwright` itself. Both gates ship mutation `--self-test`s.
 
-Verified on darwin/arm64: 315 core tests and 54 extension tests (two optional live tests
+Verified on darwin/arm64: 316 core tests and 54 extension tests (two optional live tests
 skipped without Playwright or `cua-driver`; the live read-only check-permissions/
 list-apps/list-windows/screen-size smoke ran against local cua-driver 0.21.0 using a
 private daemon socket, and left no daemon running) run in roughly 7s and 5s respectively;
