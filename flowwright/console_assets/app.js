@@ -12,8 +12,11 @@ const state = {
   executions: null,
   activeExecution: null,
   selectedFlows: new Set(),
+  tagFilter: new Set(),
+  collapsedTree: new Set(),
   runnerTimer: null,
   runnerSync: null,
+  runnerRenderTree: null,
 };
 
 const NS = "http://www.w3.org/2000/svg";
@@ -899,17 +902,68 @@ function flowDestructiveActions(flow) {
 function runnerVisibleFlows() {
   const filter = state.filter.trim().toLowerCase();
   return state.flows.filter((flow) => {
+    const tags = Array.isArray(flow.tags) ? flow.tags : [];
+    for (const tag of state.tagFilter) {
+      if (!tags.includes(tag)) return false;
+    }
     if (!filter) return true;
     const searchable = [
       flow.id,
       flow.title || "",
       flow.path || "",
       flow.suite || "",
-      ...(flow.tags || []),
+      ...tags,
       ...(flow.requirements || []),
     ].join(" ");
     return searchable.toLowerCase().includes(filter);
   });
+}
+
+function runnerTagCounts() {
+  const counts = new Map();
+  for (const flow of state.flows) {
+    for (const tag of flow.tags || []) {
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+  }
+  return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+function buildFlowTree(flows) {
+  const root = { name: "all", path: "", children: new Map(), flows: [] };
+  for (const flow of flows) {
+    const parts = String(flow.id).split(".").filter(Boolean);
+    let node = root;
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      const segment = parts[index];
+      const path = node.path ? `${node.path}.${segment}` : segment;
+      if (!node.children.has(segment)) {
+        node.children.set(segment, {
+          name: segment,
+          path,
+          children: new Map(),
+          flows: [],
+        });
+      }
+      node = node.children.get(segment);
+    }
+    node.flows.push(flow);
+  }
+  return root;
+}
+
+function runnerFlowSelectable(flow, available) {
+  return Boolean(available && flow.runnable && flow.provider);
+}
+
+function selectableFlowsInNode(node, available, output = []) {
+  for (const flow of node.flows) {
+    if (runnerFlowSelectable(flow, available)) output.push(flow);
+  }
+  for (const child of node.children.values()) {
+    selectableFlowsInNode(child, available, output);
+  }
+  return output;
 }
 
 function selectedRunnerFlows() {
@@ -1070,6 +1124,7 @@ async function refreshRunnerExecutions() {
     state.executions = data;
     state.activeExecution = data.active;
     renderExecutionPanel();
+    if (typeof state.runnerRenderTree === "function") state.runnerRenderTree();
     if (typeof state.runnerSync === "function") state.runnerSync();
     if (!data.active) {
       stopExecutionPolling();
@@ -1094,6 +1149,7 @@ async function submitExecution(flowIds, approvals) {
     state.executions = Object.assign({}, previous, { active: data.execution });
     state.activeExecution = data.execution;
     renderExecutionPanel();
+    if (typeof state.runnerRenderTree === "function") state.runnerRenderTree();
     if (typeof state.runnerSync === "function") state.runnerSync();
     startExecutionPolling();
     return true;
@@ -1162,9 +1218,9 @@ function renderRunnerView() {
   root.append(
     pageHead(
       "Run Flows",
-      "preview every Flow and run a serial batch by hand",
+      "preview and filter every Flow by namespace and tag, then run a serial batch by hand",
       pill(`${state.flows.filter((flow) => flow.runnable).length} runnable`, "green"),
-      h("button", { class: "pill blue", type: "button", onclick: showRunner }, "Refresh")
+      h("button", { class: "pill blue", type: "button", onclick: () => showRunner() }, "Refresh")
     )
   );
   if (!data.available) {
@@ -1173,6 +1229,52 @@ function renderRunnerView() {
     );
   }
   root.append(h("div", { id: "runner-message", class: "error-box", style: "display:none" }));
+
+  const tagCounts = runnerTagCounts();
+  const tagRow = h("div", { class: "tag-filter" });
+  if (tagCounts.length === 0) {
+    tagRow.append(h("span", { class: "faint" }, "No Flow tags in this workspace."));
+  } else {
+    tagRow.append(
+      h("span", { class: "faint" }, state.tagFilter.size ? "Tags (all selected):" : "Tags:")
+    );
+    for (const [tag, count] of tagCounts) {
+      const active = state.tagFilter.has(tag);
+      tagRow.append(
+        h(
+          "button",
+          {
+            type: "button",
+            class: `pill mono${active ? " active" : ""}`,
+            "aria-pressed": active ? "true" : "false",
+            onclick: () => {
+              if (state.tagFilter.has(tag)) state.tagFilter.delete(tag);
+              else state.tagFilter.add(tag);
+              renderRunnerView();
+            },
+          },
+          `${tag} (${count})`
+        )
+      );
+    }
+    if (state.tagFilter.size > 0) {
+      tagRow.append(
+        h(
+          "button",
+          {
+            type: "button",
+            class: "pill",
+            onclick: () => {
+              state.tagFilter.clear();
+              renderRunnerView();
+            },
+          },
+          "Clear tags"
+        )
+      );
+    }
+  }
+
   const approveInput = h("input", { id: "runner-approve", type: "checkbox" });
   const approveLabel = h("span", {});
   const approveWrap = h("label", { class: "check-label" }, approveInput, approveLabel);
@@ -1189,13 +1291,11 @@ function renderRunnerView() {
       type: "button",
       onclick: () => {
         for (const flow of selectable) state.selectedFlows.add(flow.id);
-        document.querySelectorAll("#runner-table input[data-flow-id]").forEach((box) => {
-          box.checked = state.selectedFlows.has(box.dataset.flowId);
-        });
-        if (typeof state.runnerSync === "function") state.runnerSync();
+        renderTree();
+        syncControls();
       },
     },
-    "Select all runnable"
+    "Select all shown"
   );
   const clear = h(
     "button",
@@ -1204,10 +1304,8 @@ function renderRunnerView() {
       type: "button",
       onclick: () => {
         state.selectedFlows.clear();
-        document.querySelectorAll("#runner-table input[data-flow-id]").forEach((box) => {
-          box.checked = false;
-        });
-        if (typeof state.runnerSync === "function") state.runnerSync();
+        renderTree();
+        syncControls();
       },
     },
     "Clear"
@@ -1222,36 +1320,78 @@ function renderRunnerView() {
     approveWrap
   );
   root.append(
-    panel("Batch execution", "serial queue through the flowwright CLI", controls)
+    panel(
+      "Batch execution",
+      "serial queue through the flowwright CLI · TreeView selects runnable leaves",
+      h("div", {}, tagRow, controls)
+    )
   );
   root.append(h("div", { id: "execution-panel" }));
   renderExecutionPanel();
-  if (flows.length === 0) {
-    root.append(h("div", { class: "empty" }, "No Flows match."));
-  } else {
-    const body = h("tbody");
-    for (const flow of flows) {
+
+  const treeHost = h("div", { id: "runner-tree", class: "flow-tree" });
+
+  function runnerBusy() {
+    const current = state.executions || data;
+    return Boolean(current.active) || !data.available;
+  }
+
+  function renderTree() {
+    treeHost.replaceChildren();
+    const visible = runnerVisibleFlows();
+    const tree = buildFlowTree(visible);
+    if (visible.length === 0) {
+      treeHost.append(h("div", { class: "empty" }, "No Flows match."));
+      state.runnerSync?.();
+      return;
+    }
+    const busy = runnerBusy();
+    const available = data.available;
+
+    function groupCheckbox(node, label) {
+      const selectableInNode = selectableFlowsInNode(node, available);
+      const total = selectableInNode.length;
+      const selected = selectableInNode.filter((flow) => state.selectedFlows.has(flow.id)).length;
+      const input = h("input", { type: "checkbox", "aria-label": label });
+      input.checked = total > 0 && selected === total;
+      input.indeterminate = selected > 0 && selected < total;
+      input.disabled = busy || total === 0;
+      input.addEventListener("change", () => {
+        for (const flow of selectableInNode) {
+          if (input.checked) state.selectedFlows.add(flow.id);
+          else state.selectedFlows.delete(flow.id);
+        }
+        renderTree();
+        syncControls();
+      });
+      return { input, total, selected };
+    }
+
+    function appendFlow(flow, depth) {
+      const enabled = runnerFlowSelectable(flow, available);
       const checkbox = h("input", {
         type: "checkbox",
         "data-flow-id": flow.id,
         "aria-label": `Select ${flow.id}`,
-        checked: state.selectedFlows.has(flow.id),
-        onchange: (event) => {
-          if (event.target.checked) state.selectedFlows.add(flow.id);
-          else state.selectedFlows.delete(flow.id);
-          if (typeof state.runnerSync === "function") state.runnerSync();
-        },
       });
-      if (!flow.runnable || !flow.provider || !data.available) checkbox.disabled = true;
+      checkbox.checked = state.selectedFlows.has(flow.id);
+      checkbox.disabled = busy || !enabled;
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) state.selectedFlows.add(flow.id);
+        else state.selectedFlows.delete(flow.id);
+        renderTree();
+        syncControls();
+      });
       const danger = flowDestructiveActions(flow);
-      body.append(
+      treeHost.append(
         h(
-          "tr",
-          {},
-          h("td", {}, checkbox),
+          "div",
+          { class: "tree-row leaf", style: `padding-left:${16 + depth * 20}px` },
+          h("span", { class: "tree-spacer" }),
+          checkbox,
           h(
-            "td",
-            {},
+            "div",
+            { class: "tree-flow" },
             h(
               "a",
               {
@@ -1264,48 +1404,68 @@ function renderRunnerView() {
               },
               flow.title || flow.id
             ),
-            h("div", { class: "faint mono" }, flow.id)
+            h("span", { class: "faint mono" }, flow.id)
           ),
           h(
-            "td",
-            {},
+            "div",
+            { class: "tree-meta" },
             flow.runnable && flow.provider
               ? pill(flow.provider, "blue")
-              : pill(flow.runnable ? "no provider" : "reusable", "purple")
-          ),
-          h("td", {}, chipList(flow.tags || [], "mono")),
-          h("td", {}, flow.suite ? pill(flow.suite, "mono") : h("span", { class: "faint" }, "—")),
-          h("td", {}, danger.length ? chipList(danger, "danger") : h("span", { class: "faint" }, "none")),
-          h("td", { class: "muted" }, flow.description || "")
+              : pill(flow.runnable ? "no provider" : "reusable", "purple"),
+            ...((flow.tags || []).length ? [chipList(flow.tags, "mono")] : []),
+            ...(danger.length ? [chipList(danger, "danger")] : [])
+          )
         )
       );
     }
-    const table = h(
-      "table",
-      { id: "runner-table" },
-      h(
-        "thead",
-        {},
+
+    function appendNode(node, depth) {
+      const collapsed = state.collapsedTree.has(node.path);
+      const { input, total, selected } = groupCheckbox(
+        node,
+        node.path === "" ? "Select all matching Flows" : `Select ${node.path}`
+      );
+      const hasChildren = node.children.size > 0;
+      const toggle = hasChildren
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "tree-toggle",
+              "aria-label": collapsed ? `Expand ${node.path || "all"}` : `Collapse ${node.path || "all"}`,
+              onclick: () => {
+                if (state.collapsedTree.has(node.path)) state.collapsedTree.delete(node.path);
+                else state.collapsedTree.add(node.path);
+                renderTree();
+              },
+            },
+            collapsed ? "▸" : "▾"
+          )
+        : h("span", { class: "tree-spacer" });
+      treeHost.append(
         h(
-          "tr",
-          {},
-          h("th", {}, ""),
-          h("th", {}, "Flow"),
-          h("th", {}, "Provider"),
-          h("th", {}, "Tags"),
-          h("th", {}, "Suite"),
-          h("th", {}, "Destructive"),
-          h("th", {}, "Description")
+          "div",
+          { class: `tree-row group${node.path === "" ? " root" : ""}`, style: `padding-left:${16 + depth * 20}px` },
+          toggle,
+          input,
+          h("span", { class: "tree-label" }, node.path === "" ? "All matching Flows" : node.name),
+          h("span", { class: "tree-count mono faint" }, `${selected}/${total}`)
         )
-      ),
-      body
-    );
-    root.append(panel("Flows", `${flows.length} of ${state.flows.length}`, table, true));
+      );
+      if (collapsed) return;
+      for (const flow of node.flows) appendFlow(flow, depth + 1);
+      for (const child of [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+        appendNode(child, depth + 1);
+      }
+    }
+
+    appendNode(tree, 0);
+    state.runnerSync?.();
   }
-  state.runnerSync = () => {
+
+  function syncControls() {
     const selected = selectedRunnerFlows();
-    const current = state.executions || data;
-    const busy = Boolean(current.active) || !data.available;
+    const busy = runnerBusy();
     selectedCount.textContent = selected.length ? `${selected.length} selected` : "none selected";
     runButton.textContent = `Run selected (${selected.length})`;
     runButton.disabled = busy || selected.length === 0;
@@ -1316,12 +1476,14 @@ function renderRunnerView() {
     approveLabel.textContent = `Approve destructive Actions (${destructive.join(", ")})`;
     approveInput.disabled = busy;
     if (destructive.length === 0) approveInput.checked = false;
-    document.querySelectorAll("#runner-table input[data-flow-id]").forEach((box) => {
-      const flow = state.flows.find((item) => item.id === box.dataset.flowId);
-      box.disabled = busy || !flow || !flow.runnable || !flow.provider;
-    });
-  };
-  state.runnerSync();
+  }
+
+  state.runnerSync = syncControls;
+  state.runnerRenderTree = renderTree;
+  treeHost.setAttribute("data-flow-count", String(flows.length));
+  root.append(panel("Flows", `${flows.length} of ${state.flows.length}`, treeHost, true));
+  renderTree();
+  syncControls();
 }
 
 function showRuns() {
@@ -1815,7 +1977,10 @@ function boot() {
   $("#flow-search").addEventListener("input", (event) => {
     state.filter = event.target.value;
     renderFlowList();
-    if (state.view === "run") showRunner();
+    if (state.view === "run") {
+      if (state.executions) renderRunnerView();
+      else showRunner();
+    }
   });
 
   document.addEventListener("keydown", (event) => {
@@ -1826,7 +1991,10 @@ function boot() {
       $("#flow-search").value = "";
       state.filter = "";
       renderFlowList();
-      if (state.view === "run") showRunner();
+      if (state.view === "run") {
+        if (state.executions) renderRunnerView();
+        else showRunner();
+      }
       $("#flow-search").blur();
     }
   });

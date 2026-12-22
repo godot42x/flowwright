@@ -493,9 +493,40 @@ details.raw[open] summary { border-bottom: 1px solid var(--border); }
 .flow-link:hover { color: var(--accent); text-decoration: underline; }
 .check-label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 input[type="checkbox"] { accent-color: var(--accent); }
+.pill.active { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 button.pill:disabled { opacity: 0.45; cursor: not-allowed; }
 button.pill:disabled:hover { border-color: var(--border); }
 .runner-controls .muted { margin-right: auto; }
+.tag-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.flow-tree { display: flex; flex-direction: column; }
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.tree-row:last-child { border-bottom: none; }
+.tree-row.group { background: var(--panel-2); font-weight: 600; }
+.tree-row.group.root { border-bottom-color: var(--border-strong); }
+.tree-toggle {
+  width: 20px;
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: center;
+}
+.tree-toggle:hover { color: var(--text); }
+.tree-spacer { width: 20px; flex: none; }
+.tree-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-count { flex: none; }
+.tree-flow { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.tree-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-left: auto; align-items: center; }
+.tree-flow input[type="checkbox"], .tree-row > input[type="checkbox"] { flex: none; }
 select {
   font: inherit;
   color: var(--text);

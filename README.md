@@ -679,8 +679,12 @@ human-triggered execution view. It binds loopback by default and refuses paths o
 run directory. No Node or CDN is involved; the console server itself uses only the
 standard library (Flow YAML decoding uses PyYAML).
 
-The Run view previews every Flow and lets a person select runnable Flows, explicitly
-approve destructive Actions, and start a serial batch. `POST /api/executions` with
+The Run view previews every Flow as a TreeView keyed by the dot-separated Flow id
+namespace, with tag chips (multiple selected tags intersect) and the global text filter.
+Every tree level has a tri-state checkbox: checking a group selects all selectable
+descendant Flows, checking a descendant marks its ancestors indeterminate, and reusable
+Flows stay disabled. A person can select runnable Flows, explicitly approve destructive
+Actions, and start a serial batch. `POST /api/executions` with
 `Content-Type: application/json` and `{"flows": [...], "approvals": [...]}` validates the
 request against the workspace inventory and enqueues one batch; only one batch runs at a
 time. The console process never imports project provider modules: each Flow runs through

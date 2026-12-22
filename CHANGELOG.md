@@ -7,6 +7,10 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Console Run tree view: group Flows by dot-separated id namespace with tag chips
+  (multi-tag intersection) and the text filter, tri-state group checkboxes that select
+  selectable descendants and show indeterminate ancestors, collapsible nodes, and the
+  existing serial batch execution controls.
 - Console Run view: preview every Flow, select runnable Flows by hand, approve destructive
   Actions explicitly, and start one serial batch. `POST /api/executions` enqueues the
   selected Flow ids, `GET /api/executions` / `GET /api/executions/<id>` expose item
