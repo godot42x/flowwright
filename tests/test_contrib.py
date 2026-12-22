@@ -87,6 +87,7 @@ class FileActionTests(unittest.TestCase):
         info = self.invoke("file.exists", {"path": str(path)})
         self.assertTrue(info["exists"])
         self.assertEqual(info["size"], len("hello\nworld\n"))
+        self.assertEqual(path.read_bytes(), b"hello\nworld\n")
         self.assertFalse(self.invoke("file.exists", {"path": str(self.root / "missing")})["exists"])
         read = self.invoke("file.read_text", {"path": str(path)})
         self.assertEqual(read["text"], "hello\nworld\n")

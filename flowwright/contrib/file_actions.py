@@ -39,7 +39,7 @@ def write_text_action(context: ActionContext, args: dict[str, Any]) -> dict[str,
     append = bool(args.get("append", False))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a" if append else "w", encoding=encoding) as stream:
+        with path.open("a" if append else "w", encoding=encoding, newline="") as stream:
             stream.write(args["text"])
     except OSError as error:
         raise ActionError("environment", f"cannot write {path}: {error}") from error
