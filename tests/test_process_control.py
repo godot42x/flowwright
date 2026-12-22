@@ -3,6 +3,7 @@ from __future__ import annotations
 import signal
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from unittest import mock
@@ -11,6 +12,7 @@ from flowwright import process_control
 from flowwright.process_control import (
     new_process_group_kwargs,
     signal_process_tree,
+    terminate_process_id,
     terminate_process_tree,
 )
 
@@ -108,6 +110,28 @@ class ProcessControlTests(unittest.TestCase):
                 process.wait(timeout=2)
         self.assertIsNotNone(code)
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_terminate_process_id_stops_an_unowned_group_leader(self):
+        self.assertFalse(terminate_process_id(0))
+        process = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            **new_process_group_kwargs(),
+        )
+        try:
+            results: list[bool] = []
+            thread = threading.Thread(
+                target=lambda: results.append(terminate_process_id(process.pid, timeout_s=2))
+            )
+            thread.start()
+            self.assertIsNotNone(process.wait(timeout=5))
+            thread.join(timeout=5)
+            self.assertEqual(results, [True])
+        finally:
+            if process.poll() is None:
+                terminate_process_tree(process, timeout_s=1)
 
     def test_signal_after_exit_is_a_noop(self):
         process = mock.Mock()

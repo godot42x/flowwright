@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Final
 
-API_VERSION: Final = "1"
+API_VERSION: Final = "2"
 
 PUBLIC_MODULES: Final = (
     "flowwright",
@@ -23,6 +23,7 @@ PUBLIC_MODULES: Final = (
     "flowwright.fake",
     "flowwright.fmt",
     "flowwright.hooks",
+    "flowwright.hosting",
     "flowwright.image",
     "flowwright.lint",
     "flowwright.matrix",
@@ -57,6 +58,11 @@ PUBLIC_SYMBOLS: Final = {
         "DEFAULT_WORKSPACE_NAME", "check_staged_flow_descriptions", "staged_flow_paths",
         "repository_root",
     ),
+    "flowwright.hosting": (
+        "HostError", "HostBusyError", "HostEndpoint", "HostRecord", "HostDriver",
+        "HostLease", "HostManager", "HOSTS_SCHEMA", "DEFAULT_LEASE_TTL_S",
+        "DEFAULT_IDLE_TTL_S",
+    ),
     "flowwright.image": (
         "Image", "ImageError", "Box", "Stats", "Diff", "SUPPORTED", "read_png",
         "read_png_bytes", "stats", "diff", "describe", "write_heatmap",
@@ -69,6 +75,7 @@ PUBLIC_SYMBOLS: Final = {
     ),
     "flowwright.process_control": (
         "new_process_group_kwargs", "signal_process_tree", "terminate_process_tree",
+        "terminate_process_id",
     ),
     "flowwright.provider": ("Provider", "BaseProvider", "CloseOutcome", "FailureContext"),
     "flowwright.redaction": ("Redactor", "DEFAULT_KEYS", "DEFAULT_PATTERNS", "DEFAULT_REPLACEMENT"),

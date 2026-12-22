@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import time
 from typing import Any
 
 
@@ -99,3 +100,59 @@ def terminate_process_tree(process: subprocess.Popen[Any], timeout_s: float = 5.
         return process.wait(timeout=timeout_s)
     except subprocess.TimeoutExpired:
         return process.poll()
+
+
+def terminate_process_id(pid: int, timeout_s: float = 5.0) -> bool:
+    """Stop a process launched with `new_process_group_kwargs` by its pid.
+
+    Used when the process was started by another CLI process, so there is no
+    `subprocess.Popen` handle to wait on. POSIX signals the process group `pid`;
+    Windows uses `taskkill /T`. Returns whether the process is believed gone.
+    """
+    if pid <= 0:
+        return False
+    if _is_windows():
+        if _taskkill(pid, force=True) == 0:
+            return True
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            return True
+        return False
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+    if _wait_process_group_gone(pid, timeout_s):
+        return True
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    return _wait_process_group_gone(pid, timeout_s)
+
+
+def _wait_process_group_gone(pid: int, timeout_s: float) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)

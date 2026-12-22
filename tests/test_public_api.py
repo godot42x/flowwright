@@ -7,7 +7,7 @@ import unittest
 import flowwright
 from flowwright import api, cli, matrix
 
-EXPECTED_API_VERSION = "1"
+EXPECTED_API_VERSION = "2"
 EXPECTED_PUBLIC_MODULES = {
     "flowwright",
     "flowwright.actions",
@@ -19,6 +19,7 @@ EXPECTED_PUBLIC_MODULES = {
     "flowwright.fake",
     "flowwright.fmt",
     "flowwright.hooks",
+    "flowwright.hosting",
     "flowwright.image",
     "flowwright.lint",
     "flowwright.matrix",

@@ -554,6 +554,38 @@ declares `capabilities`, lint reports `FLOW-037` for requirements outside that s
 `danger: destructive` Action is refused unless the run passes `--allow-danger <name>`;
 provider-specific target, locking and control-channel rules belong to the adapter.
 
+## Hosted instances
+
+Providers that start slow hosts (an editor, a game client, a browser) can keep the host
+across Flows and across CLI processes through `flowwright.hosting`. A provider implements
+`HostDriver` (`start`, `probe`, `stop`, `attach`) and opts in when a Flow requests it;
+`HostManager` stores a JSON registry and a cross-process file lock in one directory.
+Records hold the key, a spec fingerprint, pid, driver data, timestamps, idle lifetime and
+the current lease. `acquire(key, spec=..., fingerprint=...)` reserves a free or expired
+record, probes a matching ready host outside the lock, reuses it, or starts a replacement;
+a mismatched fingerprint or failed probe replaces the record. `HostLease` renews its lease
+while the Flow runs, and `release(keep_alive=...)` either leaves the host idle or stops it;
+an idle or expired lease is swept by later operations. `HostManager.stop(key)` stops one
+host and refuses an active lease unless `force=True`. Business reset and page navigation
+remain Flow responsibilities; the registry only prevents concurrent clients and keeps
+hosts alive between Flows.
+
+```python
+from flowwright.hosting import HostManager
+
+manager = HostManager(host_directory, my_driver)
+lease = manager.acquire("editor", spec={"mode": "headless"}, lease_ttl_s=120)
+try:
+    session = lease.session
+    ...
+finally:
+    lease.release(keep_alive=True)  # later Flows reuse the host until idle_ttl_s
+```
+
+`flowwright.process_control.terminate_process_id` stops a process launched with
+`new_process_group_kwargs` by pid when the original `Popen` handle lives in another CLI
+process.
+
 ## Record, replay, matrix, OTel (Step 7)
 
 `run --record FILE` writes a `flowwright.recording/v1` document: every Action call's
@@ -768,7 +800,7 @@ implements this subset.
 
 ## Adapter API contract
 
-`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"1"`) versions the
+`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"2"`) versions the
 stable Python surface for project adapters, external extension packages and embedded
 project runners. `flowwright.PUBLIC_MODULES` and `flowwright.PUBLIC_SYMBOLS` are the
 machine-readable contract; `tests/test_public_api.py` freezes them and proves every
@@ -780,7 +812,8 @@ test; modules outside the list are implementation details.
 | Execution entries | `flowwright.matrix.execute_matrix` (`flowwright.cli.execute_matrix` is the compatibility alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `load_suite`, `resolve_suite`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
 | Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
-| Runtime and evidence helpers | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control`, `flowwright.image`, `flowwright.web_driver` |
+| Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostError`, `HostBusyError`, `HOSTS_SCHEMA`) |
+| Runtime and evidence helpers | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control` (`terminate_process_id`, process-group helpers), `flowwright.image`, `flowwright.web_driver` |
 
 `flowwright.matrix.execute_matrix(workspace, matrix, ..., on_cell=callback)` executes a
 matrix from Python and returns its summary; the `on_cell` hook gets `"start"` before and
@@ -812,6 +845,7 @@ flowwright/
   actions.py      Action registry, context and runtime args/result checks
   process_control.py  cross-platform process groups, signals and tree termination
   provider.py     provider lifecycle protocol and CloseOutcome
+  hosting.py      cross-process host registry, fingerprinting, leases and idle sweep
   runner.py       FlowRunner: Step AST, assert, retry, parallel, call_flow
   trace.py        in-memory trace events
   fake.py         FakeProvider and FakeActionRegistry test doubles
@@ -855,7 +889,7 @@ rejects raw `start_new_session`, `creationflags`, `os.killpg`,
 the extensions package; `scripts/check_boundary.py` limits core imports to the standard
 library, PyYAML and `flowwright` itself. Both gates ship mutation `--self-test`s.
 
-Verified on darwin/arm64: 320 core tests and 54 extension tests (two optional live tests
+Verified on darwin/arm64: 330 core tests and 54 extension tests (two optional live tests
 skipped without Playwright or `cua-driver`; the live read-only check-permissions/
 list-apps/list-windows/screen-size smoke ran against local cua-driver 0.21.0 using a
 private daemon socket, and left no daemon running) run in roughly 11s and 5s respectively;
