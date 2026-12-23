@@ -45,9 +45,15 @@ optional `flowwright-extensions` package are released together from this reposit
   sections with search, expand/collapse all, nested families and compact cards.
 - Hosted instances: `flowwright.hosting` adds a file-backed cross-process `HostManager`
   with `HostDriver`/`HostRecord`/`HostLease`, spec fingerprint matching, lease heartbeat,
-  busy-lease waiting, stale/dead host replacement, idle sweep and explicit stop. Adapter
-  API contract bumped to `flowwright.API_VERSION = "2"`; `process_control` adds
-  `terminate_process_id` for stopping a host started by another CLI process.
+  busy-lease waiting, stale/dead host replacement, idle sweep and explicit stop. Records
+  distinguish `owned` and `external` ownership: `HostDriver.discover` reports an existing
+  instance as a `HostDiscovery` (adoptable external record or `HostConflictError` before
+  starting a duplicate) and external dispose paths only call `HostDriver.detach`.
+  `host_registry_directory`/`HostManager.for_scope` select project (`<project>/.flowwright/hosts`)
+  or machine (`<home>/.flowwright/hosts`) registries; stale starting leases are reclaimed
+  with invalid records cleaned. Adapter API contract bumped to
+  `flowwright.API_VERSION = "3"`; `process_control` adds `terminate_process_id` for
+  stopping a host started by another CLI process.
 - Console Run tree view: group Flows by dot-separated id namespace with tag chips
   (multi-tag intersection) and the text filter, tri-state group checkboxes that select
   selectable descendants and show indeterminate ancestors, collapsible nodes, and the

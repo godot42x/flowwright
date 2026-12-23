@@ -572,22 +572,38 @@ targets and provider-incompatible Actions (`FLOW-039`).
 
 Providers that start slow hosts (an editor, a game client, a browser) can keep the host
 across Flows and across CLI processes through `flowwright.hosting`. A provider implements
-`HostDriver` (`start`, `probe`, `stop`, `attach`) and opts in when a Flow requests it;
-`HostManager` stores a JSON registry and a cross-process file lock in one directory.
-Records hold the key, a spec fingerprint, pid, driver data, timestamps, idle lifetime and
-the current lease. `acquire(key, spec=..., fingerprint=...)` reserves a free or expired
-record, probes a matching ready host outside the lock, reuses it, or starts a replacement;
-a mismatched fingerprint or failed probe replaces the record. `HostLease` renews its lease
-while the Flow runs, and `release(keep_alive=...)` either leaves the host idle or stops it;
-an idle or expired lease is swept by later operations. `HostManager.stop(key)` stops one
-host and refuses an active lease unless `force=True`. Business reset and page navigation
-remain Flow responsibilities; the registry only prevents concurrent clients and keeps
-hosts alive between Flows.
+`HostDriver` (`start`, `probe`, `stop`, `attach`, and optional `discover`/`detach`) and
+opts in when a Flow requests it; `HostManager` stores a JSON registry and a cross-process
+file lock in one directory. Records hold the key, a spec fingerprint, pid, driver data,
+ownership (`owned` or `external`), timestamps, idle lifetime and the current lease.
+`acquire(key, spec=..., fingerprint=...)` reserves a free or expired record, probes a
+matching ready host outside the lock, reuses it, or starts a replacement; a mismatched
+fingerprint or failed probe replaces the record. Before starting a fresh host it calls
+`driver.discover(key, spec)`: a `HostDiscovery(pid, data, adoptable=True)` is adopted as
+an external record (`lease.external`/`lease.owned` expose ownership), while
+`adoptable=False` raises `HostConflictError` with `key`/`pid`/`reason` and never starts a
+duplicate process. External records only call `driver.detach(record)` on
+`release(keep_alive=False)`, `stop`, idle/expired `sweep` and replacement; only owned
+hosts are terminated through `driver.stop`. `HostLease` renews its lease while the Flow
+runs, and `release(keep_alive=...)` either leaves the host idle or disposes it; an idle or
+expired lease is swept by later operations. `HostManager.stop(key)` disposes one host and
+refuses an active lease unless `force=True`. Business reset and page navigation remain
+Flow responsibilities; the registry only prevents concurrent clients and keeps hosts
+alive between Flows.
+
+`host_registry_directory("project", project_root=...)` resolves
+`<project_root>/.flowwright/hosts` for workspace-local isolation;
+`host_registry_directory("machine", home=...)` resolves
+`<home>/.flowwright/hosts` for one user-wide registry shared across checkouts (`explicit`
+overrides either). `HostManager.for_scope(scope, driver, ...)` constructs a manager from
+that choice. Keys in a shared machine or multi-workspace registry must be derived from
+canonical resource identity (normalized absolute project/path, data profile or port),
+not from checkout-relative or process-local names.
 
 ```python
 from flowwright.hosting import HostManager
 
-manager = HostManager(host_directory, my_driver)
+manager = HostManager.for_scope("project", my_driver, project_root=project_root)
 lease = manager.acquire("editor", spec={"mode": "headless"}, lease_ttl_s=120)
 try:
     session = lease.session
@@ -850,7 +866,7 @@ implements this subset.
 
 ## Adapter API contract
 
-`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"2"`) versions the
+`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"3"`) versions the
 stable Python surface for project adapters, external extension packages and embedded
 project runners. `flowwright.PUBLIC_MODULES` and `flowwright.PUBLIC_SYMBOLS` are the
 machine-readable contract; `tests/test_public_api.py` freezes them and proves every
@@ -862,7 +878,7 @@ test; modules outside the list are implementation details.
 | Execution entries | `flowwright.matrix.execute_matrix` (`flowwright.cli.execute_matrix` is the compatibility alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `load_suite`, `resolve_suite`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
 | Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
-| Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostError`, `HostBusyError`, `HOSTS_SCHEMA`) |
+| Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostDiscovery`, `HostError`, `HostBusyError`, `HostConflictError`, `host_registry_directory`, ownership/scope constants, `HOSTS_SCHEMA`) |
 | Runtime and evidence helpers | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control` (`terminate_process_id`, process-group helpers), `flowwright.image`, `flowwright.web_driver` |
 
 `flowwright.matrix.execute_matrix(workspace, matrix, ..., on_cell=callback)` executes a

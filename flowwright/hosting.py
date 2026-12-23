@@ -35,6 +35,14 @@ HOSTS_SCHEMA = "flowwright.hosts/v1"
 DEFAULT_LEASE_TTL_S = 120.0
 DEFAULT_IDLE_TTL_S = 600.0
 
+HOST_OWNERSHIP_OWNED = "owned"
+HOST_OWNERSHIP_EXTERNAL = "external"
+HOST_OWNERSHIPS = (HOST_OWNERSHIP_OWNED, HOST_OWNERSHIP_EXTERNAL)
+
+HOST_SCOPE_PROJECT = "project"
+HOST_SCOPE_MACHINE = "machine"
+HOST_SCOPES = (HOST_SCOPE_PROJECT, HOST_SCOPE_MACHINE)
+
 _LOCAL_LOCKS: dict[str, threading.Lock] = {}
 _LOCAL_LOCKS_GUARD = threading.Lock()
 
@@ -47,12 +55,39 @@ class HostBusyError(HostError):
     """Another Flow currently holds the lease for this host key."""
 
 
+class HostConflictError(HostError):
+    """An external instance occupies the resource and cannot be adopted."""
+
+    def __init__(self, key: str, *, pid: int = 0, reason: str = "") -> None:
+        self.key = key
+        self.pid = int(pid)
+        self.reason = reason
+        message = f"host {key!r} is already occupied by an external instance"
+        if self.pid > 0:
+            message += f" (pid {self.pid})"
+        if reason:
+            message += f": {reason}"
+        else:
+            message += "; refusing to start a duplicate host"
+        super().__init__(message)
+
+
 @dataclasses.dataclass
 class HostEndpoint:
     """What `HostDriver.start` reports for a freshly started host."""
 
     pid: int
     data: dict[str, Any] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass(frozen=True)
+class HostDiscovery:
+    """What `HostDriver.discover` reports for an already-running external instance."""
+
+    pid: int
+    data: dict[str, Any] = dataclasses.field(default_factory=dict)
+    adoptable: bool = True
+    reason: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,6 +104,7 @@ class HostRecord:
     created_at: float
     last_used_at: float
     idle_ttl_s: float
+    ownership: str = HOST_OWNERSHIP_OWNED
     lease_owner: str | None = None
     lease_token: str | None = None
     lease_expires_at: float | None = None
@@ -79,6 +115,11 @@ class HostRecord:
     @classmethod
     def from_dict(cls, value: Mapping[str, Any], *, key: str) -> HostRecord:
         try:
+            ownership = str(value.get("ownership", HOST_OWNERSHIP_OWNED))
+            if ownership not in HOST_OWNERSHIPS:
+                raise HostError(
+                    f"host registry entry {key!r} has unknown ownership {ownership!r}"
+                )
             return cls(
                 id=str(value["id"]),
                 key=str(value.get("key", key)),
@@ -90,6 +131,7 @@ class HostRecord:
                 created_at=float(value["created_at"]),
                 last_used_at=float(value["last_used_at"]),
                 idle_ttl_s=float(value["idle_ttl_s"]),
+                ownership=ownership,
                 lease_owner=value.get("lease_owner"),
                 lease_token=value.get("lease_token"),
                 lease_expires_at=(
@@ -118,6 +160,14 @@ class HostDriver:
 
     def attach(self, record: HostRecord) -> Any:
         return record
+
+    def discover(self, key: str, spec: Mapping[str, Any]) -> HostDiscovery | None:
+        """Report an existing external instance for `key`, if its resource is occupied."""
+        return None
+
+    def detach(self, record: HostRecord) -> None:
+        """Release an adopted external host without terminating its process."""
+        return None
 
 
 class HostLease:
@@ -162,6 +212,18 @@ class HostLease:
     def released(self) -> bool:
         return self._released
 
+    @property
+    def ownership(self) -> str:
+        return self.record.ownership
+
+    @property
+    def owned(self) -> bool:
+        return self.record.ownership == HOST_OWNERSHIP_OWNED
+
+    @property
+    def external(self) -> bool:
+        return self.record.ownership == HOST_OWNERSHIP_EXTERNAL
+
     def _heartbeat(self, interval: float) -> None:
         while not self._stop_event.wait(interval):
             if not self.touch():
@@ -203,6 +265,30 @@ class HostManager:
         self._auto_renew = auto_renew
         self._state_path = self.directory / "hosts.json"
         self._lock_path = self.directory / "hosts.lock"
+
+    @classmethod
+    def for_scope(
+        cls,
+        scope: str,
+        driver: HostDriver,
+        *,
+        project_root: Path | str | None = None,
+        home: Path | str | None = None,
+        explicit: Path | str | None = None,
+        clock: Callable[[], float] | None = None,
+        auto_renew: bool = True,
+    ) -> HostManager:
+        return cls(
+            host_registry_directory(
+                scope,
+                project_root=project_root,
+                home=home,
+                explicit=explicit,
+            ),
+            driver,
+            clock=clock,
+            auto_renew=auto_renew,
+        )
 
     def acquire(
         self,
@@ -307,7 +393,67 @@ class HostManager:
 
             if start_new:
                 if old is not None:
-                    self._stop_quietly(old)
+                    self._dispose_quietly(old)
+                try:
+                    discovery = self._discover(key, spec_dict)
+                except BaseException:
+                    self._drop_reserved(key, token)
+                    raise
+                if discovery is not None:
+                    if not isinstance(discovery, HostDiscovery):
+                        self._drop_reserved(key, token)
+                        raise HostError(
+                            "HostDriver.discover must return HostDiscovery or None"
+                        )
+                    if not discovery.adoptable:
+                        self._drop_reserved(key, token)
+                        raise HostConflictError(
+                            key, pid=discovery.pid, reason=discovery.reason
+                        )
+                    if discovery.pid <= 0:
+                        self._drop_reserved(key, token)
+                        raise HostError(
+                            "HostDriver.discover returned an adoptable instance without a pid"
+                        )
+                    now = self._clock()
+                    adopted = HostRecord(
+                        id=uuid.uuid4().hex,
+                        key=key,
+                        provider=getattr(self.driver, "name", "host"),
+                        fingerprint=identity,
+                        state="ready",
+                        pid=int(discovery.pid),
+                        data=dict(discovery.data),
+                        created_at=now,
+                        last_used_at=now,
+                        idle_ttl_s=idle_ttl_s,
+                        ownership=HOST_OWNERSHIP_EXTERNAL,
+                        lease_owner=owner,
+                        lease_token=token,
+                        lease_expires_at=now + lease_ttl_s,
+                    )
+                    lost = False
+                    with self._state() as records:
+                        record = records.get(key)
+                        if record is None or record.lease_token != token:
+                            lost = True
+                        else:
+                            adopted = dataclasses.replace(
+                                adopted, id=record.id, created_at=record.created_at
+                            )
+                            records[key] = adopted
+                    if lost:
+                        raise HostError(
+                            f"host lease for {key!r} was lost while adopting the existing host"
+                        )
+                    return self._attach_lease(
+                        adopted,
+                        key=key,
+                        token=token,
+                        owner=owner,
+                        lease_ttl_s=lease_ttl_s,
+                        reused=True,
+                    )
                 try:
                     endpoint = self.driver.start(key, spec_dict)
                 except BaseException:
@@ -335,10 +481,12 @@ class HostManager:
                     if record is None or record.lease_token != token:
                         lost = True
                     else:
-                        ready = dataclasses.replace(ready, id=record.id, created_at=record.created_at)
+                        ready = dataclasses.replace(
+                            ready, id=record.id, created_at=record.created_at
+                        )
                         records[key] = ready
                 if lost:
-                    self._stop_quietly(ready)
+                    self._dispose_quietly(ready)
                     raise HostError(f"host lease for {key!r} was lost while the host started")
                 return self._attach_lease(
                     ready,
@@ -413,7 +561,7 @@ class HostManager:
                 removed = record
                 del records[key]
         if removed is not None:
-            self._stop(removed)
+            self._dispose(removed)
         return owned
 
     def _drop_reserved(self, key: str, token: str) -> None:
@@ -424,6 +572,17 @@ class HostManager:
                     del records[key]
         except Exception:
             pass
+
+    def _discover(self, key: str, spec: Mapping[str, Any]) -> HostDiscovery | None:
+        hook = getattr(self.driver, "discover", None)
+        if not callable(hook):
+            return None
+        result = hook(key, spec)
+        if result is None:
+            return None
+        if not isinstance(result, HostDiscovery):
+            raise HostError("HostDriver.discover must return HostDiscovery or None")
+        return result
 
     def _probe(self, record: HostRecord) -> bool:
         try:
@@ -436,9 +595,17 @@ class HostManager:
             return
         self.driver.stop(record)
 
-    def _stop_quietly(self, record: HostRecord) -> None:
+    def _dispose(self, record: HostRecord) -> None:
+        if record.ownership == HOST_OWNERSHIP_EXTERNAL:
+            hook = getattr(self.driver, "detach", None)
+            if callable(hook):
+                hook(record)
+            return
+        self._stop(record)
+
+    def _dispose_quietly(self, record: HostRecord) -> None:
         try:
-            self._stop(record)
+            self._dispose(record)
         except Exception:
             pass
 
@@ -457,7 +624,7 @@ class HostManager:
             removed = record
             del records[key]
         if removed is not None:
-            self._stop(removed)
+            self._dispose(removed)
         return removed is not None
 
     def sweep(self, *, now: float | None = None) -> list[HostRecord]:
@@ -488,7 +655,7 @@ class HostManager:
                     probes.append(record)
         stopped: list[HostRecord] = []
         for record in candidates:
-            if self._stop_candidate(record):
+            if self._dispose_candidate(record):
                 stopped.append(record)
         for record in probes:
             if self._probe(record):
@@ -502,13 +669,13 @@ class HostManager:
                 ):
                     continue
                 del records[record.key]
-            if self._stop_candidate(record):
+            if self._dispose_candidate(record):
                 stopped.append(record)
         return stopped
 
-    def _stop_candidate(self, record: HostRecord) -> bool:
+    def _dispose_candidate(self, record: HostRecord) -> bool:
         try:
-            self._stop(record)
+            self._dispose(record)
         except Exception:
             with self._state() as records:
                 existing = records.get(record.key)
@@ -615,6 +782,35 @@ class HostManager:
             except OSError:
                 pass
             raise
+
+
+def host_registry_directory(
+    scope: str = HOST_SCOPE_PROJECT,
+    *,
+    project_root: Path | str | None = None,
+    home: Path | str | None = None,
+    explicit: Path | str | None = None,
+) -> Path:
+    """Resolve the registry directory for a project-local or machine-wide scope.
+
+    A project scope lives inside the project so checkouts stay isolated; a machine
+    scope shares one user home registry across workspaces. Callers that already own a
+    path pass `explicit`. Host keys in a shared scope must be derived from canonical
+    resource identity (normalized path/project/port), never from a raw checkout-relative
+    string.
+    """
+    if scope not in HOST_SCOPES:
+        raise HostError(f"unknown host scope {scope!r}; expected one of {HOST_SCOPES}")
+    if explicit is not None:
+        if not isinstance(explicit, (str, Path)) or not str(explicit):
+            raise HostError("explicit host directory must be a non-empty path")
+        return Path(explicit)
+    if scope == HOST_SCOPE_PROJECT:
+        if project_root is None or not str(project_root):
+            raise HostError("project host scope requires project_root")
+        return Path(project_root) / ".flowwright" / "hosts"
+    base = Path(home) if home is not None else Path.home()
+    return base / ".flowwright" / "hosts"
 
 
 def _lease_active(record: HostRecord | None, now: float) -> bool:

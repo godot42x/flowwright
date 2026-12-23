@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Final
 
-API_VERSION: Final = "2"
+API_VERSION: Final = "3"
 
 PUBLIC_MODULES: Final = (
     "flowwright",
@@ -59,9 +59,11 @@ PUBLIC_SYMBOLS: Final = {
         "repository_root",
     ),
     "flowwright.hosting": (
-        "HostError", "HostBusyError", "HostEndpoint", "HostRecord", "HostDriver",
-        "HostLease", "HostManager", "HOSTS_SCHEMA", "DEFAULT_LEASE_TTL_S",
-        "DEFAULT_IDLE_TTL_S",
+        "HostError", "HostBusyError", "HostConflictError", "HostEndpoint", "HostDiscovery",
+        "HostRecord", "HostDriver", "HostLease", "HostManager", "HOSTS_SCHEMA",
+        "DEFAULT_LEASE_TTL_S", "DEFAULT_IDLE_TTL_S", "HOST_OWNERSHIP_OWNED",
+        "HOST_OWNERSHIP_EXTERNAL", "HOST_OWNERSHIPS", "HOST_SCOPE_PROJECT",
+        "HOST_SCOPE_MACHINE", "HOST_SCOPES", "host_registry_directory",
     ),
     "flowwright.image": (
         "Image", "ImageError", "Box", "Stats", "Diff", "SUPPORTED", "read_png",

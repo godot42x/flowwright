@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -8,11 +13,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from flowwright.hosting import (
+    HOST_OWNERSHIP_EXTERNAL,
+    HOST_OWNERSHIP_OWNED,
     HostBusyError,
+    HostConflictError,
+    HostDiscovery,
     HostDriver,
     HostEndpoint,
     HostError,
     HostManager,
+    host_registry_directory,
 )
 
 
@@ -21,6 +31,10 @@ class FakeDriver(HostDriver):
 
     def __init__(self, state: dict) -> None:
         self.state = state
+
+    def discover(self, key: str, spec):
+        self.state["discovered"].append((key, dict(spec)))
+        return self.state.get("discovery")
 
     def start(self, key: str, spec) -> HostEndpoint:
         self.state["next_pid"] += 1
@@ -38,11 +52,25 @@ class FakeDriver(HostDriver):
         self.state["alive"].discard(record.pid)
 
     def attach(self, record):
+        self.state["attached"].append(record.pid)
         return SimpleNamespace(pid=record.pid, key=record.key, port=record.data.get("port"))
+
+    def detach(self, record) -> None:
+        self.state["detached"].append(record.pid)
 
 
 def driver_state() -> dict:
-    return {"next_pid": 0, "alive": set(), "started": [], "stopped": [], "probes": []}
+    return {
+        "next_pid": 0,
+        "alive": set(),
+        "started": [],
+        "stopped": [],
+        "probes": [],
+        "discovered": [],
+        "attached": [],
+        "detached": [],
+        "discovery": None,
+    }
 
 
 class HostManagerTests(unittest.TestCase):
@@ -193,6 +221,210 @@ class HostManagerTests(unittest.TestCase):
             HostManager(self.root, FakeDriver(self.state), auto_renew=False).acquire("pool")
         lease.release(keep_alive=False)
         self.assertFalse(lease.touch())
+
+    def test_external_host_is_adopted_and_only_detached_on_release_stop_and_sweep(self):
+        self.state["alive"].add(77)
+        self.state["discovery"] = HostDiscovery(pid=77, data={"port": 1777})
+        manager = self.manager()
+        lease = manager.acquire("editor", spec={"project": "demo"}, idle_ttl_s=20.0)
+        self.assertTrue(lease.reused)
+        self.assertTrue(lease.external)
+        self.assertFalse(lease.owned)
+        self.assertEqual(lease.ownership, HOST_OWNERSHIP_EXTERNAL)
+        self.assertEqual(lease.record.ownership, HOST_OWNERSHIP_EXTERNAL)
+        self.assertEqual(lease.record.pid, 77)
+        self.assertEqual(lease.session.pid, 77)
+        self.assertEqual(self.state["started"], [])
+        self.assertEqual(self.state["discovered"], [("editor", {"project": "demo"})])
+        self.assertEqual(self.state["attached"], [77])
+        self.assertTrue(lease.release(keep_alive=True))
+        stored = manager.records()
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0].ownership, HOST_OWNERSHIP_EXTERNAL)
+        self.assertIsNone(stored[0].lease_token)
+        self.assertEqual(self.state["detached"], [])
+
+        other = self.manager()
+        reused = other.acquire("editor", spec={"project": "demo"}, idle_ttl_s=20.0)
+        self.assertTrue(reused.reused)
+        self.assertEqual(reused.record.ownership, HOST_OWNERSHIP_EXTERNAL)
+        self.assertEqual(len(self.state["discovered"]), 1)
+        self.assertTrue(reused.release(keep_alive=False))
+        self.assertEqual(self.state["detached"], [77])
+        self.assertEqual(self.state["stopped"], [])
+        self.assertIn(77, self.state["alive"])
+        self.assertEqual(other.records(), [])
+
+        stopped = manager.acquire("editor", spec={"project": "demo"}, idle_ttl_s=20.0)
+        stopped.release(keep_alive=True)
+        self.assertTrue(manager.stop("editor"))
+        self.assertEqual(self.state["detached"], [77, 77])
+        self.assertEqual(self.state["stopped"], [])
+        self.assertIn(77, self.state["alive"])
+
+        idle = manager.acquire("editor", spec={"project": "demo"}, idle_ttl_s=20.0)
+        idle.release(keep_alive=True)
+        self.now += 21.0
+        swept = manager.sweep()
+        self.assertEqual([record.pid for record in swept], [77])
+        self.assertEqual(self.state["detached"], [77, 77, 77])
+        self.assertEqual(self.state["stopped"], [])
+        self.assertIn(77, self.state["alive"])
+        self.assertEqual(manager.records(), [])
+
+    def test_non_adoptable_existing_instance_is_a_conflict_without_duplicate_start(self):
+        self.state["alive"].add(88)
+        self.state["discovery"] = HostDiscovery(
+            pid=88,
+            adoptable=False,
+            reason="another project owns this editor instance",
+        )
+        manager = self.manager()
+        with self.assertRaises(HostConflictError) as caught:
+            manager.acquire("editor", spec={"project": "demo"})
+        self.assertIsInstance(caught.exception, HostError)
+        self.assertEqual(caught.exception.key, "editor")
+        self.assertEqual(caught.exception.pid, 88)
+        self.assertIn("already occupied", str(caught.exception))
+        self.assertIn("another project owns", str(caught.exception))
+        self.assertEqual(self.state["started"], [])
+        self.assertEqual(self.state["stopped"], [])
+        self.assertEqual(self.state["detached"], [])
+        self.assertIn(88, self.state["alive"])
+        self.assertEqual(manager.records(), [])
+
+    def test_registry_scope_directories_and_manager_factory(self):
+        project = self.root / "project"
+        home = self.root / "home"
+        explicit = self.root / "custom-hosts"
+        self.assertEqual(
+            host_registry_directory("project", project_root=project),
+            project / ".flowwright" / "hosts",
+        )
+        self.assertEqual(
+            host_registry_directory("machine", home=home),
+            home / ".flowwright" / "hosts",
+        )
+        self.assertEqual(
+            host_registry_directory("machine", explicit=explicit, home=home),
+            explicit,
+        )
+        with self.assertRaises(HostError):
+            host_registry_directory("unknown")
+        with self.assertRaises(HostError):
+            host_registry_directory("project")
+        project_manager = HostManager.for_scope(
+            "project",
+            FakeDriver(self.state),
+            project_root=project,
+            clock=lambda: self.now,
+            auto_renew=False,
+        )
+        lease = project_manager.acquire("pool")
+        lease.release(keep_alive=False)
+        self.assertTrue((project / ".flowwright" / "hosts" / "hosts.json").is_file())
+        machine_manager = HostManager.for_scope(
+            "machine",
+            FakeDriver(self.state),
+            home=home,
+            clock=lambda: self.now,
+            auto_renew=False,
+        )
+        self.assertEqual(machine_manager.directory, home / ".flowwright" / "hosts")
+
+    def test_stale_starting_record_is_replaced_without_leaking_a_process(self):
+        fingerprint = hashlib.sha256(b"{}").hexdigest()
+        stale = {
+            "schema": "flowwright.hosts/v1",
+            "records": {
+                "pool": {
+                    "id": "stale-start",
+                    "key": "pool",
+                    "provider": "fake-host",
+                    "fingerprint": fingerprint,
+                    "state": "starting",
+                    "pid": 0,
+                    "data": {},
+                    "created_at": 1.0,
+                    "last_used_at": 1.0,
+                    "idle_ttl_s": 600.0,
+                    "ownership": "owned",
+                    "lease_owner": "dead-owner",
+                    "lease_token": "dead-token",
+                    "lease_expires_at": 2.0,
+                }
+            },
+        }
+        (self.root / "hosts.json").write_text(json.dumps(stale), encoding="utf-8")
+        manager = self.manager()
+        lease = manager.acquire("pool")
+        self.assertFalse(lease.reused)
+        self.assertEqual(lease.ownership, HOST_OWNERSHIP_OWNED)
+        self.assertEqual(lease.session.pid, 1)
+        self.assertEqual(len(self.state["started"]), 1)
+        self.assertEqual(self.state["stopped"], [])
+        self.assertEqual([record.state for record in manager.records()], ["ready"])
+        lease.release(keep_alive=False)
+        self.assertEqual(self.state["stopped"], [1])
+
+    def test_two_processes_coordinate_a_busy_lease_and_reuse(self):
+        package_root = Path(__file__).resolve().parents[1]
+        manager = self.manager()
+        lease = manager.acquire("pool", spec={"mode": "shared"}, lease_ttl_s=10.0)
+        marker = self.root / "child-started"
+        script = """
+import json
+import sys
+from pathlib import Path
+from flowwright.hosting import HostDriver, HostManager
+
+class Driver(HostDriver):
+    name = "fake-host"
+
+    def start(self, key, spec):
+        raise HostError("child must not start a duplicate host")
+
+    def probe(self, record):
+        return True
+
+    def stop(self, record):
+        raise HostError("child must not stop a reused host")
+
+    def attach(self, record):
+        return {"pid": record.pid, "key": record.key}
+
+from flowwright.hosting import HostError
+Path(sys.argv[2]).write_text("started", encoding="utf-8")
+manager = HostManager(Path(sys.argv[1]), Driver(), auto_renew=False)
+child = manager.acquire("pool", spec={"mode": "shared"}, wait_timeout_s=8.0)
+print(json.dumps({"pid": child.session["pid"], "reused": child.reused, "ownership": child.ownership}))
+child.release(keep_alive=True)
+"""
+        env = dict(os.environ)
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = str(package_root) + (os.pathsep + existing if existing else "")
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(self.root), str(marker)],
+            cwd=str(package_root),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        deadline = time.monotonic() + 4.0
+        while not marker.is_file() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.15)
+        lease.release(keep_alive=True)
+        stdout, stderr = process.communicate(timeout=10.0)
+        self.assertEqual(process.returncode, 0, stderr)
+        child = json.loads(stdout)
+        self.assertTrue(child["reused"])
+        self.assertEqual(child["pid"], 1)
+        self.assertEqual(child["ownership"], HOST_OWNERSHIP_OWNED)
+        self.assertEqual(len(self.state["started"]), 1)
+        self.assertEqual(self.state["stopped"], [])
+        self.assertEqual(manager.records()[0].pid, 1)
 
     def test_invalid_spec_and_corrupt_registry_report_host_errors(self):
         manager = self.manager()

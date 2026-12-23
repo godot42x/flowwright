@@ -152,7 +152,7 @@ assert not root.joinpath("contrib/browser.provider.json").exists()
 assert not root.joinpath("contrib/cua.provider.json").exists()
 assert registry.create_registry().names()
 assert ProcessProvider().capabilities
-assert API_VERSION == "2"
+assert API_VERSION == "3"
 assert "flowwright.matrix" in PUBLIC_MODULES
 print(flowwright.__file__)
 print(flowwright.__version__)
