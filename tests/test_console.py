@@ -215,14 +215,15 @@ class ConsoleTests(unittest.TestCase):
 
             collections = get_json(base + "/api/collections")
             self.assertEqual(collections["schema"], "flowwright.console.collections/v1")
-            by_kind = {row["kind"]: row for row in collections["collections"]}
-            self.assertEqual(set(by_kind), {"suite", "matrix"})
-            self.assertEqual(by_kind["suite"]["id"], "console.smoke")
-            self.assertEqual(by_kind["suite"]["flows"], ["console.root"])
-            self.assertEqual(by_kind["matrix"]["id"], "matrix-one")
-            self.assertEqual(by_kind["matrix"]["flows"], ["console.root"])
-            self.assertEqual(by_kind["matrix"]["flow_count"], 1)
-            self.assertEqual(by_kind["matrix"]["axes"], ["mode"])
+            by_id = {row["id"]: row for row in collections["collections"]}
+            self.assertEqual(set(by_id), {"console.smoke", "matrix-one"})
+            self.assertTrue(all(row["kind"] == "suite" for row in by_id.values()))
+            self.assertFalse(by_id["console.smoke"]["legacy_matrix"])
+            self.assertEqual(by_id["console.smoke"]["flows"], ["console.root"])
+            self.assertTrue(by_id["matrix-one"]["legacy_matrix"])
+            self.assertEqual(by_id["matrix-one"]["flows"], ["console.root"])
+            self.assertEqual(by_id["matrix-one"]["flow_count"], 1)
+            self.assertEqual(by_id["matrix-one"]["axes"], ["mode"])
             self.assertEqual(suites["suites"][0]["flows"], ["console.root"])
 
             actions = get_json(base + "/api/actions")
@@ -345,6 +346,18 @@ class ConsoleTests(unittest.TestCase):
             overview = get_json(base + "/api/overview")
             self.assertEqual(overview["matrices"]["total"], 1)
             self.assertEqual(overview["suite_results"]["total"], 1)
+            self.assertEqual(overview["test_plans"]["total"], 2)
+            plans = get_json(base + "/api/test-plans")
+            self.assertEqual(plans["schema"], "flowwright.console.test-plans/v1")
+            by_name = {plan["name"]: plan for plan in plans["plans"]}
+            self.assertEqual(by_name["suite-smoke"]["kind"], "suite")
+            self.assertFalse(by_name["suite-smoke"]["legacy_matrix"])
+            self.assertEqual(by_name["matrix-1"]["kind"], "legacy-matrix")
+            self.assertTrue(by_name["matrix-1"]["legacy_matrix"])
+            self.assertEqual(by_name["matrix-1"]["entry_count"], 1)
+            plan = get_json(base + "/api/test-plans/matrix-1")
+            self.assertEqual(plan["schema"], "flowwright.console.test-plan/v1")
+            self.assertTrue(plan["legacy_matrix"])
             matrices = get_json(base + "/api/matrices")["matrices"]
             self.assertEqual(matrices[0]["name"], "matrix-1")
             self.assertEqual(matrices[0]["cell_count"], 1)

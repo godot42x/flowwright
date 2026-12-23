@@ -150,8 +150,41 @@ def from_matrix_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
             inputs=cell.get("inputs"),
             attempts=len(attempts),
             flaky=bool(cell.get("flaky")),
+            modifier=cell.get("modifier"),
+            reason=cell.get("reason"),
             contexts=named_context_outcomes_payload(cell.get("contexts") or []),
+            axis_values=(
+                dict(cell["inputs"])
+                if isinstance(cell.get("inputs"), Mapping) and cell.get("inputs")
+                else None
+            ),
         ))
+    lifecycle = summary.get("lifecycle")
+    if isinstance(lifecycle, Mapping):
+        for phase in ("setup", "teardown"):
+            entries = lifecycle.get(phase)
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, Mapping):
+                    continue
+                cases.append(_case(
+                    group=phase,
+                    name=str(entry.get("id") or entry.get("flow_id") or phase),
+                    status=str(entry.get("status", "error")),
+                    exit_code=int(entry.get("exit_code", 2)),
+                    error=entry.get("error"),
+                    error_category=entry.get("error_category"),
+                    cleanup_error=entry.get("cleanup_error"),
+                    cleanup_category=entry.get("cleanup_category"),
+                    failure_capture=entry.get("failure_capture"),
+                    soft_failures=entry.get("soft_failures") or (),
+                    artifacts=entry.get("artifacts"),
+                    duration_s=entry.get("duration_s"),
+                    modifier=entry.get("modifier"),
+                    reason=entry.get("reason"),
+                    contexts=named_context_outcomes_payload(entry.get("contexts") or []),
+                ))
     exit_code = int(summary.get("exit_code", 0))
     matrix_id = str(summary.get("matrix_id") or "matrix")
     return _document("matrix", matrix_id, exit_code, cases)

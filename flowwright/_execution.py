@@ -1,16 +1,27 @@
-"""Shared flow runtime and matrix-cell execution helpers."""
+"""Shared flow runtime and unified suite-plan execution helpers."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+import copy
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from .contexts import named_context_outcomes_payload, parse_run_contexts
-from .errors import ActionError, UsageError
+from .errors import ActionError, FlowwrightError, UsageError
 from .evidence import run_directory, write_evidence
 from .fake import FakeActionRegistry, FakeProvider
 from .runner import FlowRunner
-from .suite import effective_flow, matches_flow_filters, merge_inputs
+from .suite import (
+    Suite,
+    SuiteCase,
+    effective_flow,
+    flow_tags,
+    matches_flow_filters,
+    merge_inputs,
+    modifier_for,
+    suite_environment,
+)
 from .trace import trace_duration_s
 from .workspace import ActionCatalog, load_action_registry, load_provider
 
@@ -115,34 +126,162 @@ def load_flow_runtime(workspace, document):
     return default_provider, providers, actions, catalog, declared_capabilities
 
 
-def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, suite=None):
-    document = flows.get(cell.flow_id)
-    metadata = {
-        "id": f"{cell.flow_id}#{cell.index}",
-        "index": cell.index,
-        "flow_id": cell.flow_id,
-        "inputs": cell.inputs,
+def _suite_base(
+    flow_id: str,
+    role: str,
+    document: Mapping[str, Any],
+    *,
+    case: SuiteCase | None = None,
+) -> dict[str, Any]:
+    base = {
+        "id": flow_id,
+        "flow_id": flow_id,
+        "role": role,
+        "tags": flow_tags(document),
+    }
+    if case is not None:
+        base["id"] = case.id
+        base["index"] = case.index
+        base["axis_values"] = copy.deepcopy(case.axis_values)
+    return base
+
+
+def skipped_suite_entry(
+    flow_id: str,
+    role: str,
+    document: Mapping[str, Any],
+    *,
+    reason: str,
+    modifier: str | None = None,
+    case: SuiteCase | None = None,
+) -> dict[str, Any]:
+    return {
+        **_suite_base(flow_id, role, document, case=case),
+        "status": "skipped",
+        "exit_code": 0,
+        "flow_status": "skipped",
+        "flow_exit_code": None,
+        "error_category": None,
+        "error": None,
+        "cleanup_error": None,
+        "cleanup_category": None,
+        "failure_capture": None,
+        "soft_failures": [],
+        "duration_s": None,
+        "artifacts": None,
+        "modifier": modifier,
+        "reason": reason,
+    }
+
+
+def error_suite_entry(
+    flow_id: str,
+    role: str,
+    document: Mapping[str, Any],
+    error: FlowwrightError,
+    *,
+    modifier: str | None = None,
+    reason: str | None = None,
+    case: SuiteCase | None = None,
+) -> dict[str, Any]:
+    return {
+        **_suite_base(flow_id, role, document, case=case),
         "status": "error",
         "exit_code": 2,
+        "flow_status": "error",
+        "flow_exit_code": 2,
         "error_category": "infrastructure",
+        "error": str(error),
         "cleanup_error": None,
         "cleanup_category": None,
         "failure_capture": None,
         "soft_failures": [],
         "contexts": [],
-        "flaky": False,
-        "attempts": [],
         "duration_s": None,
         "artifacts": None,
-        "error": f"Flow {cell.flow_id!r} is not under the workspace roots",
+        "modifier": modifier,
+        "reason": reason,
     }
-    if document is None:
-        return metadata
-    effective = effective_flow(suite, document, cell.flow_id) if suite is not None else document
-    cell_inputs = merge_inputs(suite, cell.inputs) if suite is not None else cell.inputs
-    attempts = []
-    last = None
-    for attempt in range(1, repeat + 1):
+
+
+def result_suite_entry(
+    flow_id: str,
+    role: str,
+    document: Mapping[str, Any],
+    result: Any,
+    artifacts: Path,
+    *,
+    case: SuiteCase | None = None,
+) -> dict[str, Any]:
+    return {
+        **_suite_base(flow_id, role, document, case=case),
+        "status": result.status,
+        "exit_code": result.exit_code,
+        "flow_status": result.status,
+        "flow_exit_code": result.exit_code,
+        "error_category": result.error_category,
+        "error": result.error,
+        "cleanup_error": result.cleanup_error,
+        "cleanup_category": result.cleanup_category,
+        "failure_capture": result.failure_capture,
+        "soft_failures": list(result.soft_failures),
+        "contexts": named_context_outcomes_payload(result.contexts),
+        "duration_s": trace_duration_s(result.trace),
+        "artifacts": str(artifacts),
+        "modifier": None,
+        "reason": None,
+    }
+
+
+def apply_suite_modifier(entry: dict[str, Any], modifier: str | None) -> dict[str, Any]:
+    if modifier == "xfail":
+        if entry.get("flow_status") == "passed":
+            entry["status"] = "xpassed"
+            entry["exit_code"] = 1
+            entry["reason"] = "expected failure but passed"
+            entry["error"] = "unexpected pass: flow is marked xfail"
+        else:
+            entry["status"] = "xfailed"
+            entry["exit_code"] = 0
+            entry["reason"] = "expected failure"
+        entry["modifier"] = "xfail"
+    elif modifier == "quarantine":
+        if entry.get("flow_status") != "passed":
+            entry["status"] = "quarantined"
+            entry["exit_code"] = 0
+            entry["reason"] = "quarantined failure"
+        entry["modifier"] = "quarantine"
+    return entry
+
+
+def case_inputs(
+    suite: Suite,
+    case: SuiteCase,
+    cli_inputs: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    if not suite.axes:
+        return merge_inputs(suite, cli_inputs)
+    combined = copy.deepcopy(case.axis_values)
+    if cli_inputs:
+        combined.update(copy.deepcopy(dict(cli_inputs)))
+    return merge_inputs(suite, combined)
+
+
+def _execute_flow_once(
+    workspace: Any,
+    flows: Mapping[str, Mapping[str, Any]],
+    suite: Suite,
+    flow_id: str,
+    role: str,
+    inputs: Mapping[str, Any],
+    approvals: tuple[str, ...],
+    suite_dir: Path,
+    *,
+    case: SuiteCase | None = None,
+) -> tuple[str, dict[str, Any]]:
+    document = flows[flow_id]
+    try:
+        effective = effective_flow(suite, document, flow_id)
         (
             provider_name,
             providers,
@@ -150,8 +289,13 @@ def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, su
             catalog,
             declared_capabilities,
         ) = load_flow_runtime(workspace, effective)
-        directory = run_directory(cell_dir, f"{cell.flow_id}-{cell.index}")
+        directory_id = case.id if case is not None else flow_id
+        directory = run_directory(suite_dir, f"{role}-{directory_id}")
         directory.mkdir(parents=True, exist_ok=True)
+        suite_meta: dict[str, Any] = {"id": suite.id, "role": role}
+        if case is not None:
+            suite_meta["cell"] = case.id
+            suite_meta["axis_values"] = copy.deepcopy(case.axis_values)
         runner = FlowRunner(
             actions,
             providers,
@@ -162,50 +306,215 @@ def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, su
             max_log_bytes=workspace.evidence_policy.max_log_bytes,
             declared_capabilities=declared_capabilities,
         )
-        last = runner.run(effective, inputs=cell_inputs)
+        result = runner.run(effective, inputs=inputs)
         write_evidence(
-            last,
+            result,
             effective,
             flows,
             catalog,
             directory,
             provider_name,
+            extra={"suite": suite_meta},
             redactor=workspace.redactor,
             policy=workspace.evidence_policy,
         )
-        attempts.append({
-            "attempt": attempt,
-            "status": last.status,
-            "exit_code": last.exit_code,
-            "error_category": last.error_category,
-            "error": last.error,
-            "cleanup_error": last.cleanup_error,
-            "cleanup_category": last.cleanup_category,
-            "failure_capture": last.failure_capture,
-            "soft_failures": list(last.soft_failures),
-            "contexts": named_context_outcomes_payload(last.contexts),
-            "duration_s": trace_duration_s(last.trace),
-            "artifacts": str(directory),
-        })
-        if last.passed:
-            break
-    passed = last is not None and last.status == "passed"
+    except FlowwrightError as error:
+        return "error", error_suite_entry(flow_id, role, document, error, case=case)
+    return "result", result_suite_entry(flow_id, role, document, result, directory, case=case)
+
+
+def run_suite_flow(
+    workspace: Any,
+    flows: Mapping[str, Mapping[str, Any]],
+    suite: Suite,
+    flow_id: str,
+    role: str,
+    inputs: Mapping[str, Any],
+    approvals: tuple[str, ...],
+    suite_dir: Path,
+    *,
+    modifier: str | None = None,
+    case: SuiteCase | None = None,
+) -> dict[str, Any]:
+    kind, entry = _execute_flow_once(
+        workspace, flows, suite, flow_id, role, inputs, approvals, suite_dir, case=case
+    )
+    if modifier is not None and kind == "result":
+        apply_suite_modifier(entry, modifier)
+    return entry
+
+
+def suite_totals(entries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    totals = {
+        "entries": 0,
+        "passed": 0,
+        "failed": 0,
+        "error": 0,
+        "skipped": 0,
+        "xfailed": 0,
+        "xpassed": 0,
+        "quarantined": 0,
+    }
+    for entry in entries:
+        totals["entries"] += 1
+        status = str(entry.get("status", "error"))
+        if status in totals and status != "entries":
+            totals[status] += 1
+    return totals
+
+
+def _attempt_summary(attempt: int, entry: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        "id": f"{cell.flow_id}#{cell.index}",
-        "index": cell.index,
-        "flow_id": cell.flow_id,
-        "inputs": cell.inputs,
-        "status": last.status if last is not None else "error",
-        "exit_code": last.exit_code if last is not None else 2,
-        "error_category": last.error_category if last is not None else None,
-        "cleanup_error": last.cleanup_error if last is not None else None,
-        "cleanup_category": last.cleanup_category if last is not None else None,
-        "failure_capture": last.failure_capture if last is not None else None,
-        "soft_failures": list(last.soft_failures) if last is not None else [],
-        "contexts": named_context_outcomes_payload(last.contexts) if last is not None else [],
-        "flaky": passed and len(attempts) > 1,
-        "attempts": attempts,
-        "duration_s": attempts[-1]["duration_s"] if attempts else None,
-        "artifacts": attempts[-1]["artifacts"] if attempts else None,
-        "error": last.error if last is not None else None,
+        "attempt": attempt,
+        "status": entry.get("flow_status", entry.get("status")),
+        "exit_code": entry.get("flow_exit_code", entry.get("exit_code")),
+        "error_category": entry.get("error_category"),
+        "error": entry.get("error"),
+        "cleanup_error": entry.get("cleanup_error"),
+        "cleanup_category": entry.get("cleanup_category"),
+        "failure_capture": entry.get("failure_capture"),
+        "soft_failures": list(entry.get("soft_failures") or ()),
+        "contexts": list(entry.get("contexts") or ()),
+        "duration_s": entry.get("duration_s"),
+        "artifacts": entry.get("artifacts"),
+    }
+
+
+def execute_suite_plan(
+    workspace: Any,
+    flows: Mapping[str, Mapping[str, Any]],
+    suite: Suite,
+    *,
+    cases: Sequence[SuiteCase],
+    setup: Sequence[str],
+    teardown: Sequence[str],
+    cli_inputs: Mapping[str, Any] | None,
+    approvals: tuple[str, ...],
+    suite_dir: Path,
+    repeat: int = 1,
+    on_case: Callable[[str, SuiteCase, Mapping[str, Any] | None], None] | None = None,
+    collect_attempts: bool = False,
+) -> dict[str, Any]:
+    if repeat < 1:
+        raise UsageError("--repeat must be positive")
+    shared_inputs = merge_inputs(suite, cli_inputs)
+    expose_cases = bool(suite.axes)
+    entries: list[dict[str, Any]] = []
+    setup_entries: list[dict[str, Any]] = []
+    teardown_entries: list[dict[str, Any]] = []
+    case_entries: list[dict[str, Any]] = []
+
+    def notify(
+        event: str, case: SuiteCase, row: Mapping[str, Any] | None
+    ) -> None:
+        if on_case is not None:
+            on_case(event, case, row)
+
+    with suite_environment(suite.environment):
+        setup_failed = False
+        for flow_id in setup:
+            entry = run_suite_flow(
+                workspace,
+                flows,
+                suite,
+                flow_id,
+                "setup",
+                shared_inputs,
+                approvals,
+                suite_dir,
+            )
+            setup_entries.append(entry)
+            entries.append(entry)
+            if entry["status"] != "passed":
+                setup_failed = True
+                break
+        if setup_failed:
+            for case in cases:
+                notify("start", case, None)
+                entry = skipped_suite_entry(
+                    case.flow_id,
+                    "flow",
+                    flows[case.flow_id],
+                    reason="setup failed",
+                    case=case if expose_cases else None,
+                )
+                case_entries.append(entry)
+                entries.append(entry)
+                notify("end", case, entry)
+        else:
+            for case in cases:
+                notify("start", case, None)
+                flow_id = case.flow_id
+                entry_case = case if expose_cases else None
+                case_id = case.id if case.id != flow_id else None
+                modifier = modifier_for(suite, flow_id, case_id)
+                if modifier == "skip":
+                    entry = skipped_suite_entry(
+                        flow_id,
+                        "flow",
+                        flows[flow_id],
+                        reason="suite skip",
+                        modifier="skip",
+                        case=entry_case,
+                    )
+                else:
+                    inputs = case_inputs(suite, case, cli_inputs)
+                    attempts: list[dict[str, Any]] = []
+                    final_entry: dict[str, Any] | None = None
+                    final_kind = "error"
+                    raw_passed = False
+                    for attempt in range(1, repeat + 1):
+                        kind, attempt_entry = _execute_flow_once(
+                            workspace,
+                            flows,
+                            suite,
+                            flow_id,
+                            "flow",
+                            inputs,
+                            approvals,
+                            suite_dir,
+                            case=entry_case,
+                        )
+                        if collect_attempts or repeat > 1:
+                            attempts.append(_attempt_summary(attempt, attempt_entry))
+                        final_entry = attempt_entry
+                        final_kind = kind
+                        raw_passed = (
+                            kind == "result"
+                            and attempt_entry.get("flow_status") == "passed"
+                        )
+                        if raw_passed:
+                            break
+                    assert final_entry is not None
+                    if modifier is not None and final_kind == "result":
+                        apply_suite_modifier(final_entry, modifier)
+                    if collect_attempts or repeat > 1:
+                        final_entry["attempts"] = attempts
+                        final_entry["flaky"] = bool(
+                            raw_passed and len(attempts) > 1
+                        )
+                    entry = final_entry
+                case_entries.append(entry)
+                entries.append(entry)
+                notify("end", case, entry)
+        for flow_id in teardown:
+            entry = run_suite_flow(
+                workspace,
+                flows,
+                suite,
+                flow_id,
+                "teardown",
+                shared_inputs,
+                approvals,
+                suite_dir,
+            )
+            teardown_entries.append(entry)
+            entries.append(entry)
+    exit_code = max((int(entry["exit_code"]) for entry in entries), default=0)
+    return {
+        "entries": entries,
+        "setup": setup_entries,
+        "teardown": teardown_entries,
+        "cases": case_entries,
+        "exit_code": exit_code,
     }

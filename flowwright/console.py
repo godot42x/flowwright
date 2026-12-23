@@ -720,6 +720,12 @@ class ConsoleState:
             if not left or not right:
                 raise ConsoleError(400, "compare needs ?left=NAME&right=NAME")
             return self._respond_json(self.compare_runs(left, right))
+        if path == "/api/test-plans":
+            return self._respond_json(self.test_plans())
+        if path.startswith("/api/test-plans/"):
+            return self._respond_json(
+                self.test_plan_detail(unquote(path[len("/api/test-plans/"):]))
+            )
         if path == "/api/matrices":
             return self._respond_json(self.matrices())
         if path.startswith("/api/matrices/"):
@@ -912,6 +918,10 @@ class ConsoleState:
                 "total": len(suite_results),
                 "items": suite_results[:8],
             },
+            "test_plans": {
+                "total": len(matrices) + len(suite_results),
+                "items": self.test_plans()["plans"][:8],
+            },
         }
 
     def collections(self) -> dict[str, Any]:
@@ -954,6 +964,7 @@ class ConsoleState:
             flows = [flow_id for flow_id in suite.get("flows", []) if flow_id in known]
             rows.append({
                 "kind": "suite",
+                "legacy_matrix": False,
                 "id": suite_id,
                 "key": f"suite:{suite.get('path') or suite_id}",
                 "title": suite_id,
@@ -983,6 +994,7 @@ class ConsoleState:
                 relative = _display_relative(path, self.workspace.root)
                 rows.append({
                     "kind": "suite",
+                    "legacy_matrix": False,
                     "id": suite.id,
                     "key": f"suite:{relative}",
                     "title": suite.id,
@@ -1009,16 +1021,19 @@ class ConsoleState:
                     if isinstance(axis, Mapping) and isinstance(axis.get("name"), str)
                 ]
                 rows.append({
-                    "kind": "matrix",
+                    "kind": "suite",
+                    "legacy_matrix": True,
+                    "source": "matrix",
                     "id": matrix_id,
-                    "key": f"matrix:{relative}",
+                    "key": f"suite:{relative}",
                     "title": matrix_id,
                     "path": relative,
+                    "tags": [],
                     "axes": axes,
                     "flows": flows,
                     "flow_count": len(flows),
                 })
-        rows.sort(key=lambda row: (0 if row.get("kind") == "matrix" else 1, str(row.get("id")), str(row.get("key"))))
+        rows.sort(key=lambda row: (str(row.get("id")), str(row.get("key"))))
         return rows
 
     def flow_detail(self, flow_id: str) -> dict[str, Any]:
@@ -1308,6 +1323,54 @@ class ConsoleState:
                 "entry_count": len(summary.get("entries", [])),
             })
         return rows
+
+    def test_plans(self) -> dict[str, Any]:
+        rows: list[dict[str, Any]] = []
+        for row in self._suite_result_rows():
+            rows.append({
+                **row,
+                "kind": "suite",
+                "plan_id": row.get("id"),
+                "legacy_matrix": False,
+                "entry_count": row.get("entry_count", 0),
+                "flows": row.get("flows", []),
+                "tags": row.get("tags", []),
+            })
+        for row in self._matrix_rows():
+            rows.append({
+                "name": row["name"],
+                "modified": row["modified"],
+                "kind": "legacy-matrix",
+                "plan_id": row.get("matrix_id"),
+                "title": "Legacy matrix",
+                "legacy_matrix": True,
+                "suite": row.get("suite"),
+                "exit_code": row.get("exit_code"),
+                "totals": row.get("totals"),
+                "shard": row.get("shard"),
+                "flows": row.get("flows", []),
+                "tags": [],
+                "entry_count": row.get("cell_count", 0),
+            })
+        rows.sort(key=lambda row: (row.get("modified", 0.0), row.get("name", "")), reverse=True)
+        return {"schema": "flowwright.console.test-plans/v1", "plans": rows}
+
+    def test_plan_detail(self, name: str) -> dict[str, Any]:
+        directory = self._run_directory(name)
+        summary = _read_json(directory / "summary.json")
+        if not isinstance(summary, dict) or summary.get("schema") not in (
+            MATRIX_SUMMARY_SCHEMA,
+            SUITE_SUMMARY_SCHEMA,
+        ):
+            raise ConsoleError(404, f"unknown test plan: {name}")
+        legacy = summary.get("schema") == MATRIX_SUMMARY_SCHEMA
+        return {
+            "schema": "flowwright.console.test-plan/v1",
+            "name": directory.name,
+            "kind": "legacy-matrix" if legacy else "suite",
+            "legacy_matrix": legacy,
+            "summary": summary,
+        }
 
     def matrices(self) -> dict[str, Any]:
         return {"schema": "flowwright.console.matrices/v1", "matrices": self._matrix_rows()}

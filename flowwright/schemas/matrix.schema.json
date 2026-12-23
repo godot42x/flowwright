@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://flowwright.dev/schema/matrix/v1",
-  "title": "Flowwright matrix",
+  "title": "Flowwright legacy matrix compatibility input",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "flows"],

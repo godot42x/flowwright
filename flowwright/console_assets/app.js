@@ -72,7 +72,7 @@ const ZH = {
   "Run": "运行",
   "Select & monitor batch": "选择并监控批次",
   "History": "历史",
-  "Runs, matrices & suites": "运行、矩阵与 Suite",
+  "Runs & test plans": "运行与测试计划",
   "Actions": "动作",
   "Action registry": "Action 注册表",
   "Workspace": "工作区",
@@ -93,10 +93,14 @@ const ZH = {
   "setup": "setup",
   "teardown": "teardown",
   "recording": "录制",
-  "1 matrix": "1 个矩阵",
-  "{count} matrices": "{count} 个矩阵",
-  "1 suite": "1 个 Suite",
-  "{count} suites": "{count} 个 Suite",
+  "1 test plan": "1 个测试计划",
+  "{count} test plans": "{count} 个测试计划",
+  "Test plan": "测试计划",
+  "Test plans": "测试计划",
+  "legacy matrix": "旧 matrix",
+  "Legacy matrix": "旧 matrix",
+  "Test plan (suite)": "测试计划（Suite）",
+  "Plan": "计划",
   "OTel {count}": "OTel {count}",
   "no artifact_root configured": "未配置 artifact_root",
   "evidence · {path}": "证据 · {path}",
@@ -140,7 +144,7 @@ const ZH = {
   "All matching flows": "所有匹配 Flow",
   "Untagged": "无标签",
   "Unclassified": "未分类",
-  "Flows that belong to no matrix or suite": "不属于任何 matrix 或 suite 的 Flow",
+  "Flows that belong to no suite or test plan": "不属于任何 Suite 或测试计划的 Flow",
   "Matrix": "矩阵",
   "Suite": "Suite",
   "Tags": "标签",
@@ -168,7 +172,7 @@ const ZH = {
   "All flows ({count})": "所有 Flow（{count}）",
   "Loading executions…": "正在加载执行记录…",
   "Explore flows": "探索 Flow",
-  "See how many Flows exist, group them by namespace, tag, matrix or suite, then preview a Flow's design.": "查看 Flow 数量，按命名空间、标签、矩阵或 Suite 分组，并预览 Flow 的设计。",
+  "See how many Flows exist, group them by namespace, tag or test plan, then preview a Flow's design.": "查看 Flow 数量，按命名空间、标签或测试计划分组，并预览 Flow 的设计。",
   "Refresh": "刷新",
   "Flows": "Flow",
   "Collections": "集合",
@@ -291,11 +295,11 @@ const ZH = {
   "Evidence": "证据",
   "Detail": "详情",
   "Runs": "运行记录",
-  "Matrix results": "矩阵结果",
-  "Suite results": "Suite 结果",
+  "Test plan results": "测试计划结果",
+  "Test plan result": "测试计划结果",
   "History sections": "历史分区",
   "Loading history…": "正在加载历史…",
-  "Evidence runs, matrix results and suite summaries under artifact_root.": "artifact_root 下的运行证据、矩阵结果与 Suite 摘要。",
+  "Evidence runs and test plan summaries under artifact_root.": "artifact_root 下的运行证据与测试计划摘要。",
   "{count} run(s)": "{count} 条记录",
   "{count} result(s)": "{count} 条结果",
   "newest first": "最新优先",
@@ -305,7 +309,7 @@ const ZH = {
   "no evidence yet": "暂无证据",
   "No runs under artifact_root.": "artifact_root 下没有运行记录。",
   "Flow hash": "Flow 哈希",
-  "No matrix summaries under artifact_root.": "artifact_root 下没有矩阵摘要。",
+  "No test plan results under artifact_root.": "artifact_root 下没有测试计划结果。",
   "Exit": "退出码",
   "Result": "结果",
   "Matrix": "矩阵",
@@ -340,7 +344,8 @@ const ZH = {
   "{matches} of {total} Actions shown": "显示 {matches}/{total} 个 Action",
   "{groups} groups · {total} Actions": "{groups} 个分组 · {total} 个 Action",
   "Loading {name}…": "正在加载 {name}…",
-  "Matrix result": "矩阵结果",
+  "Test plan result (legacy matrix)": "测试计划结果（旧 matrix）",
+  "Legacy matrix summary JSON": "旧 matrix 摘要 JSON",
   "matrix {hash}": "matrix {hash}",
   "shard {index}/{count}": "分片 {index}/{count}",
   "Reload": "刷新",
@@ -929,7 +934,7 @@ function buildFlowTree(flows) {
         if (!root.children.has(collection.key)) {
           root.children.set(collection.key, {
             path: `collection:${collection.key}`,
-            label: `${t(collection.kind === "matrix" ? "Matrix" : "Suite")} · ${collection.id}`,
+            label: `${t("Test plan")} · ${collection.id}${collection.legacy_matrix ? ` (${t("legacy matrix")})` : ""}`,
             title: collection.path || collection.id,
             children: new Map(),
             flows: [],
@@ -1046,9 +1051,9 @@ function renderFilterPanel(host, onRedraw) {
     };
     addOption("", t("All flows ({count})", { count: state.flows.length }));
     for (const collection of state.collections) {
-      const kind = t(collection.kind === "matrix" ? "Matrix" : "Suite");
       const count = collectionCountsValue.map.get(collection.key) ?? 0;
-      addOption(collection.key, `${kind} · ${collection.id} (${count})`);
+      const suffix = collection.legacy_matrix ? ` (${t("legacy matrix")})` : "";
+      addOption(collection.key, `${t("Test plan")} · ${collection.id}${suffix} (${count})`);
     }
     if (collectionCountsValue.unclassified > 0) {
       addOption("unclassified", `${t("Unclassified")} (${collectionCountsValue.unclassified})`);
@@ -1415,18 +1420,15 @@ function showExplore() {
   }
   const overview = state.overview;
   const collections = state.collections;
-  const matrices = collections.filter((collection) => collection.kind === "matrix").length;
-  const suites = collections.filter((collection) => collection.kind === "suite").length;
   const tagCount = flowTagCounts().length;
   root.append(
     pageHead(
       t("Explore flows"),
-      t("See how many Flows exist, group them by namespace, tag, matrix or suite, then preview a Flow's design."),
+      t("See how many Flows exist, group them by namespace, tag or test plan, then preview a Flow's design."),
       h("button", { class: "pill blue", type: "button", onclick: refreshExplore }, t("Refresh"))
     )
   );
-  const matrixText = t(matrices === 1 ? "1 matrix" : "{count} matrices", { count: matrices });
-  const suiteText = t(suites === 1 ? "1 suite" : "{count} suites", { count: suites });
+  const planText = t(collections.length === 1 ? "1 test plan" : "{count} test plans", { count: collections.length });
   root.append(
     h(
       "div",
@@ -1439,7 +1441,7 @@ function showExplore() {
           reusable: overview.flows.reusable,
         })
       ),
-      stat("Collections", collections.length, `${matrixText} · ${suiteText}`),
+      stat("Test plans", collections.length, planText),
       stat("Tags", tagCount, "available as tree groups and filters"),
       stat("Runs", overview.runs.total, statusSummary(overview.runs.by_status))
     )
@@ -2645,8 +2647,7 @@ async function startSelectedExecution() {
 
 const HISTORY_TABS = [
   { id: "runs", label: "Runs" },
-  { id: "matrices", label: "Matrix results" },
-  { id: "suites", label: "Suite results" },
+  { id: "plans", label: "Test plan results" },
 ];
 
 function historyTabs(active) {
@@ -2681,9 +2682,7 @@ function showHistory(tab) {
   const source =
     activeTab === "runs"
       ? api("/api/runs")
-      : activeTab === "matrices"
-        ? api("/api/matrices")
-        : api("/api/suite-results");
+      : api("/api/test-plans");
   source
     .then((data) => {
       if (state.view !== "history" || state.historyTab !== activeTab) return;
@@ -2692,12 +2691,11 @@ function showHistory(tab) {
       root.replaceChildren();
       const badges = [];
       if (activeTab === "runs") badges.push(pill(t("{count} run(s)", { count: data.runs.length }), "blue"));
-      if (activeTab === "matrices") badges.push(pill(t("{count} result(s)", { count: data.matrices.length }), "blue"));
-      if (activeTab === "suites") badges.push(pill(t("{count} result(s)", { count: data.suites.length }), "blue"));
+      else badges.push(pill(t("{count} result(s)", { count: data.plans.length }), "blue"));
       root.append(
         pageHead(
           t("History"),
-          t("Evidence runs, matrix results and suite summaries under artifact_root."),
+          t("Evidence runs and test plan summaries under artifact_root."),
           ...badges,
           h(
             "button",
@@ -2711,8 +2709,8 @@ function showHistory(tab) {
         root.append(panel("Runs", "newest first", runsTable(data.runs), true));
         return;
       }
-      if (activeTab === "matrices") {
-        root.append(panel("Matrix results", "newest first", matricesTable(data.matrices), true));
+      if (activeTab === "plans") {
+        root.append(panel("Test plan results", "newest first", testPlansTable(data.plans), true));
         return;
       }
       const declared = (state.overview && state.overview.suites && state.overview.suites.items) || [];
@@ -2789,6 +2787,41 @@ function runsTable(rows) {
       "thead",
       {},
       h("tr", {}, h("th", {}, t("Status")), h("th", {}, "Flow"), h("th", {}, t("Evidence")), h("th", {}, t("Exit")), h("th", {}, t("Flow hash")), h("th", {}, t("Time")))
+    ),
+    body
+  );
+}
+
+function testPlansTable(rows) {
+  if (!rows || rows.length === 0) return h("div", { class: "empty" }, t("No test plan results under artifact_root."));
+  const body = h("tbody");
+  for (const row of rows) {
+    const legacy = row.kind === "legacy-matrix" || row.legacy_matrix;
+    const open = () => (legacy ? showMatrix(row.name) : showSuiteResult(row.name));
+    const shard = row.shard ? `${row.shard.index}/${row.shard.count}` : t("all");
+    body.append(
+      h(
+        "tr",
+        { class: "clickable", onclick: open },
+        h("td", {}, pill(t("exit {code}", { code: row.exit_code ?? "—" }), row.exit_code === 0 ? "green" : row.exit_code === 1 ? "red" : "yellow")),
+        h("td", {}, legacy ? pill(t("legacy matrix"), "yellow") : pill(t("Test plan (suite)"), "blue")),
+        h("td", { class: "mono" }, row.plan_id || "—"),
+        h("td", {}, row.title || "—"),
+        h("td", {}, chipList(row.tags || [], "mono")),
+        h("td", { class: "num" }, row.entry_count ?? 0),
+        h("td", {}, totalsText(row.totals)),
+        h("td", { class: "mono" }, legacy ? shard : (row.name || "—")),
+        h("td", { class: "muted" }, formatTime(row.modified))
+      )
+    );
+  }
+  return h(
+    "table",
+    {},
+    h(
+      "thead",
+      {},
+      h("tr", {}, h("th", {}, t("Exit")), h("th", {}, t("Kind")), h("th", {}, t("Plan")), h("th", {}, t("Title")), h("th", {}, t("Tags")), h("th", {}, t("Entries")), h("th", {}, t("Totals")), h("th", {}, t("Evidence")), h("th", {}, t("Time")))
     ),
     body
   );
@@ -3071,7 +3104,7 @@ function showActions() {
 function showMatrix(name) {
   state.activeRun = null;
   state.activeFlow = null;
-  state.historyTab = "matrices";
+  state.historyTab = "plans";
   state.historyDetail = { kind: "matrix", name };
   setNav("history");
   const root = viewRoot();
@@ -3084,15 +3117,16 @@ function showMatrix(name) {
       root.replaceChildren();
       root.append(
         pageHead(
-          t("Matrix result"),
+          t("Test plan result (legacy matrix)"),
           detail.name,
+          pill(t("legacy matrix"), "yellow"),
           pill(t("exit {code}", { code: summary.exit_code ?? "—" }), summary.exit_code === 0 ? "green" : "red"),
           pill(t("matrix {hash}", { hash: shortHash(summary.matrix_id) }), "mono"),
           summary.shard
             ? pill(t("shard {index}/{count}", { index: summary.shard.index, count: summary.shard.count }), "mono")
             : null,
           h("button", { type: "button", class: "pill blue", onclick: () => showMatrix(detail.name) }, t("Reload")),
-          h("button", { type: "button", class: "pill", onclick: () => showHistory("matrices") }, t("Back"))
+          h("button", { type: "button", class: "pill", onclick: () => showHistory("plans") }, t("Back"))
         )
       );
       root.append(
@@ -3154,7 +3188,7 @@ function showMatrix(name) {
           true
         )
       );
-      const raw = h("details", { class: "raw" }, h("summary", {}, t("Matrix summary JSON")));
+      const raw = h("details", { class: "raw" }, h("summary", {}, t("Legacy matrix summary JSON")));
       raw.append(h("pre", { class: "json" }, JSON.stringify(summary, null, 2)));
       root.append(h("section", { class: "panel" }, raw));
     })
@@ -3170,7 +3204,7 @@ function PathName(value) {
 function showSuiteResult(name) {
   state.activeRun = null;
   state.activeFlow = null;
-  state.historyTab = "suites";
+  state.historyTab = "plans";
   state.historyDetail = { kind: "suite", name };
   setNav("history");
   const root = viewRoot();
@@ -3184,12 +3218,12 @@ function showSuiteResult(name) {
       root.replaceChildren();
       root.append(
         pageHead(
-          t("Suite result"),
+          t("Test plan result"),
           detail.name,
           pill(t("exit {code}", { code: summary.exit_code ?? "—" }), summary.exit_code === 0 ? "green" : "red"),
           suite.id ? pill(t("suite {id}", { id: suite.id }), "mono") : null,
           h("button", { type: "button", class: "pill blue", onclick: () => showSuiteResult(detail.name) }, t("Reload")),
-          h("button", { type: "button", class: "pill", onclick: () => showHistory("suites") }, t("Back"))
+          h("button", { type: "button", class: "pill", onclick: () => showHistory("plans") }, t("Back"))
         )
       );
       root.append(

@@ -1,14 +1,14 @@
-"""Matrix expansion, deterministic sharding and shard-result merging.
+"""Legacy matrix compatibility input, deterministic sharding and shard result merging.
 
-A matrix is a list of Flows and ordered input axes; each cell is one Flow with one
-combination of inputs. Sharding selects cells by their stable global index, so every
-shard run is repeatable. Merging recombines shard summaries and rejects duplicate cells
-or summaries from a different matrix.
+A matrix document is accepted by the `matrix` command and expanded into suite axes cases;
+execution, lifecycle, modifiers, defaults, variables and environment come from the unified
+suite plan engine. This module keeps the legacy document/summary shape plus sharding,
+repeat/flake-budget accounting and shard summary merging.
 """
 
 from __future__ import annotations
 
-import contextlib
+import copy
 import dataclasses
 import hashlib
 import itertools
@@ -18,11 +18,17 @@ from pathlib import Path
 from typing import Any
 
 from . import schema
-from ._execution import filter_flow_ids, run_matrix_cell
+from ._execution import execute_suite_plan, filter_flow_ids
 from .catalog import flow_documents
-from .errors import ConfigurationError, FlowwrightError, InputError, UsageError
+from .errors import ConfigurationError, InputError, UsageError
 from .evidence import run_directory
-from .suite import load_suite, resolve_suite, suite_environment
+from .suite import (
+    Suite,
+    SuiteCase,
+    expand as expand_suite_cases,
+    load_suite,
+    resolve_suite,
+)
 from .workspace import load_workspace
 
 SCHEMA = "flowwright.matrix/v1"
@@ -89,13 +95,23 @@ def select_shard(cells: Iterable[MatrixCell], index: int, count: int) -> list[Ma
 
 def totals(cells: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     counts = {"cells": 0, "passed": 0, "failed": 0, "error": 0, "flaky": 0}
+    extra: dict[str, int] = {}
     for cell in cells:
         counts["cells"] += 1
         status = str(cell.get("status", "error"))
-        key = status if status in ("passed", "failed", "error") else "error"
-        counts[key] += 1
+        if status == "passed":
+            counts["passed"] += 1
+        elif status in ("failed", "xpassed"):
+            counts["failed"] += 1
+        elif status == "error":
+            counts["error"] += 1
+        elif status in ("skipped", "xfailed", "quarantined"):
+            extra[status] = extra.get(status, 0) + 1
+        else:
+            counts["error"] += 1
         if cell.get("flaky"):
             counts["flaky"] += 1
+    counts.update(extra)
     return counts
 
 
@@ -143,6 +159,8 @@ def merge_summaries(documents: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     budget = float(first.get("flake_budget", 0.0))
     cells: dict[str, dict[str, Any]] = {}
     shards: list[dict[str, Any]] = []
+    lifecycles: list[Mapping[str, Any]] = []
+    lifecycle_exit = 0
     for document in documents:
         if document.get("schema") != SUMMARY_SCHEMA:
             raise ConfigurationError(f"not a matrix summary: {document.get('schema')!r}")
@@ -160,6 +178,18 @@ def merge_summaries(documents: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             if cell_id in cells:
                 raise ConfigurationError(f"cell {cell_id!r} appears in more than one summary")
             cells[cell_id] = dict(cell)
+        lifecycle = document.get("lifecycle")
+        if isinstance(lifecycle, Mapping):
+            lifecycles.append(lifecycle)
+            for phase in ("setup", "teardown"):
+                entries = lifecycle.get(phase)
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if isinstance(entry, Mapping):
+                        lifecycle_exit = max(
+                            lifecycle_exit, int(entry.get("exit_code", 0) or 0)
+                        )
     ordered = sorted(cells.values(), key=lambda cell: int(cell.get("index", 0)))
     merged = summary_document(
         {
@@ -172,7 +202,82 @@ def merge_summaries(documents: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     )
     merged["matrix_id"] = matrix
     merged["shards"] = shards
+    if lifecycles:
+        merged["lifecycle"] = {
+            phase: [
+                dict(entry)
+                for lifecycle in lifecycles
+                for entry in lifecycle.get(phase, [])
+                if isinstance(entry, Mapping)
+            ]
+            for phase in ("setup", "teardown")
+        }
+    if lifecycle_exit:
+        merged["exit_code"] = max(int(merged["exit_code"]), lifecycle_exit)
     return merged
+
+
+def _effective_suite(
+    document: Mapping[str, Any],
+    matrix_path: Path,
+    suite: Suite | None,
+    matrix_flows: list[str],
+    axes: list[dict[str, Any]],
+) -> Suite:
+    copied_axes = tuple(copy.deepcopy(axis) for axis in axes)
+    if suite is None:
+        return Suite(
+            path=matrix_path,
+            document=dict(document),
+            id=f"matrix:{matrix_path.stem}",
+            tags=(),
+            flows=tuple(matrix_flows),
+            axes=copied_axes,
+            exclude=(),
+            flow_tags=(),
+            flow_suite=None,
+            defaults={},
+            variables={},
+            environment={},
+            setup=(),
+            teardown=(),
+            skip=(),
+            xfail=(),
+            quarantine=(),
+        )
+    return dataclasses.replace(
+        suite,
+        path=matrix_path,
+        flows=tuple(matrix_flows),
+        axes=copied_axes,
+    )
+
+
+def _cell_from_entry(case: SuiteCase, entry: Mapping[str, Any]) -> dict[str, Any]:
+    cell: dict[str, Any] = {
+        "id": f"{case.flow_id}#{case.index}",
+        "index": case.index,
+        "flow_id": case.flow_id,
+        "inputs": copy.deepcopy(case.axis_values),
+        "status": entry.get("status", "error"),
+        "exit_code": int(entry.get("exit_code", 2)),
+        "error_category": entry.get("error_category"),
+        "cleanup_error": entry.get("cleanup_error"),
+        "cleanup_category": entry.get("cleanup_category"),
+        "failure_capture": entry.get("failure_capture"),
+        "soft_failures": list(entry.get("soft_failures") or ()),
+        "contexts": list(entry.get("contexts") or ()),
+        "flaky": bool(entry.get("flaky", False)),
+        "attempts": list(entry.get("attempts") or []),
+        "duration_s": entry.get("duration_s"),
+        "artifacts": entry.get("artifacts"),
+        "error": entry.get("error"),
+    }
+    if entry.get("modifier") is not None:
+        cell["modifier"] = entry["modifier"]
+    if entry.get("reason") is not None:
+        cell["reason"] = entry["reason"]
+    return cell
 
 
 def execute_matrix(
@@ -190,11 +295,13 @@ def execute_matrix(
     tags: Iterable[str] = (),
     on_cell: Callable[[str, Any, dict[str, Any] | None], None] | None = None,
 ) -> dict[str, Any]:
-    """Run a matrix and return its summary.
+    """Run a legacy matrix document through the unified suite + axes plan engine.
 
-    `on_cell(event, cell, row)` is called with `"start"` before each cell and `"end"` after
-    it, with the cell's result row on `"end"`. Project runners use it to announce desktop
-    ownership without copying the matrix loop.
+    `on_cell(event, cell, row)` is called with `"start"` before each cell and `"end"`
+    after it, with the same matrix-cell row returned in `cells`. The legacy matrix
+    document is a compatibility input: its flows/axes are executed as a suite plan, so a
+    referenced suite's setup/teardown, modifiers, defaults, variables and environment
+    apply consistently.
     """
     if repeat < 1:
         raise UsageError("--repeat must be positive")
@@ -204,7 +311,7 @@ def execute_matrix(
     matrix_file = Path(matrix_path)
     document = load_matrix(matrix_file)
     flows = flow_documents(workspace)
-    suite = None
+    suite: Suite | None = None
     suite_file: Path | None = None
     if suite_path is not None:
         suite_file = Path(suite_path)
@@ -212,34 +319,45 @@ def execute_matrix(
         suite_file = matrix_file.resolve().parent / document["suite"]
     if suite_file is not None:
         suite = load_suite(suite_file)
-        plan = resolve_suite(suite, flows)
-        allowed = set(plan.flows)
-        filtered = dict(document)
-        filtered["flows"] = [
+        suite_plan = resolve_suite(suite, flows)
+        allowed = set(suite_plan.flows)
+        matrix_flows = [
             flow_id for flow_id in document["flows"] if flow_id in allowed
         ]
-        if not filtered["flows"]:
+        if not matrix_flows:
             raise ConfigurationError(
                 f"matrix {matrix_path} has no Flow selected by suite {suite.id!r}"
             )
-        document = filtered
-    filtered_flows = filter_flow_ids(
-        document["flows"],
+    else:
+        matrix_flows = [str(flow_id) for flow_id in document["flows"]]
+    matrix_flows = filter_flow_ids(
+        matrix_flows,
         flows,
         flow_patterns=flow_patterns,
         suite_patterns=suite_patterns,
         tags=tags,
     )
-    if len(filtered_flows) != len(document["flows"]):
-        document = {**document, "flows": filtered_flows}
-    if not document["flows"]:
+    if not matrix_flows:
         raise ConfigurationError(
             f"matrix {matrix_path} has no Flow left after CLI filters"
         )
-    cells = expand(document)
+    if "axes" in document:
+        raw_axes = document.get("axes", [])
+    elif suite is not None:
+        raw_axes = list(suite.axes)
+    else:
+        raw_axes = []
+    axes = [
+        copy.deepcopy(axis) for axis in raw_axes if isinstance(axis, Mapping)
+    ]
+    effective_suite = _effective_suite(
+        document, matrix_file, suite, matrix_flows, axes
+    )
+    plan = resolve_suite(effective_suite, flows)
+    cases = expand_suite_cases(effective_suite, flows, flow_ids=plan.flows)
     selected_shard = parse_shard(shard) if shard else None
     if selected_shard:
-        cells = select_shard(cells, *selected_shard)
+        cases = select_shard(cases, *selected_shard)
     artifact_root = Path(artifacts) if artifacts else workspace.artifact_root
     if artifact_root is None:
         raise UsageError("--artifacts or workspace artifact_root is required")
@@ -248,47 +366,58 @@ def execute_matrix(
     )
     matrix_dir.mkdir(parents=True, exist_ok=True)
     approvals = tuple(allow_danger)
-    rows = []
-    environment = (
-        suite_environment(suite.environment) if suite is not None else contextlib.nullcontext()
+
+    def handle_case(
+        event: str, case: SuiteCase, entry: Mapping[str, Any] | None
+    ) -> None:
+        if on_cell is None:
+            return
+        cell = MatrixCell(case.index, case.flow_id, dict(case.axis_values))
+        if event == "start":
+            on_cell("start", cell, None)
+        elif entry is not None:
+            on_cell("end", cell, _cell_from_entry(case, entry))
+
+    result = execute_suite_plan(
+        workspace,
+        flows,
+        effective_suite,
+        cases=cases,
+        setup=plan.setup if cases else (),
+        teardown=plan.teardown if cases else (),
+        cli_inputs=None,
+        approvals=approvals,
+        suite_dir=matrix_dir,
+        repeat=repeat,
+        on_case=handle_case,
+        collect_attempts=True,
     )
-    with environment:
-        for cell in cells:
-            if on_cell is not None:
-                on_cell("start", cell, None)
-            try:
-                row = run_matrix_cell(
-                    workspace, flows, cell, matrix_dir, approvals, repeat, suite=suite
-                )
-            except FlowwrightError as error:
-                row = {
-                    "id": f"{cell.flow_id}#{cell.index}",
-                    "index": cell.index,
-                    "flow_id": cell.flow_id,
-                    "inputs": cell.inputs,
-                    "status": "error",
-                    "exit_code": 2,
-                    "error_category": "infrastructure",
-                    "cleanup_error": None,
-                    "cleanup_category": None,
-                    "failure_capture": None,
-                    "soft_failures": [],
-                    "contexts": [],
-                    "flaky": False,
-                    "attempts": [],
-                    "duration_s": None,
-                    "artifacts": None,
-                    "error": str(error),
-                }
-            if on_cell is not None:
-                on_cell("end", cell, row)
-            rows.append(row)
+    cells = [
+        _cell_from_entry(case, entry)
+        for case, entry in zip(cases, result["cases"])
+    ]
+    summary_document_input = dict(document)
+    summary_document_input["flows"] = list(plan.flows)
+    if "axes" in document or axes:
+        summary_document_input["axes"] = axes
     summary = summary_document(
-        document, rows, shard=selected_shard, flake_budget=flake_budget
+        summary_document_input,
+        cells,
+        shard=selected_shard,
+        flake_budget=flake_budget,
     )
     if suite is not None:
         summary["suite"] = {"id": suite.id}
+    if result["setup"] or result["teardown"]:
+        summary["lifecycle"] = {
+            "setup": result["setup"],
+            "teardown": result["teardown"],
+        }
+    if result["exit_code"] > summary["exit_code"]:
+        summary["exit_code"] = result["exit_code"]
     summary = workspace.redactor.redact(summary)
     summary_path = matrix_dir / "summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    summary_path.write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
     return summary

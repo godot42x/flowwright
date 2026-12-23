@@ -34,13 +34,14 @@ flowwright run example.flow --workspace path/to/flowwright.workspace.json \
   --record artifacts/flowwright/example.recording.json --otel artifacts/flowwright/example.otel.json
 flowwright replay artifacts/flowwright/example.recording.json \
   --workspace path/to/flowwright.workspace.json --artifacts artifacts/flowwright-replay
+flowwright suite path/to/suite.json --workspace path/to/flowwright.workspace.json \
+  --artifacts artifacts/flowwright-suite --report-dir artifacts/flowwright-reports
+# legacy matrix compatibility input (same suite plan engine; shard/merge wrapper):
 flowwright matrix --workspace path/to/flowwright.workspace.json --matrix path/to/matrix.json \
   --artifacts artifacts/flowwright-matrix --shard 1/2
 flowwright matrix --workspace path/to/flowwright.workspace.json --matrix path/to/matrix.json \
   --suite path/to/suite.json --artifacts artifacts/flowwright-matrix
 flowwright matrix --merge shard-1.json shard-2.json --out merged.json
-flowwright suite path/to/suite.json --workspace path/to/flowwright.workspace.json \
-  --artifacts artifacts/flowwright-suite --report-dir artifacts/flowwright-reports
 flowwright report artifacts/flowwright/<run-dir> --report-dir artifacts/flowwright-reports
 flowwright report artifacts/flowwright/<run-dir> --annotations github
 flowwright adapter-template path/to/new-adapter --id my-adapter
@@ -470,7 +471,8 @@ contrib providers.
 | Framework code (runner, expressions, evidence) | unit tests and `scripts/check_wheel.py` | unittest output and wheel install check |
 | Provider or Action behavior | a provider-driven Flow (`flowwright run`) | evidence manifest, trace, outcome, captures |
 | Reproduce a failure without the original process | `flowwright replay` | same recorded outcome |
-| Multiple inputs or machines | `flowwright matrix` with `--shard` / `--merge` | matrix summary |
+| Multiple inputs | `flowwright suite` with `axes` | suite summary with `axis_values` |
+| Sharded legacy matrices | `flowwright matrix` with `--shard` / `--merge` | matrix-compatible summary |
 | Trace in external tooling | `--otel FILE`, `flowwright otel-check FILE` | OTLP/JSON |
 | Reports/CI annotations | `--report-dir DIR`, `flowwright report PATH` | JUnit/Markdown/HTML/annotations |
 | Commit-time step descriptions | `flowwright hook-step-descriptions` | FLOW-035 diagnostics |
@@ -616,7 +618,7 @@ finally:
 `new_process_group_kwargs` by pid when the original `Popen` handle lives in another CLI
 process.
 
-## Record, replay, matrix, OTel (Step 7)
+## Record, replay, test plan compatibility, OTel (Step 7)
 
 `run --record FILE` writes a `flowwright.recording/v1` document: every Action call's
 evaluated args plus its result or failure category, including `timeout` failures and
@@ -637,16 +639,23 @@ attributes without a collector. `timeout`, `provider.abort` and `provider.captur
 appear as span events (with `flow.reason` / `flow.failure_capture` attributes) on the
 active step or flow span, whose status is `error`.
 
-A matrix (`flowwright.matrix/v1`) is a list of Flows and ordered input axes. Each cell gets
-its own evidence directory. Cell rows and attempt rows carry `error_category`,
+Suite `axes` is the primary way to expand one Flow plan over inputs (see Suites). A legacy
+matrix document (`flowwright.matrix/v1`) remains accepted by `flowwright matrix` as a
+compatibility input: it is expanded into the same suite cases and delegated to the same
+plan engine, so setup/teardown, skip/xfail/quarantine, defaults, variables, environment,
+evidence layout, contexts and reports behave identically to a suite. The matrix wrapper
+adds only the legacy v1 summary shape plus shard/merge/repeat/flake-budget: each cell gets
+its own evidence directory; cell rows and attempt rows carry `error_category`,
 `cleanup_error`, `cleanup_category` and `failure_capture` in addition to the evidence
-`outcome.json`. `--shard I/N` selects cells by their stable index; `--repeat N`
-marks a cell that only passes on a later attempt as flaky, and `--flake-budget R` turns a
-flake rate above the budget into exit 1. `matrix --merge` recombines shard summaries and
-rejects duplicate cells or summaries from another matrix. Python callers can run the same
-matrix through `flowwright.matrix.execute_matrix(..., on_cell=callback)`; the callback sees
+`outcome.json`. `--shard I/N` selects cells by their stable index; `--repeat N` marks a
+cell that only passes on a later attempt as flaky, and `--flake-budget R` turns a flake
+rate above the budget into exit 1. `matrix --merge` recombines shard summaries and rejects
+duplicate cells or summaries from another matrix. Python callers can run the same legacy
+input through `flowwright.matrix.execute_matrix(..., on_cell=callback)`; the callback sees
 `"start"` before each cell and `"end"` with the result row after it, which lets a project
 runner add its own per-cell policy (such as desktop notices) without copying the loop.
+Prefer suites with `axes` for new plans; keep matrix only where shard/merge or the legacy
+summary schema is still consumed.
 
 ## Suites
 
@@ -692,8 +701,7 @@ match either the Flow id or the expanded cell id. The summary records top-level 
 and each axis entry carries `id`/`index`/`axis_values`; reports render the same cell id
 and `inputs`/axis values. `--flow`/`--tag`/`--flow-suite` filters apply to selected Flows
 before expansion. `defaults` fills a missing `run.provider`/`run.timeout_s` and merges `target`
-(Flow target keys win); `variables` are base Flow inputs overridden by CLI or matrix
-inputs; `environment` is applied to the runner process (and inherited subprocesses) for
+(Flow target keys win); `variables` are base Flow inputs overridden by axis values or CLI inputs; `environment` is applied to the runner process (and inherited subprocesses) for
 the suite run and restored afterwards.
 
 Setup Flows run in order once before selected Flows; teardown Flows run once afterwards
@@ -707,31 +715,38 @@ the original flow outcome preserved. `flowwright suite` writes `summary.json` wi
 rows (role, effective status/exit code, original flow status, tags, cleanup/failure fields,
 artifacts) and returns the maximum effective entry exit code.
 
-A matrix may reference a suite path via its `"suite"` field (relative to the matrix file)
-or CLI `--suite FILE`. The matrix intersects that suite's selected Flows with its own
-`flows` list (preserving matrix order) and applies the suite's defaults, variables and
-environment to each cell. Suite lifecycle policies (`setup`, `teardown`, `skip`, `xfail`,
-`quarantine`) belong to the `suite` runner, not matrix expansion; matrix still owns flows
-× axes and cell rows.
+A legacy matrix document references a suite via its `"suite"` field (relative to the
+matrix file) or CLI `--suite FILE`. The unified plan engine intersects that suite's
+selected Flows with the matrix `flows` list (preserving matrix order), takes axes from the
+matrix when it declares `axes` and otherwise from the suite, and applies the suite's
+setup/teardown, skip/xfail/quarantine, defaults, variables and environment to every
+expanded cell. Only the shard/merge/repeat/flake-budget wrapper and legacy summary/cell
+shape remain specific to `matrix`; there is no separate matrix lifecycle. To migrate an
+existing matrix document, move its `flows` and `axes` into a `flowwright.suite/v1`
+document (alongside the referenced suite's lifecycle and defaults), run it with
+`flowwright suite`, and keep `flowwright matrix` only for compatibility consumers.
 
-`suite`, `matrix`, `catalog`/`inventory` and `coverage` accept flow metadata filters:
-`--flow GLOB` (Flow id), `--tag TAG` (repeatable, all required), and `--flow-suite GLOB`
-(`--suite GLOB` alias on catalog/coverage) for the Flow `suite` field. `suite` and
-`matrix` apply them to their selected/matrix flows (setup/teardown still run for a
-filtered suite; filters apply before axes expansion); `catalog` and `coverage` derive
-their flow rows and coverage from the filtered Flows so displayed rows and coverage
-agree. `catalog` also lists workspace suites with selected Flows, lifecycle Flows and
-modifiers; the console exposes `/api/suites`, shows suite/tag/requirement pills
-and metadata in flow detail, filters flow search on them, and summarizes declared suites
-on its overview.
+`suite`, legacy `matrix`, `catalog`/`inventory` and `coverage` accept flow metadata
+filters: `--flow GLOB` (Flow id), `--tag TAG` (repeatable, all required), and
+`--flow-suite GLOB` (`--suite GLOB` alias on catalog/coverage) for the Flow `suite` field.
+Test-plan runs (suite, and the legacy matrix compatibility wrapper) apply them to their
+selected plan flows (setup/teardown still run for a filtered suite; filters apply before
+axes expansion); `catalog` and `coverage` derive their flow rows and coverage from the
+filtered Flows so displayed rows and coverage agree. `catalog` lists workspace suites with
+selected Flows, lifecycle Flows and modifiers; the console exposes `/api/suites`, shows
+suite/tag/requirement pills and metadata in flow detail, filters flow search on them, and
+summarizes declared suites on its overview. Test-plan collections and results use
+`/api/collections`, `/api/test-plans` and `/api/test-plans/<run>`; legacy matrix inputs are
+still discovered as test plans with `legacy_matrix: true` and remain runnable. The older
+`/api/matrices` and `/api/suite-results` endpoints stay as compatibility views.
 
 ## Reports and CI annotations
 
-`run`, `replay`, `matrix` and `suite` accept `--report-dir DIR`, which writes
+`run`, `replay`, legacy `matrix` and `suite` accept `--report-dir DIR`, which writes
 `junit.xml`, `summary.md`, `summary.html` and `annotations.txt` after the command while
 stdout keeps its normal JSON payload. `flowwright report PATH` renders the same outputs
-later from a run evidence directory (or from a matrix/suite summary JSON file or its
-directory); `--junit FILE`, `--markdown FILE`, `--html FILE` and `--report-dir DIR` write
+later from a run evidence directory or a test-plan summary JSON (suite, or legacy matrix
+compatibility summary) or its directory; `--junit FILE`, `--markdown FILE`, `--html FILE` and `--report-dir DIR` write
 files, `--annotations github` prints GitHub Actions workflow commands to stdout, and with
 no output option it prints the Markdown summary. The report command's exit code mirrors
 the input verdict. `--workspace FILE` selects a custom redaction policy.
@@ -755,12 +770,12 @@ run directory. No Node or CDN is involved; the console server itself uses only t
 standard library (Flow YAML decoding uses PyYAML).
 
 The workbench is split into four top-level modes: Explore (preview Flows, groups and
-graphs), Run (select and monitor a batch), History (runs, matrix results and suite
-results) and Actions (the Action registry snapshot). Explore shows total Flow,
-collection, tag and run counts, then a filterable TreeView beside the selected Flow's
-preview. Collections come from workspace-declared suites plus `suites/` directories
-under the workspace roots and path, discovered as `*.suite.json` and `*.matrix.json`
-(`/api/collections`); tags, collection membership, runnable-only, selected-only and
+graphs), Run (select and monitor a batch), History (runs and test plan results) and
+Actions (the Action registry snapshot). Explore shows total Flow, test-plan, tag and run
+counts, then a filterable TreeView beside the selected Flow's preview. Test plans come
+from workspace-declared suites plus `suites/` directories under the workspace roots and
+path, discovered as `*.suite.json` and legacy `*.matrix.json` (`/api/collections`, where
+legacy matrix entries are unified as plans with `legacy_matrix: true`); tags, collection membership, runnable-only, selected-only and
 text filters combine. Collections use a compact select instead of wrapping chip rows,
 empty tag groups are omitted, and tree rows are dense single-line entries with small
 indentation. Grouping supports dot-separated Flow id namespace, tag and collection;
@@ -884,14 +899,14 @@ test; modules outside the list are implementation details.
 
 | Group | Public modules and key symbols |
 |---|---|
-| Execution entries | `flowwright.matrix.execute_matrix` (`flowwright.cli.execute_matrix` is the compatibility alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `SuiteCase`, `load_suite`, `resolve_suite`, `expand`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
+| Execution entries | `flowwright.matrix.execute_matrix` (legacy matrix compatibility input; `flowwright.cli.execute_matrix` is the alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `SuiteCase`, `load_suite`, `resolve_suite`, `expand`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
 | Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
 | Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostDiscovery`, `HostError`, `HostBusyError`, `HostConflictError`, `host_registry_directory`, ownership/scope constants, `HOSTS_SCHEMA`) |
 | Runtime and evidence helpers | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control` (`terminate_process_id`, process-group helpers), `flowwright.image`, `flowwright.web_driver` |
 
 `flowwright.matrix.execute_matrix(workspace, matrix, ..., on_cell=callback)` executes a
-matrix from Python and returns its summary; the `on_cell` hook gets `"start"` before and
+legacy matrix document as a suite plan from Python and returns its compatibility summary; the `on_cell` hook gets `"start"` before and
 `"end"` with the result row after each cell. `flowwright.cli.execute_matrix` re-exports
 the same function object.
 
@@ -906,8 +921,8 @@ flowwright/
   console_assets/ index.html, app.css, app.js (no external assets)
   recording.py    Action-stream recorder, no-engine replayer, outcome checks
   faults.py       deterministic per-Action fault registry
-  matrix.py       matrix expansion, sharding, summary merge, flake budget
-  suite.py        suite loader, flow selection/filters, defaults/env, effects
+  matrix.py       legacy matrix compatibility input, sharding, summary merge, flake budget
+  suite.py        suite/test-plan loader, axes, selection/filters, defaults/env, modifiers
   otel.py         OTLP/JSON exporter and structural validator
   source.py       Flow source discovery and strict JSON/YAML decoding
   fmt.py          canonical JSON/YAML serializer shared with lint's format check
@@ -964,14 +979,14 @@ rejects raw `start_new_session`, `creationflags`, `os.killpg`,
 the extensions package; `scripts/check_boundary.py` limits core imports to the standard
 library, PyYAML and `flowwright` itself. Both gates ship mutation `--self-test`s.
 
-Verified on darwin/arm64: 330 core tests and 54 extension tests (two optional live tests
+Verified on darwin/arm64: 367 core tests and 54 extension tests (two optional live tests
 skipped without Playwright or `cua-driver`; the live read-only check-permissions/
 list-apps/list-windows/screen-size smoke ran against local cua-driver 0.21.0 using a
 private daemon socket, and left no daemon running) run in roughly 11s and 5s respectively;
 the non-live suites are repeat-stable across consecutive runs. Linux, Windows and macOS
 branches are exercised by the packaged CI workflow on hosted runners.
 `tests/test_stability.py` guards repeated-run trace determinism, a 400-step Flow scale run
-and parallel session cleanup; real-app stability stays with `flowwright matrix --repeat`,
+and parallel session cleanup; real-app stability stays with legacy `flowwright matrix --repeat`,
 replay and smoke Flow entries.
 
 ## Packaging and install

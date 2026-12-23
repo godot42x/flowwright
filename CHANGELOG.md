@@ -7,6 +7,17 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Unified test plan execution: legacy `flowwright.matrix/v1` documents and the `matrix`
+  command now run through the same suite + axes engine as `suite`. Referenced suites (via
+  matrix `suite` or `--suite`) apply setup/teardown, skip/xfail/quarantine, defaults,
+  variables and environment uniformly; matrix `axes` fall back to suite axes, and matrix
+  keeps only its compatibility summary, shard/merge, repeat and flake-budget wrapper
+  (including lifecycle records in summaries/merges/reports). Console collections present
+  suite and legacy matrix inputs as one test-plan concept (`legacy_matrix` flag),
+  `/api/test-plans` exposes unified results while `/api/matrices` and `/api/suite-results`
+  remain compatibility endpoints, and reports render legacy matrix axis values,
+  modifiers and lifecycle entries. README teaches suite axes as the test-plan model with
+  a matrix migration/compatibility note.
 - Suite input axes: suite documents accept optional `axes` (`name`/`values`), expanding
   selected Flows into stable `flow#index` cases with `axis_values` merged into Flow
   inputs; setup/teardown, skip/xfail/quarantine (matching Flow id or cell id),

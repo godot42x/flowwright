@@ -18,11 +18,16 @@ from typing import Any
 
 from . import __version__, source
 from .artifacts import EvidencePolicy
-from ._execution import filter_flow_ids, load_flow_runtime
-from .contexts import named_context_outcomes_payload, parse_run_contexts
+from ._execution import (
+    execute_suite_plan,
+    filter_flow_ids,
+    load_flow_runtime,
+    suite_totals,
+)
+from .contexts import parse_run_contexts
 from .catalog import build_graph, build_inventory, flow_documents, load_flow
 from .console import serve as serve_console
-from .errors import ActionError, ConfigurationError, FlowwrightError, InputError, UsageError
+from .errors import ConfigurationError, FlowwrightError, InputError, UsageError
 from .evidence import run_directory, write_evidence
 from .faults import FaultRegistry, parse_fault
 from .fmt import format_text
@@ -47,24 +52,16 @@ from .sdk import write_adapter_template
 from .trace import trace_duration_s
 from .suite import (
     SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA,
-    SuiteCase,
     SuitePlan,
-    effective_flow,
     expand,
-    flow_tags,
     load_suite,
-    matches_flow_filters,
-    merge_inputs,
-    modifier_for,
     resolve_suite,
-    suite_environment,
 )
 from .workspace import (
     ActionCatalog,
     load_action_manifest,
     load_action_registry,
     load_action_sources,
-    load_provider,
     load_workspace,
 )
 
@@ -299,220 +296,6 @@ def _cmd_matrix(args: argparse.Namespace) -> int:
     return int(summary["exit_code"])
 
 
-def _suite_base(
-    flow_id: str,
-    role: str,
-    document: Mapping[str, Any],
-    *,
-    case: SuiteCase | None = None,
-) -> dict[str, Any]:
-    base = {
-        "id": flow_id,
-        "flow_id": flow_id,
-        "role": role,
-        "tags": flow_tags(document),
-    }
-    if case is not None:
-        base["id"] = case.id
-        base["index"] = case.index
-        base["axis_values"] = copy.deepcopy(case.axis_values)
-    return base
-
-
-def _skipped_suite_entry(
-    flow_id: str,
-    role: str,
-    document: Mapping[str, Any],
-    *,
-    reason: str,
-    modifier: str | None = None,
-    case: SuiteCase | None = None,
-) -> dict[str, Any]:
-    return {
-        **_suite_base(flow_id, role, document, case=case),
-        "status": "skipped",
-        "exit_code": 0,
-        "flow_status": "skipped",
-        "flow_exit_code": None,
-        "error_category": None,
-        "error": None,
-        "cleanup_error": None,
-        "cleanup_category": None,
-        "failure_capture": None,
-        "soft_failures": [],
-        "duration_s": None,
-        "artifacts": None,
-        "modifier": modifier,
-        "reason": reason,
-    }
-
-
-def _error_suite_entry(
-    flow_id: str,
-    role: str,
-    document: Mapping[str, Any],
-    error: FlowwrightError,
-    *,
-    modifier: str | None = None,
-    reason: str | None = None,
-    case: SuiteCase | None = None,
-) -> dict[str, Any]:
-    return {
-        **_suite_base(flow_id, role, document, case=case),
-        "status": "error",
-        "exit_code": 2,
-        "flow_status": "error",
-        "flow_exit_code": 2,
-        "error_category": "infrastructure",
-        "error": str(error),
-        "cleanup_error": None,
-        "cleanup_category": None,
-        "failure_capture": None,
-        "soft_failures": [],
-        "duration_s": None,
-        "artifacts": None,
-        "modifier": modifier,
-        "reason": reason,
-    }
-
-
-def _result_suite_entry(
-    flow_id: str,
-    role: str,
-    document: Mapping[str, Any],
-    result: Any,
-    artifacts: Path,
-    *,
-    modifier: str | None = None,
-    case: SuiteCase | None = None,
-) -> dict[str, Any]:
-    entry = {
-        **_suite_base(flow_id, role, document, case=case),
-        "status": result.status,
-        "exit_code": result.exit_code,
-        "flow_status": result.status,
-        "flow_exit_code": result.exit_code,
-        "error_category": result.error_category,
-        "error": result.error,
-        "cleanup_error": result.cleanup_error,
-        "cleanup_category": result.cleanup_category,
-        "failure_capture": result.failure_capture,
-        "soft_failures": list(result.soft_failures),
-        "contexts": named_context_outcomes_payload(result.contexts),
-        "duration_s": trace_duration_s(result.trace),
-        "artifacts": str(artifacts),
-        "modifier": modifier,
-        "reason": None,
-    }
-    if modifier == "xfail" and result.status != "passed":
-        entry["status"] = "xfailed"
-        entry["exit_code"] = 0
-        entry["reason"] = "expected failure"
-    elif modifier == "xfail":
-        entry["status"] = "xpassed"
-        entry["exit_code"] = 1
-        entry["reason"] = "expected failure but passed"
-        entry["error"] = "unexpected pass: flow is marked xfail"
-    elif modifier == "quarantine" and result.status != "passed":
-        entry["status"] = "quarantined"
-        entry["exit_code"] = 0
-        entry["reason"] = "quarantined failure"
-    return entry
-
-
-def _case_inputs(
-    suite: Any,
-    case: SuiteCase,
-    cli_inputs: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    if not suite.axes:
-        return merge_inputs(suite, cli_inputs)
-    combined = copy.deepcopy(case.axis_values)
-    if cli_inputs:
-        combined.update(copy.deepcopy(dict(cli_inputs)))
-    return merge_inputs(suite, combined)
-
-
-def _run_suite_flow(
-    workspace: Any,
-    flows: Mapping[str, Mapping[str, Any]],
-    suite: Any,
-    flow_id: str,
-    role: str,
-    inputs: Mapping[str, Any],
-    approvals: tuple[str, ...],
-    suite_dir: Path,
-    *,
-    modifier: str | None = None,
-    case: SuiteCase | None = None,
-) -> dict[str, Any]:
-    document = flows[flow_id]
-    try:
-        effective = effective_flow(suite, document, flow_id)
-        (
-            provider_name,
-            providers,
-            actions,
-            catalog,
-            declared_capabilities,
-        ) = load_flow_runtime(workspace, effective)
-        directory_id = case.id if case is not None else flow_id
-        directory = run_directory(suite_dir, f"{role}-{directory_id}")
-        directory.mkdir(parents=True, exist_ok=True)
-        suite_meta: dict[str, Any] = {"id": suite.id, "role": role}
-        if case is not None:
-            suite_meta["cell"] = case.id
-            suite_meta["axis_values"] = copy.deepcopy(case.axis_values)
-        runner = FlowRunner(
-            actions,
-            providers,
-            flows,
-            artifacts=directory,
-            approvals=approvals,
-            redactor=workspace.redactor,
-            max_log_bytes=workspace.evidence_policy.max_log_bytes,
-            declared_capabilities=declared_capabilities,
-        )
-        result = runner.run(effective, inputs=inputs)
-        write_evidence(
-            result,
-            effective,
-            flows,
-            catalog,
-            directory,
-            provider_name,
-            extra={"suite": suite_meta},
-            redactor=workspace.redactor,
-            policy=workspace.evidence_policy,
-        )
-    except FlowwrightError as error:
-        return _error_suite_entry(
-            flow_id, role, document, error, modifier=modifier, case=case
-        )
-    return _result_suite_entry(
-        flow_id, role, document, result, directory, modifier=modifier, case=case
-    )
-
-
-def _suite_totals(entries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
-    totals = {
-        "entries": 0,
-        "passed": 0,
-        "failed": 0,
-        "error": 0,
-        "skipped": 0,
-        "xfailed": 0,
-        "xpassed": 0,
-        "quarantined": 0,
-    }
-    for entry in entries:
-        totals["entries"] += 1
-        status = str(entry.get("status", "error"))
-        if status in totals and status != "entries":
-            totals[status] += 1
-    return totals
-
-
 def execute_suite(
     workspace_path: str | Path,
     suite_path: str | Path,
@@ -541,7 +324,7 @@ def execute_suite(
         tags=tags,
     )
     if not filtered_flows:
-        raise ConfigurationError("suite CLI filters select no Flows")
+        raise ConfigurationError("test plan CLI filters select no Flows")
     plan = SuitePlan(tuple(filtered_flows), plan.setup, plan.teardown)
     cases = expand(suite, flows, flow_ids=filtered_flows)
     artifact_root = Path(artifacts) if artifacts else workspace.artifact_root
@@ -552,56 +335,18 @@ def execute_suite(
     )
     suite_dir.mkdir(parents=True, exist_ok=True)
     approvals = tuple(allow_danger)
-    shared_inputs = merge_inputs(suite, inputs)
-    entries: list[dict[str, Any]] = []
-    with suite_environment(suite.environment):
-        setup_failed = False
-        for flow_id in plan.setup:
-            entry = _run_suite_flow(
-                workspace, flows, suite, flow_id, "setup",
-                shared_inputs, approvals, suite_dir,
-            )
-            entries.append(entry)
-            if entry["status"] != "passed":
-                setup_failed = True
-                break
-        if setup_failed:
-            for case in cases:
-                entries.append(
-                    _skipped_suite_entry(
-                        case.flow_id, "flow", flows[case.flow_id],
-                        reason="setup failed",
-                        case=case if suite.axes else None,
-                    )
-                )
-        else:
-            for case in cases:
-                flow_id = case.flow_id
-                entry_case = case if suite.axes else None
-                case_id = entry_case.id if entry_case is not None else None
-                modifier = modifier_for(suite, flow_id, case_id)
-                if modifier == "skip":
-                    entries.append(
-                        _skipped_suite_entry(
-                            flow_id, "flow", flows[flow_id],
-                            reason="suite skip", modifier="skip", case=entry_case,
-                        )
-                    )
-                else:
-                    entries.append(
-                        _run_suite_flow(
-                            workspace, flows, suite, flow_id, "flow",
-                            _case_inputs(suite, case, inputs), approvals, suite_dir,
-                            modifier=modifier, case=entry_case,
-                        )
-                    )
-        for flow_id in plan.teardown:
-            entries.append(
-                _run_suite_flow(
-                    workspace, flows, suite, flow_id, "teardown",
-                    shared_inputs, approvals, suite_dir,
-                )
-            )
+    result = execute_suite_plan(
+        workspace,
+        flows,
+        suite,
+        cases=cases,
+        setup=plan.setup,
+        teardown=plan.teardown,
+        cli_inputs=inputs,
+        approvals=approvals,
+        suite_dir=suite_dir,
+    )
+    entries = result["entries"]
     summary = {
         "schema": SUITE_SUMMARY_SCHEMA,
         "suite": {
@@ -615,8 +360,8 @@ def execute_suite(
         "teardown": list(plan.teardown),
         "environment_keys": sorted(suite.environment),
         "entries": entries,
-        "totals": _suite_totals(entries),
-        "exit_code": max((int(entry["exit_code"]) for entry in entries), default=0),
+        "totals": suite_totals(entries),
+        "exit_code": result["exit_code"],
         "artifacts": str(suite_dir),
     }
     summary = workspace.redactor.redact(summary)
@@ -1068,7 +813,10 @@ def build_parser() -> argparse.ArgumentParser:
     snapshot.add_argument("--check", action="store_true", help="Exit 1 when the file is stale.")
     snapshot.set_defaults(func=_cmd_snapshot)
 
-    matrix = subparsers.add_parser("matrix", help="Run a Flow/input matrix or merge shard summaries.")
+    matrix = subparsers.add_parser(
+        "matrix",
+        help="Run a legacy matrix document as a suite test plan or merge shard summaries.",
+    )
     matrix.add_argument("--workspace", metavar="FILE")
     matrix.add_argument("--matrix", dest="matrix_file", metavar="FILE")
     matrix.add_argument("--artifacts", metavar="DIR")
@@ -1080,13 +828,15 @@ def build_parser() -> argparse.ArgumentParser:
     matrix.add_argument("--out", metavar="FILE")
     matrix.add_argument(
         "--suite", metavar="FILE",
-        help="Filter matrix flows by a suite document and apply its defaults/variables/environment.",
+        help="Filter legacy matrix flows by a suite test plan and apply its lifecycle.",
     )
     _add_flow_filters(matrix)
     _add_report_dir(matrix)
     matrix.set_defaults(func=_cmd_matrix)
 
-    suite = subparsers.add_parser("suite", help="Run a suite document's selected Flows.")
+    suite = subparsers.add_parser(
+        "suite", help="Run a test plan (suite) document's selected Flows."
+    )
     suite.add_argument("suite", metavar="FILE")
     suite.add_argument("--workspace", required=True, metavar="FILE")
     suite.add_argument("--artifacts", metavar="DIR", help="Evidence root; defaults to workspace.artifact_root.")
@@ -1108,7 +858,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report.add_argument(
         "source", metavar="PATH",
-        help="Run evidence directory, or matrix/suite summary JSON (or its directory).",
+        help="Run evidence directory, or test plan summary JSON (or its directory).",
     )
     report.add_argument("--workspace", metavar="FILE", help="Workspace whose redaction policy applies.")
     report.add_argument("--report-dir", metavar="DIR",

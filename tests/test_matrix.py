@@ -111,6 +111,37 @@ class MatrixSummaryTests(unittest.TestCase):
         with self.assertRaises(ConfigurationError):
             merge_summaries([left, other])
 
+    def test_merge_preserves_lifecycle_and_its_failure(self):
+        left = summary_document(self.document, [self.cell(0)], shard=(1, 2), flake_budget=0.0)
+        left["lifecycle"] = {
+            "setup": [{"id": "setup", "status": "failed", "exit_code": 1}],
+            "teardown": [{"id": "teardown", "status": "passed", "exit_code": 0}],
+        }
+        right = summary_document(self.document, [self.cell(1)], shard=(2, 2), flake_budget=0.0)
+        merged = merge_summaries([left, right])
+        self.assertEqual(len(merged["lifecycle"]["setup"]), 1)
+        self.assertEqual(len(merged["lifecycle"]["teardown"]), 1)
+        self.assertEqual(merged["exit_code"], 1)
+
+    def test_suite_modifier_statuses_are_counted_without_changing_legacy_totals(self):
+        cells = [
+            self.cell(0),
+            {**self.cell(1), "status": "skipped", "exit_code": 0},
+            {**self.cell(2), "status": "xfailed", "exit_code": 0},
+            {**self.cell(3), "status": "quarantined", "exit_code": 0},
+        ]
+        summary = summary_document(
+            {"schema": "flowwright.matrix/v1", "flows": ["a"], "axes": [{"name": "x", "values": [1]}]},
+            cells,
+            shard=None,
+            flake_budget=0.0,
+        )
+        self.assertEqual(summary["totals"]["passed"], 1)
+        self.assertEqual(summary["totals"]["skipped"], 1)
+        self.assertEqual(summary["totals"]["xfailed"], 1)
+        self.assertEqual(summary["totals"]["quarantined"], 1)
+        self.assertEqual(summary["exit_code"], 0)
+
     def test_flake_budget_changes_the_exit_code(self):
         flaky = summary_document(
             self.document, [self.cell(0, flaky=True), self.cell(1)], shard=None, flake_budget=0.0
@@ -348,6 +379,74 @@ class MatrixCliTests(unittest.TestCase):
         ])
         self.assertEqual(code, 2)
         self.assertIn("has no Flow selected by suite", err)
+
+    def test_matrix_referencing_suite_runs_lifecycle_axes_and_modifiers(self):
+        write_json(self.root / "flows" / "matrix.xfail.flow.json", {
+            "schema": "flowwright.flow/v1",
+            "id": "matrix.xfail",
+            "run": {"provider": "fake"},
+            "steps": [{"call": "fake.fail", "args": {"message": "expected failure"}}],
+        })
+        write_json(self.root / "flows" / "matrix.quarantine.flow.json", {
+            "schema": "flowwright.flow/v1",
+            "id": "matrix.quarantine",
+            "run": {"provider": "fake"},
+            "steps": [{"call": "fake.fail", "args": {"message": "known broken"}}],
+        })
+        for flow_id in ("matrix.setup", "matrix.teardown"):
+            write_json(self.root / "flows" / f"{flow_id}.flow.json", {
+                "schema": "flowwright.flow/v1",
+                "id": flow_id,
+                "run": {"provider": "fake"},
+                "steps": [],
+            })
+        write_json(self.root / "lifecycle.suite.json", {
+            "schema": "flowwright.suite/v1",
+            "id": "lifecycle-suite",
+            "flows": [
+                "matrix.alpha", "matrix.beta", "matrix.xfail",
+                "matrix.quarantine", "matrix.setup", "matrix.teardown",
+            ],
+            "axes": [{"name": "lang", "values": ["py", "cpp"]}],
+            "setup": ["matrix.setup"],
+            "teardown": ["matrix.teardown"],
+            "skip": ["matrix.beta#3"],
+            "xfail": ["matrix.xfail"],
+            "quarantine": ["matrix.quarantine"],
+        })
+        matrix = self.root / "lifecycle.matrix.json"
+        write_json(matrix, {
+            "schema": "flowwright.matrix/v1",
+            "flows": ["matrix.alpha", "matrix.beta", "matrix.xfail", "matrix.quarantine"],
+            "suite": "lifecycle.suite.json",
+        })
+        code, out, err = invoke([
+            "matrix", "--workspace", self.workspace, "--matrix", str(matrix),
+            "--artifacts", str(self.root / "lifecycle-evidence"),
+        ])
+        self.assertEqual(code, 0, err)
+        summary = json.loads(out)
+        self.assertEqual(summary["suite"], {"id": "lifecycle-suite"})
+        self.assertEqual(
+            summary["matrix"]["axes"], [{"name": "lang", "values": ["py", "cpp"]}]
+        )
+        self.assertEqual(
+            [cell["status"] for cell in summary["cells"]],
+            ["passed", "passed", "passed", "skipped", "xfailed", "xfailed",
+             "quarantined", "quarantined"],
+        )
+        self.assertEqual(
+            [cell["inputs"] for cell in summary["cells"]],
+            [{"lang": "py"}, {"lang": "cpp"}] * 4,
+        )
+        self.assertEqual(summary["cells"][3]["modifier"], "skip")
+        self.assertEqual(summary["lifecycle"]["setup"][0]["status"], "passed")
+        self.assertEqual(summary["lifecycle"]["teardown"][0]["status"], "passed")
+        self.assertEqual(summary["totals"]["passed"], 3)
+        self.assertEqual(summary["totals"]["skipped"], 1)
+        self.assertEqual(summary["totals"]["xfailed"], 2)
+        self.assertEqual(summary["totals"]["quarantined"], 2)
+        self.assertEqual(summary["exit_code"], 0)
 
     def test_cli_flow_filters_narrow_matrix_flows(self):
         for flow_id, suite, tags in (
