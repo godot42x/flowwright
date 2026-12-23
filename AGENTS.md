@@ -100,7 +100,10 @@ named-context files under `contexts/<name>/`).
   console and API-contract reference.
 - [Extension packages](extensions/README.md) — optional browser/CUA adapters and extension
   manifest rules.
-- [Changelog](CHANGELOG.md) — release history and version notes.
+- [Changelog](CHANGELOG.md) and [0.2.0 release notes](docs/release-notes-0.2.0.md) —
+  release history, version notes and known limits.
+- [GhostTown handoff checklist](docs/ghosttown-handoff.md) — integration steps for the
+  first downstream project.
 - Source entry points: `flowwright/sdk.py` (adapter starter/conformance),
   `flowwright/hosting.py` (host ownership), `flowwright/suite.py` (test plans),
   `flowwright/matrix.py` (legacy compatibility), `flowwright/workspace.py` (manifests).

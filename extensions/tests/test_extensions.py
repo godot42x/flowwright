@@ -332,6 +332,7 @@ class ExtensionWorkspaceTests(unittest.TestCase):
         )
         project = document["project"]
         self.assertEqual(project["name"], "flowwright-extensions")
+        self.assertEqual(project["version"], flowwright_extensions.__version__)
         self.assertEqual(
             document["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"],
             ["flowwright_extensions"],

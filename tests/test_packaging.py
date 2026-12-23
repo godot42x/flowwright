@@ -50,7 +50,13 @@ class PackagingTests(unittest.TestCase):
     def test_agent_docs_links_resolve_and_have_no_host_absolute_paths(self):
         import re
 
-        for relative in ("AGENTS.md", "docs/agent-quickstart.md", "README.md"):
+        for relative in (
+            "AGENTS.md",
+            "docs/agent-quickstart.md",
+            "docs/release-notes-0.2.0.md",
+            "docs/ghosttown-handoff.md",
+            "README.md",
+        ):
             path = PACKAGE_ROOT / relative
             text = path.read_text(encoding="utf-8")
             self.assertNotRegex(text, r"/Users/[^\s/]+")

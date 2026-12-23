@@ -3,7 +3,7 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-23
 
 ### Added
 
@@ -85,9 +85,9 @@ optional `flowwright-extensions` package are released together from this reposit
   starting a duplicate) and external dispose paths only call `HostDriver.detach`.
   `host_registry_directory`/`HostManager.for_scope` select project (`<project>/.flowwright/hosts`)
   or machine (`<home>/.flowwright/hosts`) registries; stale starting leases are reclaimed
-  with invalid records cleaned. Adapter API contract bumped to
-  `flowwright.API_VERSION = "3"`; `process_control` adds `terminate_process_id` for
-  stopping a host started by another CLI process.
+  with invalid records cleaned. Host symbols entered the adapter API contract (final
+  0.2.0 contract is `flowwright.API_VERSION = "4"`); `process_control` adds
+  `terminate_process_id` for stopping a host started by another CLI process.
 - Console Run tree view: group Flows by dot-separated id namespace with tag chips
   (multi-tag intersection) and the text filter, tri-state group checkboxes that select
   selectable descendants and show indeterminate ancestors, collapsible nodes, and the
@@ -142,4 +142,5 @@ optional `flowwright-extensions` package are released together from this reposit
 - Linux/Windows CI jobs are defined in `.github/workflows/ci.yml`; this release was
   prepared on darwin/arm64 with mocked platform branches for Linux/Windows.
 
+[0.2.0]: https://github.com/godot42x/flowwright/releases/tag/v0.2.0
 [0.1.0]: https://github.com/godot42x/flowwright/releases/tag/v0.1.0
