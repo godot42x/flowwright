@@ -217,6 +217,11 @@ def effective_flow(suite: Suite, document: Mapping[str, Any], flow_id: str = "<f
         raise ConfigurationError(f"Flow {flow_id!r} has no run block and cannot run directly")
     merged = dict(run)
     defaults = suite.defaults
+    if isinstance(merged.get("contexts"), Mapping):
+        if "timeout_s" in defaults and "timeout_s" not in merged:
+            merged["timeout_s"] = defaults["timeout_s"]
+        effective["run"] = merged
+        return effective
     if defaults.get("provider") and not merged.get("provider"):
         merged["provider"] = defaults["provider"]
     if "timeout_s" in defaults and "timeout_s" not in merged:

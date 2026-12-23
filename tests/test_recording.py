@@ -302,6 +302,42 @@ class RecordingTests(unittest.TestCase):
         )
         self.assertEqual(outcome["failure_capture"], {"screenshot": "captured.png"})
 
+    def test_replay_provider_selects_outcome_by_context(self):
+        recording = {
+            "provider": "fake",
+            "close": {"clean": True, "reason": "legacy", "notes": ""},
+            "outcome": {"failure_capture": {"legacy": True}},
+            "contexts": [
+                {
+                    "name": "ue",
+                    "provider": "fake",
+                    "close": {"clean": False, "reason": "ue refused", "notes": ""},
+                    "failure_capture": {"screenshot": "ue.png"},
+                },
+                {
+                    "name": "web",
+                    "provider": "fake",
+                    "close": {"clean": True, "reason": "web ok", "notes": ""},
+                    "failure_capture": {"screenshot": "web.png"},
+                },
+            ],
+        }
+        provider = ReplayProvider(recording)
+        ue_session = provider.open({"context": "ue"})
+        web_session = provider.open({"context": "web"})
+        self.assertEqual(
+            provider.close(ue_session), CloseOutcome(False, "ue refused", "")
+        )
+        self.assertEqual(
+            provider.close(web_session), CloseOutcome(True, "web ok", "")
+        )
+        self.assertEqual(
+            provider.capture_failure(ue_session, None), {"screenshot": "ue.png"}
+        )
+        self.assertEqual(
+            provider.capture_failure(web_session, None), {"screenshot": "web.png"}
+        )
+
     def test_replay_provider_reproduces_recorded_close_and_capture(self):
         recording = {
             "outcome": {"failure_capture": {"screenshot": "failure.png"}},

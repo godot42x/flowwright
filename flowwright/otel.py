@@ -45,7 +45,11 @@ def _event_attributes(event: TraceEvent) -> list[dict[str, Any]]:
         attributes.append(_attribute("flow.step.pointer", event.pointer))
     if event.action:
         attributes.append(_attribute("flow.action.name", event.action))
+    if event.kind == "provider.close":
+        attributes.append(_attribute("flow.close.clean", event.status == "ok"))
     if event.detail:
+        if event.detail.get("context"):
+            attributes.append(_attribute("flow.context", event.detail["context"]))
         if "args" in event.detail:
             attributes.append(_attribute("flow.action.args", event.detail["args"]))
         if "result" in event.detail:

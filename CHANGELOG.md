@@ -7,6 +7,17 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Named multi-context Flows: `run.contexts` declares ordered provider/target/requirement
+  contexts, `run.default_context` picks the default, and `call` steps route via
+  `context` while legacy `run.provider`/`run.target` remains the implicit `default`
+  context. Contexts open in declaration order and close in reverse with independent
+  sessions per context; failure capture runs for every opened context under
+  `artifacts/contexts/<name>/` before `finally`, timeouts/cancels abort all contexts,
+  lint/runtime validate context and Action/provider compatibility (`FLOW-039`), and
+  trace/evidence/failure bundle/OTel/reports/suite and matrix summaries/recording+replay/
+  console preview, live progress, trace and run detail carry context labels and evidence
+  paths. Action recording records per-Action `context` and per-context close/capture
+  outcomes; replay validates both and rejects context mismatches explicitly.
 - Console dark theme and 中文/English i18n: an inline head script resolves the stored
   theme preference (`flowwright.console.theme`: System follows
   `prefers-color-scheme`, Light/Dark explicit) before CSS loads, the topbar button cycles

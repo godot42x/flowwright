@@ -777,6 +777,142 @@ class ConsoleExecutionTests(unittest.TestCase):
             self.assertEqual(final["items"][0]["status"], "passed")
             self.assertEqual(final["approvals"], ["test.destroy"])
 
+    def test_multi_context_preview_execution_and_live_progress(self):
+        self.write_workspace({
+            "ctx.run": {
+                "schema": "flowwright.flow/v1",
+                "id": "ctx.run",
+                "title": "Contexts live",
+                "run": {
+                    "contexts": {
+                        "ue": {"provider": "fake", "target": {"mode": "editor"}},
+                        "web": {"provider": "fake", "target": {"url": "http://local"}},
+                    }
+                },
+                "steps": [{
+                    "description": "Sleep in the browser context",
+                    "call": "fake.sleep",
+                    "context": "web",
+                    "args": {"seconds": 0.5},
+                }],
+            },
+            "ctx.preview": {
+                "schema": "flowwright.flow/v1",
+                "id": "ctx.preview",
+                "run": {
+                    "contexts": {
+                        "ue": {"provider": "fake", "target": {}},
+                        "web": {"provider": "fake", "target": {}},
+                    }
+                },
+                "steps": [{
+                    "description": "Echo in the editor context",
+                    "call": "fake.echo",
+                    "context": "ue",
+                    "args": {"value": 7},
+                }],
+            },
+        })
+        fail_dir = self.root / "evidence" / "ctx-fail"
+        write_json(fail_dir / "manifest.json", {
+            "schema": "flowwright.manifest/v1",
+            "flow_id": "ctx.run",
+            "provider": "fake",
+            "contexts": [
+                {"name": "ue", "provider": "fake"},
+                {"name": "web", "provider": "fake"},
+            ],
+        })
+        write_json(fail_dir / "outcome.json", {
+            "schema": "flowwright.outcome/v1",
+            "flow_id": "ctx.run",
+            "status": "failed",
+            "exit_code": 1,
+            "error": "boom",
+            "error_category": "assertion",
+            "contexts": [
+                {
+                    "name": "ue",
+                    "provider": "fake",
+                    "close": {"clean": True, "reason": "", "notes": ""},
+                    "artifacts": "contexts/ue",
+                },
+                {
+                    "name": "web",
+                    "provider": "fake",
+                    "close": {"clean": True, "reason": "", "notes": ""},
+                    "failure_capture": {"screenshot": "failure.png"},
+                    "artifacts": "contexts/web",
+                },
+            ],
+        })
+        (fail_dir / "contexts" / "web").mkdir(parents=True)
+        (fail_dir / "contexts" / "web" / "failure.png").write_bytes(PNG)
+        with running(self.root / "workspace.json") as base:
+            flows = {row["id"]: row for row in get_json(base + "/api/flows")["flows"]}
+            row = flows["ctx.preview"]
+            self.assertTrue(row["runnable"])
+            self.assertIsNone(row["provider"])
+            self.assertEqual([item["name"] for item in row["contexts"]], ["ue", "web"])
+            self.assertEqual(row["contexts"][1]["provider"], "fake")
+
+            detail = get_json(base + "/api/flows/ctx.preview")
+            nodes = {node["id"]: node for node in detail["graph"]["nodes"]}
+            self.assertEqual(nodes["/steps/0"]["context"], "ue")
+
+            with urllib.request.urlopen(base + "/app.js", timeout=5) as response:
+                script = response.read().decode("utf-8")
+            self.assertIn("function renderContexts", script)
+            self.assertIn("function flowHasProvider", script)
+            self.assertIn("context {name}", script)
+
+            status, payload = post_json(base + "/api/executions", {
+                "flows": ["ctx.run", "ctx.preview"],
+            })
+            self.assertEqual(status, 202)
+            job_id = payload["execution"]["id"]
+            observed = None
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                execution = get_json(base + f"/api/executions/{job_id}")["execution"]
+                item = execution["items"][0]
+                progress = item.get("progress")
+                if (
+                    item["status"] == "running"
+                    and progress
+                    and progress.get("current")
+                    and progress["current"].get("context") == "web"
+                ):
+                    observed = progress
+                    break
+                if item["status"] not in ("running", "pending"):
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(observed, "live progress did not expose the active context")
+            self.assertEqual(observed["current"]["pointer"], "/steps/0")
+            self.assertEqual(observed["current"]["action"], "fake.sleep")
+            final = wait_for_execution(base)
+            self.assertEqual(final["status"], "completed")
+            self.assertEqual([item["status"] for item in final["items"]], ["passed", "passed"])
+
+            run_detail = get_json(base + f"/api/runs/{final['items'][0]['run_name']}")
+            outcome_contexts = run_detail["outcome"]["contexts"]
+            self.assertEqual([item["name"] for item in outcome_contexts], ["ue", "web"])
+            self.assertEqual(outcome_contexts[0]["artifacts"], "contexts/ue")
+            self.assertTrue(outcome_contexts[0]["close"]["clean"])
+            self.assertEqual(
+                [item["name"] for item in run_detail["manifest"]["contexts"]],
+                ["ue", "web"],
+            )
+            failed = get_json(base + "/api/runs/ctx-fail")
+            failed_contexts = failed["outcome"]["contexts"]
+            self.assertEqual(failed_contexts[1]["failure_capture"], {"screenshot": "failure.png"})
+            self.assertEqual(failed_contexts[1]["artifacts"], "contexts/web")
+            self.assertIn(
+                "contexts/web/failure.png",
+                {row["path"] for row in failed["files"]},
+            )
+
     def test_execution_is_unavailable_without_artifact_root(self):
         self.write_workspace({
             "run.ok": {

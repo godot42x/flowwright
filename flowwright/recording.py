@@ -17,6 +17,7 @@ from typing import Any, Mapping
 from . import schema
 from .actions import ActionContext, ActionRegistry, ActionSpec
 from .catalog import flow_documents
+from .contexts import named_context_outcomes_payload, parse_run_contexts
 from .errors import ActionError, ActionTimeout, ConfigurationError, ExecutionError, InputError
 from .evidence import flow_hash, registry_hash
 from .provider import BaseProvider, CloseOutcome
@@ -44,12 +45,15 @@ class Recorder:
         *,
         result: Any = _UNSET,
         error: BaseException | None = None,
+        context: str | None = None,
     ) -> None:
         row: dict[str, Any] = {
             "pointer": pointer,
             "action": name,
             "args": dict(args),
         }
+        if context is not None:
+            row["context"] = context
         if error is not None:
             category = error.category if isinstance(error, ActionError) else "infrastructure"
             row["status"] = "error"
@@ -70,7 +74,8 @@ class Recorder:
         inputs: Mapping[str, Any],
         result: RunResult,
     ) -> dict[str, Any]:
-        return {
+        contexts = _recording_contexts(result)
+        document = {
             "schema": SCHEMA,
             "flow_id": flow_id,
             "flow_hash": fhash,
@@ -96,6 +101,14 @@ class Recorder:
                 "notes": result.close.notes,
             },
         }
+        if contexts is not None:
+            document["contexts"] = contexts
+        return document
+
+
+def _recording_contexts(result: RunResult) -> list[dict[str, Any]] | None:
+    contexts = named_context_outcomes_payload(getattr(result, "contexts", ()))
+    return contexts or None
 
 
 def write_recording(
@@ -146,14 +159,38 @@ def recording_for(
 class ReplayProvider(BaseProvider):
     """No engine: the recorded Action answers are the whole external world."""
 
-    def __init__(self, recording: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        recording: Mapping[str, Any] | None = None,
+        *,
+        context: str | None = None,
+    ) -> None:
         self.recording = dict(recording or {})
+        self.context = context
+
+    def _context_row(self, session: Any) -> Mapping[str, Any] | None:
+        name = session if isinstance(session, str) else (
+            session.get("context") if isinstance(session, Mapping) else self.context
+        )
+        contexts = self.recording.get("contexts")
+        if not isinstance(name, str) or not isinstance(contexts, list):
+            return None
+        for row in contexts:
+            if isinstance(row, Mapping) and row.get("name") == name:
+                return row
+        return None
 
     def open(self, run: Mapping[str, Any]) -> object:
-        return object()
+        context = run.get("context")
+        if isinstance(context, str) and context:
+            return context
+        return self.context
 
     def close(self, session: Any) -> CloseOutcome:
-        close = self.recording.get("close")
+        row = self._context_row(session)
+        close = row.get("close") if row is not None else None
+        if not isinstance(close, Mapping):
+            close = self.recording.get("close")
         if isinstance(close, Mapping):
             return CloseOutcome(
                 bool(close.get("clean", True)),
@@ -163,8 +200,12 @@ class ReplayProvider(BaseProvider):
         return CloseOutcome(True)
 
     def capture_failure(self, session: Any, failure: Any) -> Mapping[str, Any] | None:
-        outcome = self.recording.get("outcome", {})
-        capture = outcome.get("failure_capture") if isinstance(outcome, Mapping) else None
+        row = self._context_row(session)
+        if row is not None and "failure_capture" in row:
+            capture = row.get("failure_capture")
+        else:
+            outcome = self.recording.get("outcome", {})
+            capture = outcome.get("failure_capture") if isinstance(outcome, Mapping) else None
         return dict(capture) if isinstance(capture, Mapping) else None
 
 
@@ -210,6 +251,16 @@ class ReplayActionRegistry:
             )
         expected = self.records[self.cursor]
         index = self.cursor + 1
+        expected_context = expected.get("context")
+        actual_context = context.context
+        if expected_context != actual_context and not (
+            expected_context is None and actual_context == "default"
+        ):
+            raise ExecutionError(
+                f"{context.pointer}: replay context mismatch at recorded action {index}: "
+                f"expected context {expected_context!r} for {expected.get('action')!r}, "
+                f"got {actual_context!r} for {name!r}"
+            )
         if (
             expected.get("pointer") != context.pointer
             or expected.get("action") != name
@@ -266,6 +317,14 @@ def check_outcome(
 ) -> RunResult:
     """Require the replay to consume the whole recording and reach the recorded verdict."""
     redactor = redactor or Redactor()
+    expected_contexts = recording.get("contexts")
+    if isinstance(expected_contexts, list):
+        actual_contexts = named_context_outcomes_payload(result.contexts)
+        if redactor.redact(actual_contexts) != redactor.redact(expected_contexts):
+            return replay_failure(
+                result,
+                f"replay contexts {actual_contexts} do not match the recording {expected_contexts}",
+            )
     recorded = recording.get("outcome", {})
     actual = (
         result.status,
@@ -329,14 +388,20 @@ def replay(
     provider = str(recording.get("provider", "replay"))
     redactor = redactor or workspace.redactor
     registry = ReplayActionRegistry(recording, workspace.catalog, redactor=redactor)
+    contexts = parse_run_contexts(document.get("run") or {})
+    provider_ids = list(dict.fromkeys(context.provider for context in contexts.contexts))
+    providers = {name: ReplayProvider(recording) for name in provider_ids}
     runner = FlowRunner(
         registry,
-        {provider: ReplayProvider(recording)},
+        providers,
         flows,
         artifacts=artifacts,
         approvals=approvals,
         redactor=redactor,
-        declared_capabilities=workspace.provider_capabilities.get(provider, ()),
+        declared_capabilities={
+            name: workspace.provider_capabilities.get(name, ())
+            for name in provider_ids
+        },
     )
     result = runner.run(document, inputs=recording.get("inputs", {}))
     result = check_outcome(result, recording, registry, redactor=redactor)

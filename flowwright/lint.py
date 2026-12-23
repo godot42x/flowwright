@@ -9,13 +9,14 @@ from typing import Any, Iterable, Mapping
 
 from . import eval as flow_eval
 from . import expr, schema, source
-from .errors import Diagnostic, InputError
+from .contexts import parse_run_contexts
+from .errors import Diagnostic, ExecutionError, InputError
 from .fmt import format_text
 from .workspace import ActionCatalog
 
 NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow")
 STEP_ALLOWED = {
-    "call": frozenset({"description", "timeout_s", "call", "args", "bind", "assert", "retry"}),
+    "call": frozenset({"description", "timeout_s", "call", "context", "args", "bind", "assert", "retry"}),
     "select": frozenset({"description", "timeout_s", "select", "bind", "assert", "retry"}),
     "if": frozenset({"description", "timeout_s", "if", "then", "else"}),
     "foreach": frozenset({"description", "timeout_s", "foreach", "as", "max_iterations", "steps"}),
@@ -231,6 +232,9 @@ class Linter:
         self.provider_capabilities = provider_capabilities
         self.provider_targets = provider_targets
         self.path = Path("<flow>")
+        self._flow_contexts: dict[str, str] | None = None
+        self._default_context: str | None = None
+        self._named_contexts: bool = False
         self._findings: list[Diagnostic] = []
 
     def _diag(self, code: str, message: str, pointer: str = "") -> None:
@@ -327,14 +331,74 @@ class Linter:
             types={"inputs": flow["inputs"]} if isinstance(flow.get("inputs"), dict) else {},
         )
         run = flow.get("run")
+        self._flow_contexts = None
+        self._default_context = None
+        self._named_contexts = False
         if isinstance(run, dict):
             covers = run.get("covers", [])
+            if "contexts" in run:
+                try:
+                    context_specs = parse_run_contexts(run)
+                except ExecutionError as error:
+                    self._diag("FLOW-039", str(error), "/run")
+                else:
+                    self._named_contexts = True
+                    self._flow_contexts = {
+                        context.name: context.provider
+                        for context in context_specs.contexts
+                    }
+                    self._default_context = context_specs.default
+                    raw_contexts = run.get("contexts")
+                    raw_contexts = raw_contexts if isinstance(raw_contexts, Mapping) else {}
+                    for context in context_specs.contexts:
+                        raw_context = raw_contexts.get(context.name)
+                        explicit_requirements = (
+                            isinstance(raw_context, Mapping)
+                            and "requirements" in raw_context
+                        )
+                        if self.provider_targets is not None:
+                            target_schema = self.provider_targets.get(context.provider)
+                            if isinstance(target_schema, Mapping):
+                                reported: set[str] = set()
+                                for message in schema.validate_instance(
+                                    target_schema, dict(context.target)
+                                ):
+                                    if message in reported:
+                                        continue
+                                    reported.add(message)
+                                    self._diag(
+                                        "FLOW-038",
+                                        f"run.contexts.{context.name}.target for provider "
+                                        f"{context.provider!r}: {message}",
+                                        f"/run/contexts/{context.name}/target",
+                                    )
+                        if self.provider_capabilities is not None:
+                            declared = self.provider_capabilities.get(context.provider)
+                            if declared is not None:
+                                capabilities = set(declared)
+                                for index, requirement in enumerate(context.requirements):
+                                    if requirement in capabilities:
+                                        continue
+                                    pointer = (
+                                        f"/run/contexts/{context.name}/requirements/{index}"
+                                        if explicit_requirements
+                                        else f"/run/requirements/{index}"
+                                    )
+                                    self._diag(
+                                        "FLOW-037",
+                                        f"requirement {requirement!r} is not declared in "
+                                        f"provider {context.provider!r} capabilities",
+                                        pointer,
+                                    )
             if self.catalog is not None and isinstance(covers, list):
                 for action in covers:
                     if isinstance(action, str) and not self.catalog.has(action):
                         self._diag("FLOW-024", f"covers references unknown Action {action!r}", "/run/covers")
             requirements = run.get("requirements", [])
             provider = run.get("provider")
+            if isinstance(provider, str):
+                self._flow_contexts = {"default": provider}
+                self._default_context = "default"
             if (
                 self.provider_capabilities is not None
                 and isinstance(requirements, list)
@@ -432,6 +496,47 @@ class Linter:
                 self._diag("FLOW-020", f"unknown Action {action_name!r}", f"{pointer}/call")
             elif self.catalog is not None:
                 action = self.catalog.get(action_name)
+        context_value = step.get("context")
+        provider_metadata_known = (
+            self._named_contexts
+            and (self.provider_capabilities is not None or self.provider_targets is not None)
+        )
+        if isinstance(context_value, str) and self._flow_contexts is not None:
+            if context_value not in self._flow_contexts:
+                self._diag(
+                    "FLOW-039",
+                    f"unknown context {context_value!r}",
+                    f"{pointer}/context",
+                )
+            elif action is not None and provider_metadata_known:
+                provider_id = self._flow_contexts[context_value]
+                providers = action.get("providers")
+                if (
+                    isinstance(providers, list)
+                    and providers
+                    and provider_id not in providers
+                ):
+                    self._diag(
+                        "FLOW-039",
+                        f"Action {action_name!r} is not available for context "
+                        f"{context_value!r} (provider {provider_id!r})",
+                        f"{pointer}/context",
+                    )
+        elif (
+            action is not None
+            and self._flow_contexts is not None
+            and provider_metadata_known
+            and self._default_context in self._flow_contexts
+        ):
+            provider_id = self._flow_contexts[self._default_context]
+            providers = action.get("providers")
+            if isinstance(providers, list) and providers and provider_id not in providers:
+                self._diag(
+                    "FLOW-039",
+                    f"Action {action_name!r} is not available for context "
+                    f"{self._default_context!r} (provider {provider_id!r})",
+                    pointer,
+                )
         args = step.get("args")
         if isinstance(args, dict):
             self._check_value(args, scope, f"{pointer}/args")

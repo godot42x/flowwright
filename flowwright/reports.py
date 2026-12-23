@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from .contexts import named_context_outcomes_payload
 from .errors import ConfigurationError, InputError
 from .matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA
 from .redaction import Redactor
@@ -36,6 +37,7 @@ def _case(
     flaky: bool = False,
     modifier: str | None = None,
     reason: str | None = None,
+    contexts: Any = None,
 ) -> dict[str, Any]:
     return {
         "group": group,
@@ -48,6 +50,7 @@ def _case(
         "cleanup_category": cleanup_category,
         "failure_capture": failure_capture,
         "soft_failures": list(soft_failures),
+        "contexts": list(contexts or []),
         "artifacts": artifacts,
         "duration_s": duration_s,
         "inputs": inputs,
@@ -117,6 +120,7 @@ def from_result(
         artifacts=None if artifacts is None else str(artifacts),
         duration_s=trace_duration_s(result.trace),
         inputs=inputs,
+        contexts=named_context_outcomes_payload(getattr(result, "contexts", ())),
     )
     return _document(kind, name or str(result.flow_id), result.exit_code, [case], result.status)
 
@@ -144,6 +148,7 @@ def from_matrix_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
             inputs=cell.get("inputs"),
             attempts=len(attempts),
             flaky=bool(cell.get("flaky")),
+            contexts=named_context_outcomes_payload(cell.get("contexts") or []),
         ))
     exit_code = int(summary.get("exit_code", 0))
     matrix_id = str(summary.get("matrix_id") or "matrix")
@@ -170,6 +175,7 @@ def from_suite_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
             duration_s=entry.get("duration_s"),
             modifier=entry.get("modifier"),
             reason=entry.get("reason"),
+            contexts=named_context_outcomes_payload(entry.get("contexts") or []),
         ))
     exit_code = int(summary.get("exit_code", 0))
     suite = summary.get("suite") if isinstance(summary.get("suite"), Mapping) else {}
@@ -220,6 +226,7 @@ def from_evidence_directory(directory: Path) -> dict[str, Any]:
         soft_failures=outcome.get("soft_failures") or (),
         artifacts=str(directory),
         duration_s=trace_duration_s(trace),
+        contexts=named_context_outcomes_payload(outcome.get("contexts") or []),
     )
     return _document(kind, flow_id, exit_code, [case], status)
 
@@ -250,6 +257,35 @@ def load_report_source(path: Path, *, redactor: Redactor | None = None) -> dict[
     return (redactor or Redactor()).redact(report)
 
 
+def _context_lines(case: Mapping[str, Any]) -> list[str]:
+    lines: list[str] = []
+    for context in case.get("contexts") or []:
+        if not isinstance(context, Mapping):
+            continue
+        name = str(context.get("name", "context"))
+        provider = str(context.get("provider", ""))
+        parts: list[str] = []
+        if provider:
+            parts.append(f"provider={provider}")
+        close = context.get("close")
+        if isinstance(close, Mapping):
+            state = "clean" if close.get("clean", True) else "failed"
+            detail = close.get("reason") or close.get("notes")
+            parts.append(f"close={state}" + (f" ({detail})" if detail else ""))
+        if context.get("close_error"):
+            parts.append(f"close_error={context['close_error']}")
+        if context.get("failure_capture") is not None:
+            parts.append(
+                "failure_capture="
+                + json.dumps(context["failure_capture"], ensure_ascii=False, sort_keys=True)
+            )
+        if context.get("artifacts"):
+            parts.append(f"artifacts={context['artifacts']}")
+        head = f"context {name}" + (f" [{provider}]" if provider else "")
+        lines.append(head + (": " + "; ".join(parts) if parts else ""))
+    return lines
+
+
 def _details_lines(case: Mapping[str, Any]) -> list[str]:
     lines: list[str] = []
     if case.get("error"):
@@ -263,6 +299,7 @@ def _details_lines(case: Mapping[str, Any]) -> list[str]:
             "failure capture: "
             + json.dumps(case["failure_capture"], ensure_ascii=False, sort_keys=True)
         )
+    lines.extend(_context_lines(case))
     if case.get("reason"):
         lines.append(f"reason: {case['reason']}")
     if case.get("artifacts"):
@@ -335,10 +372,14 @@ def render_junit(document: Mapping[str, Any]) -> str:
             elif kind == "skipped":
                 message = case.get("reason") or case.get("error") or case.get("status")
                 ET.SubElement(testcase, "skipped", {"message": str(message)})
+            system_lines: list[str] = []
             if case.get("inputs") is not None:
-                ET.SubElement(testcase, "system-out").text = (
+                system_lines.append(
                     "inputs: " + json.dumps(case["inputs"], ensure_ascii=False, sort_keys=True)
                 )
+            system_lines.extend(_context_lines(case))
+            if system_lines:
+                ET.SubElement(testcase, "system-out").text = "\n".join(system_lines)
     ET.indent(root, space="  ")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True).decode("utf-8") + "\n"
 

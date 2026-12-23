@@ -17,6 +17,7 @@ from typing import Any, Mapping
 
 from .artifacts import EvidencePolicy
 from .catalog import flow_calls
+from .contexts import close_payload, context_outcomes_payload
 from .fmt import canonical_object
 from .redaction import Redactor
 from .runner import RunResult
@@ -192,10 +193,12 @@ def write_evidence(
     artifacts = {"trace": "trace.jsonl", "outcome": "outcome.json"}
     if failed:
         artifacts["failure_bundle"] = "failure-bundle.json"
+    contexts = context_outcomes_payload(result.contexts)
     manifest = {
         "schema": "flowwright.manifest/v1",
         "flow_id": result.flow_id,
         "provider": provider,
+        "contexts": contexts,
         "flow_hash": fhash,
         "registry_hash": rhash,
         "status": result.status,
@@ -216,14 +219,11 @@ def write_evidence(
         "cleanup_error": result.cleanup_error,
         "cleanup_category": result.cleanup_category,
         "failure_capture": result.failure_capture,
+        "contexts": contexts,
         "soft_failures": list(result.soft_failures),
         "flow_hash": fhash,
         "registry_hash": rhash,
-        "close": None if result.close is None else {
-            "clean": result.close.clean,
-            "reason": result.close.reason,
-            "notes": result.close.notes,
-        },
+        "close": close_payload(result.close),
     }
     manifest_path = directory / "manifest.json"
     trace_path = directory / "trace.jsonl"
@@ -251,6 +251,7 @@ def write_evidence(
             "cleanup_error": result.cleanup_error,
             "cleanup_category": result.cleanup_category,
             "failure_capture": result.failure_capture,
+            "contexts": contexts,
             "soft_failures": list(result.soft_failures),
             "trace_truncated": trace_truncated,
             "files": _files_listing(directory),

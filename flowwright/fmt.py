@@ -11,11 +11,12 @@ import yaml
 from . import source
 
 ROOT_ORDER = ("schema", "id", "title", "description", "suite", "tags", "run", "inputs", "outputs", "steps", "finally")
-RUN_ORDER = ("provider", "target", "timeout_s", "covers", "requirements")
+RUN_ORDER = ("provider", "target", "contexts", "default_context", "timeout_s", "covers", "requirements")
 STEP_ORDER = (
     "description",
     "timeout_s",
     "call",
+    "context",
     "select",
     "if",
     "foreach",
@@ -37,10 +38,12 @@ SELECT_ORDER = ("from", "expand", "where", "limit")
 ASSERT_ORDER = ("value", "eq", "ne", "lt", "le", "gt", "ge", "contains", "regex", "in_range", "one_of", "message", "soft")
 RETRY_ORDER = ("attempts", "timeout_s", "backoff_ms", "on", "when")
 PARALLEL_ORDER = ("branches", "max_concurrency")
+CONTEXT_ORDER = ("provider", "target", "requirements")
 
 ORDER = {
     "root": ROOT_ORDER,
     "run": RUN_ORDER,
+    "context": CONTEXT_ORDER,
     "step": STEP_ORDER,
     "select": SELECT_ORDER,
     "assert": ASSERT_ORDER,
@@ -59,6 +62,8 @@ def _child_context(context: str, key: str, value: Any) -> str:
         if key in ("steps", "finally"):
             return "step-list"
     elif context == "run":
+        if key == "contexts":
+            return "contexts"
         if key in ("target", "covers", "requirements"):
             return "free"
     elif context == "step":
@@ -85,11 +90,21 @@ def _child_context(context: str, key: str, value: Any) -> str:
         if key == "branches":
             return "branch-list"
         return "free"
+    elif context == "context":
+        if key == "target":
+            return "free"
+        if key == "requirements":
+            return "free"
     return "free"
 
 
 def _canonical(value: Any, context: str) -> Any:
     if isinstance(value, dict):
+        if context == "contexts":
+            return {
+                name: _canonical(entry, "context")
+                for name, entry in value.items()
+            }
         order = ORDER[context]
         known = [key for key in order if key in value]
         rest = sorted(key for key in value if key not in order)

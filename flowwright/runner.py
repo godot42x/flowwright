@@ -17,6 +17,13 @@ from typing import Any
 
 from . import expr, schema
 from .actions import ActionContext, ActionRegistry
+from .contexts import (
+    RunContext,
+    RunContexts,
+    context_artifacts_path,
+    context_run_block,
+    parse_run_contexts,
+)
 from .errors import (
     ActionError,
     ActionTimeout,
@@ -46,6 +53,16 @@ def _validate_declared_schemas(flow: Mapping[str, Any], label: str) -> None:
 
 
 @dataclasses.dataclass(frozen=True)
+class ContextOutcome:
+    name: str
+    provider: str
+    close: CloseOutcome | None = None
+    close_error: str | None = None
+    failure_capture: dict[str, Any] | None = None
+    artifacts: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
 class RunResult:
     flow_id: str
     status: str
@@ -58,10 +75,50 @@ class RunResult:
     cleanup_category: str | None = None
     failure_capture: dict[str, Any] | None = None
     soft_failures: tuple[str, ...] = ()
+    contexts: tuple[ContextOutcome, ...] = ()
 
     @property
     def passed(self) -> bool:
         return self.status == "passed"
+
+
+@dataclasses.dataclass
+class _OpenedContext:
+    context: RunContext
+    provider: Provider
+    session: Any
+    close_outcome: CloseOutcome | None = None
+    close_error: str | None = None
+    failure_capture: dict[str, Any] | None = None
+
+
+class _ContextSessions:
+    def __init__(self, opened: list[_OpenedContext], default: str, legacy: bool) -> None:
+        self._opened = {item.context.name: item for item in opened}
+        self._default = default
+        self.legacy = legacy
+
+    def resolve(self, step: Mapping[str, Any], pointer: str) -> _OpenedContext:
+        name = step.get("context", self._default)
+        if not isinstance(name, str) or not name:
+            raise ExecutionError(f"{pointer}/context: context must be a non-empty string")
+        item = self._opened.get(name)
+        if item is None:
+            raise ExecutionError(f"{pointer}/context: context {name!r} is not open")
+        return item
+
+    def step_detail(self, step: Mapping[str, Any]) -> dict[str, Any]:
+        if self.legacy:
+            return {}
+        if isinstance(step.get("context"), str) and step["context"]:
+            return {"context": step["context"]}
+        if "call" in step:
+            return {"context": self._default}
+        return {}
+
+
+def _context_detail(name: str, legacy: bool) -> dict[str, Any]:
+    return {} if legacy else {"context": name}
 
 
 @dataclasses.dataclass
@@ -97,7 +154,7 @@ class FlowRunner:
         recorder: Any = None,
         redactor: Redactor | None = None,
         max_log_bytes: int | None = None,
-        declared_capabilities: Collection[str] = (),
+        declared_capabilities: Collection[str] | Mapping[str, Collection[str]] = (),
         on_trace: Callable[[TraceEvent], None] | None = None,
     ) -> None:
         self.actions = actions
@@ -108,8 +165,19 @@ class FlowRunner:
         self.recorder = recorder
         self.redactor = redactor or Redactor()
         self.max_log_bytes = max_log_bytes
-        self.declared_capabilities = frozenset(declared_capabilities)
+        if isinstance(declared_capabilities, Mapping):
+            self.declared_capabilities: Any = {
+                str(key): frozenset(value)
+                for key, value in declared_capabilities.items()
+            }
+        else:
+            self.declared_capabilities = frozenset(declared_capabilities)
         self.on_trace = on_trace
+
+    def _declared_for(self, provider_name: str) -> Collection[str]:
+        if isinstance(self.declared_capabilities, Mapping):
+            return self.declared_capabilities.get(provider_name, ())
+        return self.declared_capabilities
 
     @staticmethod
     def _classify(caught: Exception) -> tuple[str, str, int, str | None]:
@@ -181,21 +249,33 @@ class FlowRunner:
         self,
         provider: Provider,
         flow_id: str,
+        requirements: Any,
         run_block: Mapping[str, Any],
         trace: TraceWriter,
+        *,
+        context_name: str | None = None,
+        label: str = "run.requirements",
     ) -> None:
-        requirements = run_block.get("requirements", [])
         if requirements is None:
             requirements = []
         if not isinstance(requirements, list):
-            raise ExecutionError("run.requirements must be a list of requirement names")
+            raise ExecutionError(f"{label} must be a list of requirement names")
         hook = getattr(provider, "check_requirement", None)
         capabilities = getattr(provider, "capabilities", ())
+        declared = self._declared_for(str(run_block.get("provider", "")))
+        base_detail: dict[str, Any] = {}
+        if context_name is not None:
+            base_detail["context"] = context_name
         for requirement in requirements:
             if not isinstance(requirement, str) or not REQUIREMENT_PATTERN.fullmatch(requirement):
-                raise ExecutionError(f"run.requirements: invalid requirement {requirement!r}")
-            if requirement in self.declared_capabilities:
-                trace.add("requirement", flow_id, "", detail={"name": requirement})
+                raise ExecutionError(f"{label}: invalid requirement {requirement!r}")
+            if requirement in declared:
+                trace.add(
+                    "requirement",
+                    flow_id,
+                    "",
+                    detail={"name": requirement, **base_detail},
+                )
                 continue
             reason: str | None = None
             if callable(hook):
@@ -212,12 +292,17 @@ class FlowRunner:
                     flow_id,
                     "",
                     status="error",
-                    detail={"name": requirement, "reason": reason},
+                    detail={"name": requirement, "reason": reason, **base_detail},
                 )
                 raise ActionError(
                     "environment", f"requirement {requirement!r} is not satisfied: {reason}"
                 )
-            trace.add("requirement", flow_id, "", detail={"name": requirement})
+            trace.add(
+                "requirement",
+                flow_id,
+                "",
+                detail={"name": requirement, **base_detail},
+            )
 
     def _capture_failure(
         self,
@@ -228,19 +313,29 @@ class FlowRunner:
         category: str | None,
         exit_code: int,
         trace: TraceWriter,
+        *,
+        context_name: str | None = None,
+        artifacts: Path | None = None,
+        legacy: bool = True,
     ) -> dict[str, Any] | None:
         hook = getattr(provider, "capture_failure", None)
         if not callable(hook):
             return None
+        if not legacy and artifacts is not None:
+            try:
+                Path(artifacts).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
         failure = FailureContext(
             flow_id=flow_id,
             error=error,
             error_category=category,
             exit_code=exit_code,
-            artifacts=self.artifacts,
+            artifacts=self.artifacts if artifacts is None else artifacts,
             redactor=self.redactor,
             max_log_bytes=self.max_log_bytes,
         )
+
         try:
             result = hook(session, failure)
         except Exception as caught:
@@ -249,7 +344,7 @@ class FlowRunner:
                 flow_id,
                 "",
                 status="error",
-                detail={"error": str(caught)},
+                detail={"error": str(caught), **_context_detail(str(context_name), legacy)},
             )
             return None
         if result is not None and not isinstance(result, Mapping):
@@ -258,32 +353,64 @@ class FlowRunner:
                 flow_id,
                 "",
                 status="error",
-                detail={"error": "capture_failure must return a mapping or None"},
+                detail={
+                    "error": "capture_failure must return a mapping or None",
+                    **_context_detail(str(context_name), legacy),
+                },
             )
             return None
         captured = dict(result) if result is not None else None
+        payload: dict[str, Any] = {}
+        if captured is not None:
+            payload["result"] = captured
+        payload.update(_context_detail(str(context_name), legacy) or {})
         trace.add(
             "provider.capture_failure",
             flow_id,
             "",
-            detail={"result": captured} if captured is not None else None,
+            detail=payload or None,
         )
         return captured
+
+    def _capture_failures(
+        self,
+        opened: list[_OpenedContext],
+        flow_id: str,
+        error: str,
+        category: str | None,
+        exit_code: int,
+        trace: TraceWriter,
+        legacy: bool,
+    ) -> None:
+        for item in opened:
+            artifacts = self.artifacts
+            if not legacy and artifacts is not None:
+                artifacts = Path(artifacts) / context_artifacts_path(item.context.name)
+            item.failure_capture = self._capture_failure(
+                item.provider,
+                item.session,
+                flow_id,
+                error,
+                category,
+                exit_code,
+                trace,
+                context_name=item.context.name,
+                artifacts=artifacts,
+                legacy=legacy,
+            )
 
     def run(self, flow: Mapping[str, Any], inputs: Mapping[str, Any] | None = None) -> RunResult:
         flow_id = str(flow.get("id", "<flow>"))
         trace = TraceWriter(on_event=self.on_trace)
         trace.add("flow.start", flow_id, "")
-        provider: Provider | None = None
-        session: Any = None
-        close_outcome: CloseOutcome | None = None
+        context_specs: RunContexts | None = None
+        opened: list[_OpenedContext] = []
         error_message: str | None = None
         status = "passed"
         exit_code = 0
         category: str | None = None
         cleanup_error: str | None = None
         cleanup_category: str | None = None
-        failure_capture: dict[str, Any] | None = None
         failure_hook_done = False
         flow_timeout_configured = False
         control = _RunControl()
@@ -292,14 +419,9 @@ class FlowRunner:
             run_block = flow.get("run")
             if not isinstance(run_block, Mapping):
                 raise ExecutionError("Flow has no run block; reusable Flows cannot run directly")
-            provider_name = run_block.get("provider")
-            if not isinstance(provider_name, str):
-                raise ExecutionError("run.provider must be a string")
-            provider = self.providers.get(provider_name)
-            if provider is None:
-                raise ExecutionError(f"unknown provider {provider_name!r}")
+            context_specs = parse_run_contexts(run_block)
+            legacy = context_specs.legacy
             _validate_declared_schemas(flow, flow_id)
-            self._check_requirements(provider, flow_id, run_block, trace)
             input_values = dict(inputs or {})
             if "inputs" in flow:
                 findings = schema.validate_instance(flow["inputs"], input_values)
@@ -316,35 +438,69 @@ class FlowRunner:
                     raise ExecutionError("run.timeout_s must be positive")
                 control.deadline = time.monotonic() + float(timeout_s)
                 flow_timeout_configured = True
-            trace.add("provider.build", flow_id, "")
-            provider.build(run_block)
-            trace.add("provider.setup", flow_id, "")
-            provider.setup(run_block)
-            trace.add("provider.open", flow_id, "")
-            session = provider.open(run_block)
+            resolved: list[tuple[RunContext, Provider, dict[str, Any]]] = []
+            for run_context in context_specs.contexts:
+                provider = self.providers.get(run_context.provider)
+                if provider is None:
+                    raise ExecutionError(f"unknown provider {run_context.provider!r}")
+                provider_run = context_run_block(run_block, run_context)
+                self._check_requirements(
+                    provider,
+                    flow_id,
+                    list(run_context.requirements),
+                    provider_run,
+                    trace,
+                    context_name=None if legacy else run_context.name,
+                    label=(
+                        "run.requirements"
+                        if legacy
+                        else f"run.contexts.{run_context.name}.requirements"
+                    ),
+                )
+                resolved.append((run_context, provider, provider_run))
+            for run_context, provider, provider_run in resolved:
+                detail = _context_detail(run_context.name, legacy) or None
+                trace.add("provider.build", flow_id, "", detail=detail)
+                provider.build(provider_run)
+                trace.add("provider.setup", flow_id, "", detail=detail)
+                provider.setup(provider_run)
+                trace.add("provider.open", flow_id, "", detail=detail)
+                session = provider.open(provider_run)
+                opened.append(_OpenedContext(run_context, provider, session))
+            sessions = _ContextSessions(opened, context_specs.default, legacy)
             abort_lock = threading.Lock()
-            aborted = False
+            aborted_names: set[str] = set()
 
             def abort_provider(reason: str) -> None:
-                nonlocal aborted
                 with abort_lock:
-                    if aborted:
-                        return
-                    aborted = True
-                hook = getattr(provider, "abort", None)
-                if callable(hook):
+                    targets = [
+                        item for item in opened
+                        if item.context.name not in aborted_names
+                    ]
+                    for item in targets:
+                        aborted_names.add(item.context.name)
+                for item in targets:
+                    hook = getattr(item.provider, "abort", None)
+                    if not callable(hook):
+                        continue
+                    extra = _context_detail(item.context.name, legacy)
                     try:
-                        hook(session, reason)
+                        hook(item.session, reason)
                     except Exception as caught:
                         trace.add(
                             "provider.abort",
                             flow_id,
                             "",
                             status="error",
-                            detail={"reason": reason, "error": str(caught)},
+                            detail={"reason": reason, "error": str(caught), **extra},
                         )
                     else:
-                        trace.add("provider.abort", flow_id, "", detail={"reason": reason})
+                        trace.add(
+                            "provider.abort",
+                            flow_id,
+                            "",
+                            detail={"reason": reason, **extra},
+                        )
 
             control.abort = abort_provider
             try:
@@ -355,7 +511,7 @@ class FlowRunner:
                     flow_id,
                     "/steps",
                     trace,
-                    session,
+                    sessions,
                     [flow_id],
                     control,
                 )
@@ -366,14 +522,14 @@ class FlowRunner:
                         control, str(caught), trace=trace, flow_id=flow_id, pointer="/steps"
                     )
 
-            if error_message is not None and session is not None:
-                failure_capture = self._capture_failure(
-                    provider, session, flow_id, error_message, category, exit_code, trace
+            if error_message is not None and opened:
+                self._capture_failures(
+                    opened, flow_id, error_message, category, exit_code, trace, legacy
                 )
                 failure_hook_done = True
 
             cleanup_block = flow.get("finally")
-            if cleanup_block is not None and session is not None:
+            if cleanup_block is not None and opened:
                 cleanup_control = _RunControl(
                     deadline=(
                         time.monotonic() + CLEANUP_TIMEOUT_S
@@ -392,7 +548,7 @@ class FlowRunner:
                         flow_id,
                         "/finally",
                         trace,
-                        session,
+                        sessions,
                         [flow_id],
                         cleanup_control,
                     )
@@ -406,9 +562,9 @@ class FlowRunner:
                             cleanup_category,
                         )
 
-            if error_message is not None and not failure_hook_done and session is not None:
-                failure_capture = self._capture_failure(
-                    provider, session, flow_id, error_message, category, exit_code, trace
+            if error_message is not None and not failure_hook_done and opened:
+                self._capture_failures(
+                    opened, flow_id, error_message, category, exit_code, trace, legacy
                 )
                 failure_hook_done = True
 
@@ -419,34 +575,50 @@ class FlowRunner:
                         finish()
                     except Exception as caught:
                         error_message, status, exit_code, category = self._classify(caught)
-                        if session is not None and not failure_hook_done:
-                            failure_capture = self._capture_failure(
-                                provider, session, flow_id, error_message, category, exit_code, trace
+                        if opened and not failure_hook_done:
+                            self._capture_failures(
+                                opened, flow_id, error_message, category, exit_code, trace, legacy
                             )
                             failure_hook_done = True
         except Exception as caught:
             if error_message is None:
                 error_message, status, exit_code, category = self._classify(caught)
+            if error_message is not None and not failure_hook_done and opened:
+                legacy_close = context_specs.legacy if context_specs is not None else True
+                self._capture_failures(
+                    opened, flow_id, error_message, category, exit_code, trace, legacy_close
+                )
+                failure_hook_done = True
         finally:
-            if session is not None and provider is not None:
+            legacy_close = context_specs.legacy if context_specs is not None else True
+            for item in reversed(opened):
+                extra = _context_detail(item.context.name, legacy_close)
                 try:
-                    close_outcome = provider.close(session)
+                    outcome = item.provider.close(item.session)
+                    item.close_outcome = outcome
                     trace.add(
                         "provider.close",
                         flow_id,
                         "",
-                        status="ok" if close_outcome.clean else "failed",
-                        detail={"reason": close_outcome.reason, "notes": close_outcome.notes},
+                        status="ok" if outcome.clean else "failed",
+                        detail={"reason": outcome.reason, "notes": outcome.notes, **extra},
                     )
-                    if not close_outcome.clean and error_message is None:
+                    if not outcome.clean and error_message is None:
                         status = "error"
                         exit_code = 2
                         category = "environment"
                         error_message = (
-                            f"provider close failed: {close_outcome.reason or close_outcome.notes}"
+                            f"provider close failed: {outcome.reason or outcome.notes}"
                         )
                 except Exception as caught:
-                    trace.add("provider.close", flow_id, "", status="error", detail={"error": str(caught)})
+                    item.close_error = str(caught)
+                    trace.add(
+                        "provider.close",
+                        flow_id,
+                        "",
+                        status="error",
+                        detail={"error": str(caught), **extra},
+                    )
                     if error_message is None:
                         status = "error"
                         exit_code = 2
@@ -464,6 +636,22 @@ class FlowRunner:
             status=status,
             detail={"error": error_message} if error_message is not None else None,
         )
+        context_outcomes = tuple(
+            ContextOutcome(
+                name=item.context.name,
+                provider=item.context.provider,
+                close=item.close_outcome,
+                close_error=item.close_error,
+                failure_capture=item.failure_capture,
+                artifacts=None if legacy_close else context_artifacts_path(item.context.name),
+            )
+            for item in opened
+        )
+        default_name = context_specs.default if context_specs is not None else "default"
+        default_outcome = next(
+            (outcome for outcome in context_outcomes if outcome.name == default_name),
+            context_outcomes[0] if context_outcomes else None,
+        )
         return RunResult(
             flow_id=flow_id,
             status=status,
@@ -471,11 +659,12 @@ class FlowRunner:
             error=error_message,
             error_category=category,
             trace=trace.snapshot(),
-            close=close_outcome,
+            close=None if default_outcome is None else default_outcome.close,
             cleanup_error=cleanup_error,
             cleanup_category=cleanup_category,
-            failure_capture=failure_capture,
+            failure_capture=None if default_outcome is None else default_outcome.failure_capture,
             soft_failures=tuple(control.soft_failures),
+            contexts=context_outcomes,
         )
 
     def _execute_sequence(
@@ -509,7 +698,17 @@ class FlowRunner:
         stack: list[str],
         control: _RunControl,
     ) -> None:
-        trace.add("step.start", flow_id, pointer)
+        step_detail = (
+            session.step_detail(step)
+            if isinstance(session, _ContextSessions)
+            else {}
+        )
+        trace.add(
+            "step.start",
+            flow_id,
+            pointer,
+            detail=step_detail or None,
+        )
         try:
             step_control = self._step_control(control, step, pointer, trace, flow_id)
             soft_before = len(step_control.soft_failures)
@@ -531,10 +730,22 @@ class FlowRunner:
                 )
         except ActionError as caught:
             status = "failed" if caught.category == "assertion" else "error"
-            trace.add("step.end", flow_id, pointer, status=status, detail={"error": str(caught)})
+            trace.add(
+                "step.end",
+                flow_id,
+                pointer,
+                status=status,
+                detail={"error": str(caught), **step_detail},
+            )
             raise
         except (EvaluationError, ExecutionError) as caught:
-            trace.add("step.end", flow_id, pointer, status="error", detail={"error": str(caught)})
+            trace.add(
+                "step.end",
+                flow_id,
+                pointer,
+                status="error",
+                detail={"error": str(caught), **step_detail},
+            )
             raise
         else:
             added = step_control.soft_failures[soft_before:]
@@ -544,10 +755,16 @@ class FlowRunner:
                     flow_id,
                     pointer,
                     status="failed",
-                    detail={"soft_failures": list(added)},
+                    detail={"soft_failures": list(added), **step_detail},
                 )
             else:
-                trace.add("step.end", flow_id, pointer, status="ok")
+                trace.add(
+                    "step.end",
+                    flow_id,
+                    pointer,
+                    status="ok",
+                    detail=step_detail or None,
+                )
 
     def _execute_node(
         self,
@@ -596,7 +813,22 @@ class FlowRunner:
         args = evaluate_value(step.get("args", {}), environment)
         if not isinstance(args, Mapping):
             raise ExecutionError(f"{pointer}/args: Action args must be an object")
+        opened_context = session.resolve(step, pointer)
+        context_name = opened_context.context.name
+        provider_id = opened_context.context.provider
+        legacy = getattr(session, "legacy", True)
+        recorded_context = None if legacy else context_name
         spec = self.actions.get(action_name)
+        if (
+            not legacy
+            and spec is not None
+            and spec.providers
+            and provider_id not in spec.providers
+        ):
+            raise ExecutionError(
+                f"{pointer}/context: Action {action_name!r} is not available for context "
+                f"{context_name!r} (provider {provider_id!r})"
+            )
         if spec is not None and spec.danger == "destructive" and action_name not in self.approvals:
             error = ActionError(
                 "infrastructure",
@@ -604,15 +836,24 @@ class FlowRunner:
                 f"approve it explicitly (--allow-danger {action_name})",
             )
             if self.recorder is not None:
-                self.recorder.action(pointer, action_name, args, error=error)
+                self.recorder.action(
+                    pointer, action_name, args, error=error, context=recorded_context
+                )
             raise error
         self._check_deadline(control, pointer, trace, flow_id)
-        trace.add("action", flow_id, pointer, action=action_name, detail={"args": dict(args)})
+        trace.add(
+            "action",
+            flow_id,
+            pointer,
+            action=action_name,
+            detail={"args": dict(args), **_context_detail(context_name, legacy)},
+        )
         context = ActionContext(
-            session=session,
+            session=opened_context.session,
             flow_id=flow_id,
             pointer=pointer,
             trace=trace,
+            context=context_name,
             artifacts=self.artifacts,
             deadline=control.deadline,
             cancel=control.cancel,
@@ -672,11 +913,21 @@ class FlowRunner:
                     control, str(caught), trace=trace, flow_id=flow_id, pointer=pointer
                 )
             if self.recorder is not None:
-                self.recorder.action(pointer, action_name, args, error=caught)
+                self.recorder.action(
+                    pointer, action_name, args, error=caught, context=recorded_context
+                )
             raise
         if self.recorder is not None:
-            self.recorder.action(pointer, action_name, args, result=result)
-        trace.add("action.result", flow_id, pointer, action=action_name, detail={"result": result})
+            self.recorder.action(
+                pointer, action_name, args, result=result, context=recorded_context
+            )
+        trace.add(
+            "action.result",
+            flow_id,
+            pointer,
+            action=action_name,
+            detail={"result": result, **_context_detail(context_name, legacy)},
+        )
         self._bind(step, environment, result)
         self._apply_assert(
             step.get("assert"), environment, flow_id, f"{pointer}/assert", trace,

@@ -554,6 +554,20 @@ declares `capabilities`, lint reports `FLOW-037` for requirements outside that s
 `danger: destructive` Action is refused unless the run passes `--allow-danger <name>`;
 provider-specific target, locking and control-channel rules belong to the adapter.
 
+A Flow may declare `run.contexts`, an ordered map of named contexts such as `ue`, `web`
+or `files`, each carrying its own `provider`, optional `target` and optional
+`requirements`; `run.default_context` picks the default (otherwise the first declared).
+A `call` step selects a context with `context`, falling back to the default context.
+Legacy `run.provider`/`run.target` remains valid as an implicit context named `default`.
+All contexts resolve providers and requirements before any lifecycle starts, open in
+declaration order, close in reverse order, and a provider reused by several contexts gets
+an independent session in each. The same provider `run` block also receives `context`
+for named contexts. On failure, `capture_failure` runs for every opened context before
+`finally`, with named evidence under `artifacts/contexts/<name>/`; timeout and cancel
+abort every opened context. For named contexts, `call` Actions are checked against the
+Action's declared `providers`, and lint rejects unknown context references, invalid
+targets and provider-incompatible Actions (`FLOW-039`).
+
 ## Hosted instances
 
 Providers that start slow hosts (an editor, a game client, a browser) can keep the host
@@ -595,7 +609,10 @@ so no engine, build or adapter module is needed. The Flow hash and registry hash
 match; a changed Flow, a diverging Action stream or a different verdict is an
 infrastructure error, not a pass. Replay reconstructs the recorded close outcome and
 `failure_capture`, re-raises a recorded timeout as `ActionTimeout`, and compares
-`cleanup_error`/`cleanup_category` as part of the outcome.
+`cleanup_error`/`cleanup_category` as part of the outcome. Multi-context recordings add
+`context` to each Action row and a `contexts` list with per-context close and failure
+capture; replay restores each context's close/capture by session and fails explicitly
+when an Action's context or the context outcomes diverge from the recording.
 
 `run --fault ACTION=CATEGORY[@N]` injects a deterministic failure on one Action
 occurrence, for exercising retry and exit classification. `run --otel FILE` writes the
@@ -697,8 +714,9 @@ the input verdict. `--workspace FILE` selects a custom redaction policy.
 JUnit groups cases by provider or suite role: `failed`/`xpassed` become `<failure>`,
 `error` becomes `<error>`, and `skipped`/`xfailed`/`quarantined` become `<skipped>`;
 durations come from trace timestamps or recorded row timings. Markdown and HTML include
-totals, inputs, error category/message, cleanup and soft failures, failure capture, and
-artifact paths; HTML is a self-contained escaped page. GitHub annotations emit `::error`
+totals, inputs, error category/message, cleanup and soft failures, failure capture,
+per-context close/capture/artifact paths, and artifact paths; HTML is a self-contained
+escaped page. GitHub annotations emit `::error`
 for failures/errors and `::warning` for flaky passes, with `%`, newlines, `:` and `,`
 escaped. All report output passes through the workspace redactor.
 
@@ -729,13 +747,14 @@ single-Flow Run button. The graph layout consumes sequential `next`, `branch`, `
 and `call_flow` edges instead of a root fan-out; each node shows a readable headline
 (step description, assertion message fallback, or action), the actual call signature
 with an argument summary (`action(key=value, ...)`), and its pointer/bind, with the full
-text in a tooltip and repeated in the step list.
+text in a tooltip and repeated in the step list. Named-context Flows show their contexts
+in preview badges/details, and graph and step rows label each step's context.
 
 The Run mode has explicit selection, live and completed phases. A person selects
 runnable Flows in the same filtered tree, reviews the serial queue, explicitly approves
 destructive Actions when needed, and starts one batch. While running, the live view
-shows the current Flow, active step pointer/action/elapsed time (with a long-step
-warning and parallel active steps), per-Flow state and a Stop control. Each Flow runs
+shows the current Flow, active step pointer/context/action/elapsed time (with a
+long-step warning and parallel active steps), per-Flow state and a Stop control. Each Flow runs
 through the `flowwright run` CLI child process with `--progress FILE`, which streams
 redacted trace events to JSONL; the console tails that file and exposes per-item
 `progress` through `GET /api/executions` / `GET /api/executions/<id>`. The console
@@ -757,8 +776,10 @@ variables on `:root`/`:root[data-theme="light"]`; static text uses `data-i18n`
 attributes and all views translate through one dictionary, rerendering the current view
 and history detail on language switch.
 
-A run detail also exposes a recording when one is stored in the run directory or named by
-the manifest inside the workspace, and OTel spans either from an OTel JSON artifact or
+A run detail also shows per-context outcome rows (provider, close, failure capture and
+evidence path) when contexts are named, includes a context column on trace events, and
+exposes a recording when one is stored in the run directory or named by the manifest
+inside the workspace, and OTel spans either from an OTel JSON artifact or
 derived from the trace (`/api/runs/<name>/otel` returns the full document and structural
 validation problems). Matrix summary directories (`/api/matrices`, `/api/matrices/<name>`)
 and suite result directories (`/api/suite-results`, `/api/suite-results/<name>`) have

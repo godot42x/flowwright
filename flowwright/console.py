@@ -142,6 +142,8 @@ class _ProgressTracker:
         pointer = str(event.get("pointer") or "")
         action = event.get("action") if isinstance(event.get("action"), str) else None
         status = event.get("status") if isinstance(event.get("status"), str) else None
+        detail = event.get("detail") if isinstance(event.get("detail"), Mapping) else None
+        context = detail.get("context") if detail is not None and isinstance(detail.get("context"), str) else None
         self.events += 1
         self.last_activity = now
         self.last_event = {
@@ -149,6 +151,7 @@ class _ProgressTracker:
             "pointer": pointer,
             "action": action,
             "status": status,
+            "context": context,
             "time": now,
         }
         if kind == "flow.start":
@@ -167,6 +170,7 @@ class _ProgressTracker:
             self.active[pointer] = {
                 "pointer": pointer,
                 "action": None,
+                "context": context,
                 "started": now,
                 "order": self.order,
                 "last_kind": "step.start",
@@ -179,6 +183,7 @@ class _ProgressTracker:
                 entry = {
                     "pointer": pointer,
                     "action": None,
+                    "context": context,
                     "started": now,
                     "order": self.order,
                     "last_kind": "action",
@@ -186,6 +191,8 @@ class _ProgressTracker:
                 self.active[pointer] = entry
             if action:
                 entry["action"] = action
+            if context:
+                entry["context"] = context
             entry["last_kind"] = "action"
         elif kind in (
             "action.result",
@@ -785,7 +792,10 @@ class ConsoleState:
             if not row.get("runnable"):
                 raise ConsoleError(400, f"Flow {value!r} is reusable and cannot be run directly")
             if not isinstance(row.get("provider"), str) or not row["provider"]:
-                raise ConsoleError(400, f"Flow {value!r} has no run.provider")
+                if not row.get("contexts"):
+                    raise ConsoleError(
+                        400, f"Flow {value!r} has no run.provider or run.contexts"
+                    )
             flows.append(value)
         allowed: list[str] = []
         for flow_id in flows:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from .contexts import named_context_outcomes_payload, parse_run_contexts
 from .errors import ActionError, UsageError
 from .evidence import run_directory, write_evidence
 from .fake import FakeActionRegistry, FakeProvider
@@ -42,50 +43,76 @@ def filter_flow_ids(
 
 def load_flow_runtime(workspace, document):
     run_block = document.get("run")
-    if not isinstance(run_block, dict) or not isinstance(run_block.get("provider"), str):
+    if (
+        not isinstance(run_block, dict)
+        or not (isinstance(run_block.get("provider"), str) or "contexts" in run_block)
+    ):
         flow_id = document.get("id", "<flow>")
         raise UsageError(
             f"Flow {flow_id!r} has no run.provider; set run.provider or run it through "
             "a suite with defaults.provider"
         )
-    provider_name = run_block["provider"]
-    declared_capabilities: tuple[str, ...] = ()
+    contexts = parse_run_contexts(run_block)
+    provider_ids: list[str] = []
+    for context in contexts.contexts:
+        if context.provider not in provider_ids:
+            provider_ids.append(context.provider)
+    providers: dict[str, Any] = {}
+    declared_capabilities: dict[str, tuple[str, ...]] = {}
     if workspace is not None:
-        descriptor = workspace.provider_descriptors.get(provider_name)
-        if descriptor is not None:
-            problems = descriptor.validate_target(run_block.get("target"))
-            if problems:
-                raise ActionError(
-                    "environment",
-                    f"run.target for provider {provider_name!r}: {problems[0]}",
+        for provider_name in provider_ids:
+            descriptor = workspace.provider_descriptors.get(provider_name)
+            declared_capabilities[provider_name] = workspace.provider_capabilities.get(
+                provider_name, ()
+            )
+            for context in contexts.contexts:
+                if context.provider != provider_name or descriptor is None:
+                    continue
+                problems = descriptor.validate_target(context.target)
+                if problems:
+                    label = (
+                        "run.target"
+                        if contexts.legacy
+                        else f"run.contexts.{context.name}.target"
+                    )
+                    raise ActionError(
+                        "environment",
+                        f"{label} for provider {provider_name!r}: {problems[0]}",
+                    )
+            entry = next(
+                (item for item in workspace.providers if item.get("id") == provider_name),
+                None,
+            )
+            if entry is not None and isinstance(entry.get("module"), str):
+                providers[provider_name] = load_provider(entry, workspace.root)
+            elif provider_name == "fake":
+                providers[provider_name] = FakeProvider()
+            else:
+                raise UsageError(
+                    f"provider {provider_name!r} has no module in the workspace"
                 )
-        declared_capabilities = workspace.provider_capabilities.get(provider_name, ())
-    if workspace is not None:
-        entry = next((item for item in workspace.providers if item.get("id") == provider_name), None)
-        if entry is not None and isinstance(entry.get("module"), str):
-            provider = load_provider(entry, workspace.root)
-        elif provider_name == "fake":
-            provider = FakeProvider()
-        else:
-            raise UsageError(f"provider {provider_name!r} has no module in the workspace")
         actions = load_action_registry(workspace.action_sources, workspace.root)
         if not actions.names():
-            if provider_name != "fake":
+            if any(name != "fake" for name in provider_ids):
+                provider_name = next(name for name in provider_ids if name != "fake")
                 raise UsageError(
                     f"workspace Actions provide no registry for provider {provider_name!r}; "
                     "add a module/factory to flowwright.workspace.json"
                 )
             actions = FakeActionRegistry()
     else:
-        if provider_name != "fake":
-            raise UsageError(
-                f"provider {provider_name!r} needs a workspace that names its module "
-                "(--workspace flowwright.workspace.json)"
-            )
-        provider = FakeProvider()
+        for provider_name in provider_ids:
+            if provider_name != "fake":
+                raise UsageError(
+                    f"provider {provider_name!r} needs a workspace that names its module "
+                    "(--workspace flowwright.workspace.json)"
+                )
+            providers[provider_name] = FakeProvider()
+            declared_capabilities[provider_name] = ()
         actions = FakeActionRegistry()
     catalog = ActionCatalog.from_snapshot(actions.snapshot())
-    return provider_name, provider, actions, catalog, declared_capabilities
+    default_provider = contexts.get(contexts.default).provider
+    return default_provider, providers, actions, catalog, declared_capabilities
 
 
 def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, suite=None):
@@ -102,6 +129,7 @@ def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, su
         "cleanup_category": None,
         "failure_capture": None,
         "soft_failures": [],
+        "contexts": [],
         "flaky": False,
         "attempts": [],
         "duration_s": None,
@@ -117,7 +145,7 @@ def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, su
     for attempt in range(1, repeat + 1):
         (
             provider_name,
-            provider,
+            providers,
             actions,
             catalog,
             declared_capabilities,
@@ -126,7 +154,7 @@ def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, su
         directory.mkdir(parents=True, exist_ok=True)
         runner = FlowRunner(
             actions,
-            {provider_name: provider},
+            providers,
             flows,
             artifacts=directory,
             approvals=approvals,
@@ -155,6 +183,7 @@ def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, su
             "cleanup_category": last.cleanup_category,
             "failure_capture": last.failure_capture,
             "soft_failures": list(last.soft_failures),
+            "contexts": named_context_outcomes_payload(last.contexts),
             "duration_s": trace_duration_s(last.trace),
             "artifacts": str(directory),
         })
@@ -173,6 +202,7 @@ def run_matrix_cell(workspace, flows, cell, cell_dir, approvals, repeat: int, su
         "cleanup_category": last.cleanup_category if last is not None else None,
         "failure_capture": last.failure_capture if last is not None else None,
         "soft_failures": list(last.soft_failures) if last is not None else [],
+        "contexts": named_context_outcomes_payload(last.contexts) if last is not None else [],
         "flaky": passed and len(attempts) > 1,
         "attempts": attempts,
         "duration_s": attempts[-1]["duration_s"] if attempts else None,

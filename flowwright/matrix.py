@@ -273,6 +273,7 @@ def execute_matrix(
                     "cleanup_category": None,
                     "failure_capture": None,
                     "soft_failures": [],
+                    "contexts": [],
                     "flaky": False,
                     "attempts": [],
                     "duration_s": None,

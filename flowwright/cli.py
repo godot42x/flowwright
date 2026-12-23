@@ -18,6 +18,7 @@ from typing import Any
 from . import __version__, source
 from .artifacts import EvidencePolicy
 from ._execution import filter_flow_ids, load_flow_runtime
+from .contexts import named_context_outcomes_payload, parse_run_contexts
 from .catalog import build_graph, build_inventory, flow_documents, load_flow
 from .console import serve as serve_console
 from .errors import ActionError, ConfigurationError, FlowwrightError, InputError, UsageError
@@ -380,6 +381,7 @@ def _result_suite_entry(
         "cleanup_category": result.cleanup_category,
         "failure_capture": result.failure_capture,
         "soft_failures": list(result.soft_failures),
+        "contexts": named_context_outcomes_payload(result.contexts),
         "duration_s": trace_duration_s(result.trace),
         "artifacts": str(artifacts),
         "modifier": modifier,
@@ -418,7 +420,7 @@ def _run_suite_flow(
         effective = effective_flow(suite, document, flow_id)
         (
             provider_name,
-            provider,
+            providers,
             actions,
             catalog,
             declared_capabilities,
@@ -427,7 +429,7 @@ def _run_suite_flow(
         directory.mkdir(parents=True, exist_ok=True)
         runner = FlowRunner(
             actions,
-            {provider_name: provider},
+            providers,
             flows,
             artifacts=directory,
             approvals=approvals,
@@ -739,7 +741,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         flows = {flow_id: document}
     (
         provider_name,
-        provider,
+        providers,
         actions,
         catalog,
         declared_capabilities,
@@ -755,7 +757,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     directory.mkdir(parents=True, exist_ok=True)
     runner = FlowRunner(
         actions,
-        {provider_name: provider},
+        providers,
         flows,
         artifacts=directory,
         approvals=args.allow_danger,

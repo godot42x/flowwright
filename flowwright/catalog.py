@@ -63,6 +63,29 @@ def flow_covers(document: Mapping[str, Any]) -> set[str]:
     return {item for item in covers if isinstance(item, str)}
 
 
+def flow_contexts(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    run = document.get("run")
+    if not isinstance(run, Mapping):
+        return []
+    raw = run.get("contexts")
+    if not isinstance(raw, Mapping):
+        return []
+    rows: list[dict[str, Any]] = []
+    for name, entry in raw.items():
+        if not isinstance(name, str) or not isinstance(entry, Mapping):
+            continue
+        requirements = entry.get("requirements")
+        rows.append({
+            "name": name,
+            "provider": entry.get("provider") if isinstance(entry.get("provider"), str) else "",
+            "target": dict(entry.get("target", {})) if isinstance(entry.get("target"), Mapping) else {},
+            "requirements": [
+                item for item in requirements if isinstance(item, str)
+            ] if isinstance(requirements, list) else [],
+        })
+    return rows
+
+
 def flow_calls(document: Mapping[str, Any]) -> set[str]:
     return {
         step["call_flow"]
@@ -148,6 +171,14 @@ def build_inventory(
         document = flow.document
         run = document.get("run") if isinstance(document.get("run"), Mapping) else {}
         requirements = run.get("requirements", []) if isinstance(run, Mapping) else []
+        contexts = flow_contexts(document)
+        requirement_names = [
+            item for item in requirements if isinstance(item, str)
+        ] if isinstance(requirements, list) else []
+        if contexts:
+            requirement_names = list(dict.fromkeys(
+                item for context in contexts for item in context["requirements"]
+            ))
         actions = flow_actions(document)
         flow_cover = flow_covers(document)
         for action in actions:
@@ -166,9 +197,13 @@ def build_inventory(
                 if isinstance(tag, str)
             ] if isinstance(document.get("tags"), list) else [],
             "provider": run.get("provider") if isinstance(run, Mapping) else None,
-            "requirements": [
-                item for item in requirements if isinstance(item, str)
-            ] if isinstance(requirements, list) else [],
+            "contexts": contexts,
+            "default_context": (
+                run.get("default_context")
+                if isinstance(run, Mapping) and isinstance(run.get("default_context"), str)
+                else (contexts[0]["name"] if contexts else None)
+            ),
+            "requirements": requirement_names,
             "covers": sorted(flow_cover),
             "calls": sorted(set(flow.calls)),
             "actions": sorted(actions),
@@ -253,6 +288,9 @@ def _node(
         target = step.get("call_flow")
         if isinstance(target, str):
             row["flow"] = target
+        context = step.get("context")
+        if isinstance(context, str) and context:
+            row["context"] = context
     nodes.append(row)
 
 

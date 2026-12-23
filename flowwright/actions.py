@@ -27,6 +27,7 @@ class ActionContext:
     flow_id: str
     pointer: str
     trace: TraceWriter
+    context: str | None = None
     artifacts: Path | None = None
     deadline: float | None = None
     cancel: threading.Event = dataclasses.field(default_factory=threading.Event)

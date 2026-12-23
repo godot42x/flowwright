@@ -195,6 +195,12 @@ const ZH = {
   "Flow id": "Flow ID",
   "Path": "路径",
   "Provider": "Provider",
+  "Context": "上下文",
+  "Contexts": "上下文",
+  "context {name}": "上下文 {name}",
+  "context {name} · {provider}": "上下文 {name} · {provider}",
+  "{count} context(s)": "{count} 个上下文",
+  "Artifacts": "产物",
   "Requirements": "要求",
   "Danger closure": "危险闭包",
   "Flow document": "Flow 文档",
@@ -787,6 +793,10 @@ function flowTitle(flowId) {
   return flow && flow.title ? flow.title : flowId;
 }
 
+function flowHasProvider(flow) {
+  return Boolean(flow.provider) || (Array.isArray(flow.contexts) && flow.contexts.length > 0);
+}
+
 function flowDestructiveActions(flow) {
   const actions = (state.actions && state.actions.actions) || [];
   const byName = new Map(actions.map((action) => [action.name, action]));
@@ -798,7 +808,7 @@ function flowDestructiveActions(flow) {
 
 function selectedRunnerFlows() {
   return state.flows.filter(
-    (flow) => state.selectedFlows.has(flow.id) && flow.runnable && flow.provider
+    (flow) => state.selectedFlows.has(flow.id) && flow.runnable && flowHasProvider(flow)
   );
 }
 
@@ -813,7 +823,7 @@ function selectedDestructiveActions() {
 }
 
 function runnerFlowSelectable(flow, available) {
-  return Boolean(available && flow.runnable && flow.provider);
+  return Boolean(available && flow.runnable && flowHasProvider(flow));
 }
 
 function flowVisible(flow) {
@@ -842,6 +852,7 @@ function flowVisible(flow) {
     flow.path || "",
     flow.suite || "",
     flow.provider || "",
+    ...(flow.contexts || []).map((context) => `${context.name} ${context.provider || ""}`),
     collections,
     ...tags,
     ...(flow.requirements || []),
@@ -1167,7 +1178,7 @@ function createTreeRenderer(host, options) {
       const danger = flowDestructiveActions(flow);
       const meta = h("div", { class: "tree-meta" });
       if (!flow.runnable) meta.append(pill("reusable", "purple"));
-      else if (!flow.provider) meta.append(pill("no provider", "yellow"));
+      else if (!flowHasProvider(flow)) meta.append(pill("no provider", "yellow"));
       if (visibleTags.length) {
         meta.append(
           h(
@@ -1573,7 +1584,8 @@ function renderFlowPreview(host, detail) {
   const graph = detail.graph;
   const collections = state.collectionsIndex.byFlow.get(flow.id) || [];
   const destructive = flowDestructiveActions(flow);
-  const canRun = inventory.runnable && run.provider;
+  const contexts = inventory.contexts || [];
+  const canRun = inventory.runnable && flowHasProvider(inventory);
   const quickCheckbox = h("input", {
     type: "checkbox",
     id: "preview-select-flow",
@@ -1608,6 +1620,12 @@ function renderFlowPreview(host, detail) {
     { class: "preview-badges" },
     pill(inventory.runnable ? "runnable" : "reusable", inventory.runnable ? "green" : "purple"),
     run.provider ? pill(t("provider {name}", { name: run.provider }), "blue") : null,
+    ...contexts.map((context) =>
+      pill(t("context {name} · {provider}", {
+        name: context.name,
+        provider: context.provider || "—",
+      }), "blue")
+    ),
     flow.suite ? pill(t("suite {name}", { name: flow.suite }), "mono") : null,
     ...(inventory.tags || []).map((tag) => pill(tag, "mono")),
     ...(collections.length
@@ -1657,6 +1675,9 @@ function renderFlowPreview(host, detail) {
       [t("Flow id"), h("span", { class: "mono" }, flow.id)],
       [t("Path"), h("span", { class: "mono" }, detail.path)],
       [t("Provider"), run.provider || "—"],
+      contexts.length
+        ? [t("Contexts"), chipList(contexts.map((context) => `${context.name} · ${context.provider || "—"}`), "mono")]
+        : null,
       [t("Suite"), inventory.suite || "—"],
       [t("Tags"), chipList(inventory.tags || [])],
       [
@@ -1740,7 +1761,8 @@ function nodeHeadline(node) {
 
 function nodePointerText(node) {
   if (node.id === "$") return t("entry point");
-  return `${node.id}${node.bind ? ` · ${t("bind {name}", { name: node.bind })}` : ""}`;
+  const context = node.context ? ` · ${t("context {name}", { name: node.context })}` : "";
+  return `${node.id}${node.bind ? ` · ${t("bind {name}", { name: node.bind })}` : ""}${context}`;
 }
 
 function graphView(graph) {
@@ -1863,6 +1885,7 @@ function graphView(graph) {
       node.assert_message,
       node.action ? `${node.action}(${args})` : null,
       node.flow ? t("flow {id}", { id: node.flow }) : null,
+      node.context ? t("context {name}", { name: node.context }) : null,
       node.bind ? t("bind {name}", { name: node.bind }) : null,
     ]
       .filter(Boolean)
@@ -1888,6 +1911,7 @@ function stepList(graph) {
     if (node.id === "$") continue;
     const indent = Math.max(0, node.id.split("/").length - 2);
     const meta = h("div", { class: "step-meta" });
+    if (node.context) meta.append(pill(t("context {name}", { name: node.context }), "blue"));
     if (node.danger && node.danger !== "none") meta.append(pill(node.danger, "red"));
     for (const effect of node.effects || []) meta.append(pill(effect, "mono"));
     const args = argsSignature(node.args);
@@ -2188,7 +2212,12 @@ function liveStepBlock(current, progress, extraActive) {
   const long = elapsed >= 8.0;
   const event = progress && progress.last_event;
   const eventText = event
-    ? [event.kind, event.action, event.status ? t(event.status) : null].filter(Boolean).join(" ")
+    ? [
+        event.kind,
+        event.context ? t("context {name}", { name: event.context }) : null,
+        event.action,
+        event.status ? t(event.status) : null,
+      ].filter(Boolean).join(" ")
     : null;
   const note = long
     ? t("This step has been active for {elapsed} — it may be waiting or stuck.", { elapsed: formatElapsed(elapsed) })
@@ -2203,6 +2232,7 @@ function liveStepBlock(current, progress, extraActive) {
       "div",
       { class: "step-line" },
       h("span", { class: "step-pointer" }, current.pointer || "—"),
+      current.context ? pill(t("context {name}", { name: current.context }), "blue") : null,
       current.action ? h("span", { class: "step-action" }, current.action) : null,
       h("span", { class: "step-time" }, t("running {elapsed}", { elapsed: formatElapsed(elapsed) }))
     ),
@@ -2217,6 +2247,7 @@ function liveStepBlock(current, progress, extraActive) {
               "span",
               { class: "step-parallel-item" },
               h("span", { class: "step-pointer" }, entry.pointer || "—"),
+              entry.context ? pill(t("context {name}", { name: entry.context }), "blue") : null,
               entry.action ? h("span", { class: "step-action" }, entry.action) : null,
               h("span", { class: "step-time" }, formatElapsed(entry.elapsed_s || 0))
             )
@@ -3277,6 +3308,7 @@ function renderRecording(recording) {
   if (!recording) return null;
   const document = recording.document || {};
   const actions = document.actions || [];
+  const hasContext = actions.some((action) => action.context);
   const body = h("tbody");
   actions.forEach((action, index) => {
     const payload =
@@ -3290,6 +3322,7 @@ function renderRecording(recording) {
         h("td", { class: "num" }, index + 1),
         h("td", { class: "mono" }, action.action || "—"),
         h("td", { class: "mono" }, action.pointer || "—"),
+        hasContext ? h("td", { class: "mono" }, action.context || "—") : null,
         h("td", {}, statusPill(action.status)),
         h("td", {}, h("details", { class: "trace-detail" }, h("summary", {}, truncate(payload, 100)), h("pre", {}, payload.slice(0, 20000))))
       )
@@ -3302,7 +3335,7 @@ function renderRecording(recording) {
         h(
           "thead",
           {},
-          h("tr", {}, h("th", {}, "#"), h("th", {}, t("Action")), h("th", {}, t("Pointer")), h("th", {}, t("Status")), h("th", {}, t("Result / error")))
+          h("tr", {}, h("th", {}, "#"), h("th", {}, t("Action")), h("th", {}, t("Pointer")), hasContext ? h("th", {}, t("Context")) : null, h("th", {}, t("Status")), h("th", {}, t("Result / error")))
         ),
         body
       )
@@ -3355,6 +3388,62 @@ function renderOtel(otel, runName) {
       events: otel.event_count,
     }),
     h("div", {}, summary, table),
+    true
+  );
+}
+
+function namedContexts(contexts) {
+  if (!Array.isArray(contexts) || !contexts.length) return [];
+  if (contexts.length > 1) return contexts;
+  return contexts.filter(
+    (context) => context && (context.name !== "default" || context.artifacts)
+  );
+}
+
+function contextCloseText(context) {
+  if (!context) return "—";
+  if (context.close_error) return context.close_error;
+  const close = context.close;
+  if (!close) return "—";
+  const state = t(close.clean ? "clean" : "failed");
+  const detail = close.reason || close.notes;
+  return detail ? `${state} · ${detail}` : state;
+}
+
+function renderContexts(contexts) {
+  const shown = namedContexts(contexts);
+  if (!shown.length) return null;
+  const body = h("tbody");
+  shown.forEach((context) => {
+    const capture =
+      context.failure_capture == null
+        ? "—"
+        : truncate(JSON.stringify(context.failure_capture), 120);
+    body.append(
+      h(
+        "tr",
+        {},
+        h("td", { class: "mono" }, context.name || "—"),
+        h("td", { class: "mono" }, context.provider || "—"),
+        h("td", {}, contextCloseText(context)),
+        h("td", { class: "mono" }, capture),
+        h("td", { class: "mono" }, context.artifacts || "—")
+      )
+    );
+  });
+  return panel(
+    "Contexts",
+    t("{count} context(s)", { count: shown.length }),
+    h(
+      "table",
+      {},
+      h(
+        "thead",
+        {},
+        h("tr", {}, h("th", {}, t("Context")), h("th", {}, t("Provider")), h("th", {}, t("Close")), h("th", {}, t("Failure capture")), h("th", {}, t("Artifacts")))
+      ),
+      body
+    ),
     true
   );
 }
@@ -3436,6 +3525,8 @@ function renderRun(detail) {
       ])
     )
   );
+  const contexts = renderContexts(outcome.contexts || manifest.contexts);
+  if (contexts) root.append(contexts);
   const recording = renderRecording(detail.recording);
   if (recording) root.append(recording);
   const otel = renderOtel(detail.otel, detail.name);
@@ -3626,6 +3717,10 @@ function traceTable(events) {
   const body = h("tbody");
   shown.forEach((event, index) => {
     const detail = event.detail == null ? "" : JSON.stringify(event.detail, null, 2);
+    const context =
+      event.detail && typeof event.detail === "object" && event.detail.context
+        ? String(event.detail.context)
+        : "—";
     body.append(
       h(
         "tr",
@@ -3633,6 +3728,7 @@ function traceTable(events) {
         h("td", { class: "num" }, index + 1),
         h("td", { class: "mono" }, event.kind || "—"),
         h("td", { class: "mono" }, event.pointer || "—"),
+        h("td", { class: "mono" }, context),
         h("td", { class: "mono" }, event.action || "—"),
         h("td", {}, event.status ? statusPill(event.status) : ""),
         h("td", {}, detail ? h("details", { class: "trace-detail" }, h("summary", {}, truncate(detail.replace(/\s+/g, " "), 90)), h("pre", {}, detail.slice(0, 20000))) : "")
@@ -3645,7 +3741,7 @@ function traceTable(events) {
     h(
       "thead",
       {},
-      h("tr", {}, h("th", {}, "#"), h("th", {}, t("Kind")), h("th", {}, t("Pointer")), h("th", {}, t("Action")), h("th", {}, t("Status")), h("th", {}, t("Detail")))
+      h("tr", {}, h("th", {}, "#"), h("th", {}, t("Kind")), h("th", {}, t("Pointer")), h("th", {}, t("Context")), h("th", {}, t("Action")), h("th", {}, t("Status")), h("th", {}, t("Detail")))
     ),
     body
   );
