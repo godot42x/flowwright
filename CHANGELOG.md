@@ -7,6 +7,14 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Console dark theme and 中文/English i18n: an inline head script resolves the stored
+  theme preference (`flowwright.console.theme`: System follows
+  `prefers-color-scheme`, Light/Dark explicit) before CSS loads, the topbar button cycles
+  System → Light → Dark, and the language button toggles English/中文
+  (`flowwright.console.lang`) with browser-language default; static markup carries
+  `data-i18n` attributes, dynamic views translate through an English-keyed dictionary
+  with placeholder interpolation, switching language rerenders the active view/detail,
+  and dates/numbers use the active locale.
 - Console workbench redesign: four explicit modes (Explore, Run, History, Actions).
   Explore adds collection discovery (`/api/collections` from declared suites and sibling
   `suites/*.suite.json` / `*.matrix.json`), counts, tag/collection/runnable/selected

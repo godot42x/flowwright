@@ -170,6 +170,25 @@ class ConsoleTests(unittest.TestCase):
             with urllib.request.urlopen(base + "/app.js", timeout=5) as response:
                 self.assertIn("javascript", response.headers["Content-Type"])
 
+    def test_theme_and_language_controls_are_wired(self):
+        with running(self.root / "workspace.json") as base:
+            def read(path: str) -> str:
+                with urllib.request.urlopen(base + path, timeout=5) as response:
+                    return response.read().decode("utf-8")
+
+            index = read("/")
+            self.assertIn('id="theme-toggle"', index)
+            self.assertIn('id="lang-toggle"', index)
+            self.assertIn("dataset.theme", index)
+            self.assertGreaterEqual(index.count("data-i18n"), 8)
+            style = read("/app.css")
+            self.assertIn(':root[data-theme="light"]', style)
+            script = read("/app.js")
+            self.assertIn("const ZH =", script)
+            self.assertIn("flowwright.console.theme", script)
+            self.assertIn("flowwright.console.lang", script)
+            self.assertIn("function setLanguage", script)
+
     def test_overview_flows_and_actions(self):
         with running(self.root / "workspace.json") as base:
             overview = get_json(base + "/api/overview")

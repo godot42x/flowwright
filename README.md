@@ -749,7 +749,13 @@ JSON bodies and explicit destructive approvals; execution is unavailable without
 tabs with detail and compare pages. Actions groups the registry by Action namespace into
 collapsible groups (collapsed by default), with search across names/arguments/effects/
 providers, expand/collapse all, and compact cards; multi-family namespaces such as `rpg`
-also expose collapsible subgroups. There is still no Flow editing.
+also expose collapsible subgroups. There is still no Flow editing. The topbar exposes a theme button that cycles System →
+Light → Dark (persisted in `flowwright.console.theme`; System follows the OS color
+scheme) and a language button that toggles English/中文 (persisted in
+`flowwright.console.lang`, defaulting to the browser language). Theme colors are CSS
+variables on `:root`/`:root[data-theme="light"]`; static text uses `data-i18n`
+attributes and all views translate through one dictionary, rerendering the current view
+and history detail on language switch.
 
 A run detail also exposes a recording when one is stored in the run directory or named by
 the manifest inside the workspace, and OTel spans either from an OTel JSON artifact or

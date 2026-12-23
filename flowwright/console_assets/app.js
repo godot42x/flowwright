@@ -1,5 +1,28 @@
 "use strict";
 
+function readStored(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function writeStored(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch (_error) {
+    // localStorage can be unavailable in privacy modes; the toggle still works for this page.
+  }
+}
+
+const SAVED_THEME = readStored("flowwright.console.theme");
+const SAVED_LANG = readStored("flowwright.console.lang");
+const INITIAL_THEME = ["system", "light", "dark"].includes(SAVED_THEME) ? SAVED_THEME : "system";
+const INITIAL_LANG = ["zh", "en"].includes(SAVED_LANG)
+  ? SAVED_LANG
+  : (String(navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en");
+
 const state = {
   overview: null,
   flows: [],
@@ -27,6 +50,9 @@ const state = {
   approveDestructive: false,
   runnerTimer: null,
   onFilterChanged: null,
+  themePref: INITIAL_THEME,
+  lang: INITIAL_LANG,
+  historyDetail: null,
 };
 
 const NS = "http://www.w3.org/2000/svg";
@@ -36,6 +62,460 @@ const VIEW_TITLES = {
   history: "History",
   actions: "Actions",
 };
+
+const ZH = {
+  "Skip to workspace": "跳到工作区",
+  "Primary": "主导航",
+  "Local workspace console": "本地工作区控制台",
+  "Explore": "探索",
+  "Flows, groups & preview": "Flow、分组与预览",
+  "Run": "运行",
+  "Select & monitor batch": "选择并监控批次",
+  "History": "历史",
+  "Runs, matrices & suites": "运行、矩阵与 Suite",
+  "Actions": "动作",
+  "Action registry": "Action 注册表",
+  "Workspace": "工作区",
+  "loading…": "加载中…",
+  "Display options": "显示选项",
+  "Switch theme": "切换主题",
+  "Switch language": "切换语言",
+  "System": "跟随系统",
+  "Light": "浅色",
+  "Dark": "深色",
+  "Theme: {name}": "主题：{name}",
+  "Console": "控制台",
+  "Flowwright Console": "Flowwright 控制台",
+  "Flow start": "Flow 起始",
+  "empty": "空",
+  "cells": "单元格",
+  "entries": "条目",
+  "setup": "setup",
+  "teardown": "teardown",
+  "recording": "录制",
+  "1 matrix": "1 个矩阵",
+  "{count} matrices": "{count} 个矩阵",
+  "1 suite": "1 个 Suite",
+  "{count} suites": "{count} 个 Suite",
+  "OTel {count}": "OTel {count}",
+  "no artifact_root configured": "未配置 artifact_root",
+  "evidence · {path}": "证据 · {path}",
+  "Loading the workspace…": "正在加载工作区…",
+  "Console error": "Console 错误",
+  "The console could not read this view. Check the server terminal for details.": "Console 无法读取此视图，请查看服务端终端了解详情。",
+  "Error": "错误",
+  "unknown": "未知",
+  "unavailable": "不可用",
+  "unknown reason": "未知原因",
+  "passed": "通过",
+  "failed": "失败",
+  "error": "错误",
+  "running": "运行中",
+  "completed": "已完成",
+  "pending": "等待中",
+  "cancelled": "已取消",
+  "skipped": "跳过",
+  "xpassed": "意外通过",
+  "xfailed": "预期失败",
+  "quarantined": "已隔离",
+  "flaky": "不稳定",
+  "ok": "成功",
+  "unset": "未设置",
+  "none": "无",
+  "reusable": "可复用",
+  "runnable": "可运行",
+  "guarded": "受保护",
+  "destructive": "破坏性",
+  "read": "读取",
+  "write": "写入",
+  "mutate": "变更",
+  "external": "外部",
+  "call": "调用",
+  "call_flow": "调用 Flow",
+  "flow_ref": "Flow 引用",
+  "select": "选择",
+  "if": "条件",
+  "foreach": "遍历",
+  "parallel": "并行",
+  "All matching flows": "所有匹配 Flow",
+  "Untagged": "无标签",
+  "Unclassified": "未分类",
+  "Flows that belong to no matrix or suite": "不属于任何 matrix 或 suite 的 Flow",
+  "Matrix": "矩阵",
+  "Suite": "Suite",
+  "Tags": "标签",
+  "all match": "需全部匹配",
+  "Filter by collection": "按 Collection 过滤",
+  "Collection": "集合",
+  "Namespace": "命名空间",
+  "Tag": "标签",
+  "Group by": "分组",
+  "Group flows in the tree": "按此方式对 Flow 分组",
+  "Runnable only": "仅可运行",
+  "Selected only": "仅已选",
+  "No Flows match the current filters.": "没有 Flow 匹配当前过滤条件。",
+  "Select {id}": "选择 {id}",
+  "Select all shown Flows": "选择所有显示的 Flow",
+  "Select group {label}": "选择分组 {label}",
+  "Expand {label}": "展开 {label}",
+  "Collapse {label}": "收起 {label}",
+  "Select shown": "选择显示项",
+  "Invert shown": "反选显示项",
+  "Clear": "清除",
+  "Review in Run": "前往运行",
+  "{selected} selected · {shown} of {total} shown": "已选 {selected} · 显示 {shown}/{total}",
+  "no provider": "无 Provider",
+  "All flows ({count})": "所有 Flow（{count}）",
+  "Loading executions…": "正在加载执行记录…",
+  "Explore flows": "探索 Flow",
+  "See how many Flows exist, group them by namespace, tag, matrix or suite, then preview a Flow's design.": "查看 Flow 数量，按命名空间、标签、矩阵或 Suite 分组，并预览 Flow 的设计。",
+  "Refresh": "刷新",
+  "Flows": "Flow",
+  "Collections": "集合",
+  "available as tree groups and filters": "可用于树分组与过滤",
+  "Runs": "运行记录",
+  "{runnable} runnable · {reusable} reusable": "{runnable} 可运行 · {reusable} 可复用",
+  "Filter by id, title, tag or path": "按 id、标题、tag 或路径过滤",
+  "Filter flows": "过滤 Flow",
+  "Filter flows for the batch": "过滤批次 Flow",
+  "Flow tree": "Flow 树",
+  "Group by namespace, tag or collection": "可按命名空间、标签或 Collection 分组",
+  "Select a Flow to preview": "选择一个 Flow 查看预览",
+  "Its graph, steps, tags and collection membership will appear here.": "这里会显示它的图、步骤、标签与 Collection 归属。",
+  "Loading Flow preview…": "正在加载 Flow 预览…",
+  "Run this Flow": "运行此 Flow",
+  "Selected for batch": "已加入批次",
+  "Steps": "步骤",
+  "Calls": "调用",
+  "Covers": "覆盖",
+  "Flow graph": "Flow 图",
+  "{count} step node(s) · top to bottom execution": "{count} 个步骤节点 · 自上而下执行",
+  "execution order": "执行顺序",
+  "Details": "详情",
+  "Flow id": "Flow ID",
+  "Path": "路径",
+  "Provider": "Provider",
+  "Requirements": "要求",
+  "Danger closure": "危险闭包",
+  "Flow document": "Flow 文档",
+  "{count} Actions": "{count} 个 Action",
+  "provider {name}": "Provider {name}",
+  "suite {name}": "Suite {name}",
+  "destructive: {list}": "破坏性：{list}",
+  "unclassified": "未分类",
+  "Unreachable Flows": "不可达 Flow",
+  "Duplicate ids": "重复 id",
+  "Cycles": "循环引用",
+  "Required, uncovered Actions": "必需但未覆盖的 Action",
+  "Expired coverage waivers": "过期的覆盖豁免",
+  "Required patterns matching no Action": "未匹配任何 Action 的必需 pattern",
+  "No coverage or declaration gaps detected.": "未发现覆盖或声明缺口。",
+  "Coverage and declaration checks · all clear": "覆盖与声明检查 · 全部通过",
+  "Coverage and declaration checks · {count} item(s) need attention": "覆盖与声明检查 · {count} 项需要关注",
+  "Select Flows": "选择 Flow",
+  "Group, filter, then check the runnable leaves": "分组过滤后勾选可运行的 Flow",
+  "Start batch": "开始批次",
+  "Start batch ({count})": "开始批次（{count}）",
+  "Batch queue": "批次队列",
+  "serial · one Flow at a time": "串行 · 每次一个 Flow",
+  "Approved destructive Actions apply to this batch only.": "已批准的破坏性 Action 仅对本次批次生效。",
+  "Run a batch": "运行批次",
+  "Select runnable Flows here; the queue runs them one at a time through the flowwright CLI.": "选择可运行的 Flow，队列会通过 flowwright CLI 逐个串行执行。",
+  "execution ready": "执行可用",
+  "execution unavailable": "执行不可用",
+  "Open history": "打开历史",
+  "Execution unavailable: {reason}": "执行不可用：{reason}",
+  "No Flows selected yet. Check leaves in the tree to build the batch.": "尚未选择 Flow，请在树中勾选 Flow 来组成批次。",
+  "Remove": "移除",
+  "Remove {id} from the batch": "从批次移除 {id}",
+  "Approve destructive Actions: {list}": "批准破坏性 Action：{list}",
+  "Approve destructive Actions: {list}?": "批准破坏性 Action：{list}？",
+  "Check \"Approve destructive Actions\" before starting: {list}": "开始前请勾选批准破坏性 Action：{list}",
+  "Select at least one runnable Flow.": "至少选择一个可运行的 Flow。",
+  "Starting the Flow process…": "正在启动 Flow 进程…",
+  "Waiting for the first progress event.": "等待首个进度事件。",
+  "Phase: {phase}…": "阶段：{phase}…",
+  "Phase: {phase} · {finished} step(s) finished · {started} started": "阶段：{phase} · 已完成 {finished} 步 · 已开始 {started} 步",
+  "starting": "启动中",
+  "preparing": "准备中",
+  "checking requirements": "检查运行要求",
+  "building provider": "构建 Provider",
+  "setting up provider": "设置 Provider",
+  "opening provider": "打开 Provider",
+  "running steps": "执行步骤",
+  "cleanup": "清理",
+  "capturing failure": "采集失败信息",
+  "closing provider": "关闭 Provider",
+  "finished": "已完成",
+  "Currently running": "当前运行",
+  "Current Flow": "当前 Flow",
+  "No Flow is active right now.": "当前没有正在运行的 Flow。",
+  "Waiting for the step to finish": "等待该步骤完成",
+  "This step has been active for {elapsed} — it may be waiting or stuck.": "该步骤已运行 {elapsed}，可能正在等待或已卡住。",
+  "Last event: {event}": "最近事件：{event}",
+  "running {elapsed}": "运行 {elapsed}",
+  "{count} other active step(s):": "另有 {count} 个进行中步骤：",
+  "Live execution": "实时执行",
+  "Batch {id} · serial queue through the flowwright CLI": "批次 {id} · 通过 flowwright CLI 串行执行",
+  "{finished}/{total} finished": "{finished}/{total} 已完成",
+  "{count} failed": "{count} 失败",
+  "{count} cancelled": "{count} 已取消",
+  "{count} error": "{count} 错误",
+  "Batch progress": "批次进度",
+  "{finished} of {total} Flows finished": "{finished}/{total} 个 Flow 已完成",
+  "{finished} of {total} Flows finished · {failed} need attention": "{finished}/{total} 个 Flow 已完成 · {failed} 个需关注",
+  "Stop batch": "停止批次",
+  "Queued — waiting for earlier Flows in the batch.": "排队中 — 等待批次内之前的 Flow 完成。",
+  "Batch items": "批次项",
+  "{count} Flow(s) · live state every 0.4s": "{count} 个 Flow · 每 0.4 秒刷新状态",
+  "Starting…": "启动中…",
+  "View run": "查看记录",
+  "Batch finished": "批次完成",
+  "Batch cancelled": "批次已取消",
+  "Start another batch": "开始新批次",
+  "Open run history": "打开运行历史",
+  "Batch result": "批次结果",
+  "No destructive Actions were approved for this batch.": "本批次未批准任何破坏性 Action。",
+  "Approved destructive Actions: {list}": "已批准的破坏性 Action：{list}",
+  "Results": "结果",
+  "{count} Flow(s)": "{count} 个 Flow",
+  "Status": "状态",
+  "Exit": "退出码",
+  "Time": "耗时",
+  "Evidence": "证据",
+  "Detail": "详情",
+  "Runs": "运行记录",
+  "Matrix results": "矩阵结果",
+  "Suite results": "Suite 结果",
+  "History sections": "历史分区",
+  "Loading history…": "正在加载历史…",
+  "Evidence runs, matrix results and suite summaries under artifact_root.": "artifact_root 下的运行证据、矩阵结果与 Suite 摘要。",
+  "{count} run(s)": "{count} 条记录",
+  "{count} result(s)": "{count} 条结果",
+  "newest first": "最新优先",
+  "Declared suites": "已声明 Suite",
+  "{count} declared": "已声明 {count} 个",
+  "Lifecycle": "生命周期",
+  "no evidence yet": "暂无证据",
+  "No runs under artifact_root.": "artifact_root 下没有运行记录。",
+  "Flow hash": "Flow 哈希",
+  "No matrix summaries under artifact_root.": "artifact_root 下没有矩阵摘要。",
+  "Exit": "退出码",
+  "Result": "结果",
+  "Matrix": "矩阵",
+  "Cells": "单元格",
+  "Totals": "汇总",
+  "Shard": "分片",
+  "No suite results under artifact_root.": "artifact_root 下没有 Suite 结果。",
+  "Title": "标题",
+  "Entries": "条目",
+  "all": "全部",
+  "exit {code}": "退出 {code}",
+  "Action": "Action",
+  "Pointer": "Pointer",
+  "args ": "参数 ",
+  "required ": "必填 ",
+  "Grouped by Action namespace; expand a group or search to inspect arguments, effects and providers.": "按 Action 命名空间分组；展开分组或搜索以查看参数、effects 与 providers。",
+  "{count} registered": "已注册 {count} 个",
+  "version {version}": "版本 {version}",
+  "This workspace has no Action manifest.": "此工作区没有 Action manifest。",
+  "Filter Actions by name, argument, effect or provider": "按名称、参数、effect 或 provider 过滤 Action",
+  "Filter Actions": "过滤 Action",
+  "Expand all": "全部展开",
+  "Collapse all": "全部折叠",
+  "{matched} / {total} actions": "{matched} / {total} 个 Action",
+  "{count} actions": "{count} 个 Action",
+  "providers {list}": "provider：{list}",
+  "{count} guarded/destructive": "{count} 个受保护/破坏性",
+  "{count} mutate": "{count} 个变更",
+  "(root)": "(顶层)",
+  "(other)": "(其他)",
+  "No Actions match this filter.": "没有 Action 匹配当前过滤。",
+  "{matches} of {total} Actions shown": "显示 {matches}/{total} 个 Action",
+  "{groups} groups · {total} Actions": "{groups} 个分组 · {total} 个 Action",
+  "Loading {name}…": "正在加载 {name}…",
+  "Matrix result": "矩阵结果",
+  "matrix {hash}": "matrix {hash}",
+  "shard {index}/{count}": "分片 {index}/{count}",
+  "Reload": "刷新",
+  "Back": "返回",
+  "Flake rate": "抖动率",
+  "budget {count}": "预算 {count}",
+  "{count} cell(s)": "{count} 个单元格",
+  "Cell": "单元格",
+  "Category": "类别",
+  "Inputs": "输入",
+  "Attempts": "尝试次数",
+  "Matrix summary JSON": "矩阵摘要 JSON",
+  "Suite result": "Suite 结果",
+  "suite {id}": "suite {id}",
+  "Setup / Teardown": "Setup / Teardown",
+  "Env keys": "环境变量字段",
+  "{count} entry/entries": "{count} 个条目",
+  "{count} soft failure(s)": "{count} 个软失败",
+  "Role": "角色",
+  "Modifier": "修正项",
+  "Suite summary JSON": "Suite 摘要 JSON",
+  "Compare with run": "与记录比较",
+  "Compare with another run": "与另一条记录比较",
+  "diff verdict, trace kinds and artifact files": "对比结论、trace 类型与产物文件",
+  "Compare": "比较",
+  "Recording": "录制",
+  "Recording has no Actions.": "录制中没有 Action。",
+  "{count} action(s) · {source}": "{count} 个 Action · {source}",
+  "Result / error": "结果 / 错误",
+  "Raw OTLP/JSON": "原始 OTLP/JSON",
+  "{count} validation problem(s)": "{count} 个校验问题",
+  "valid OTLP structure": "OTLP 结构有效",
+  "Span": "Span",
+  "Events": "事件",
+  "Duration": "耗时",
+  "This trace has no spans.": "该 trace 没有 span。",
+  "OTel": "OTel",
+  "{source} · {spans} span(s) · {events} event(s)": "{source} · {spans} 个 span · {events} 个事件",
+  "Back to runs": "返回运行记录",
+  "canonical AST + referenced Flows": "规范化 AST 与引用的 Flow",
+  "Registry hash": "注册表 hash",
+  "Files": "文件",
+  "Outcome": "结果",
+  "Exit code": "退出码",
+  "Soft failures": "软失败",
+  "Cleanup": "清理",
+  "Failure capture": "失败采集",
+  "Close": "关闭",
+  "Close detail": "关闭详情",
+  "Trace": "Trace",
+  "Manifest and outcome JSON": "manifest 与 outcome JSON",
+  "Comparing runs…": "正在比较记录…",
+  "Run comparison": "运行对比",
+  "same flow": "同一 Flow",
+  "different flow": "不同 Flow",
+  "same flow hash": "Flow hash 相同",
+  "flow hash changed": "Flow hash 已变化",
+  "same registry": "注册表相同",
+  "registry changed": "注册表已变化",
+  "Left run": "左侧记录",
+  "Right run": "右侧记录",
+  "Back to history": "返回历史",
+  "Cleanup error": "清理错误",
+  "Cleanup category": "清理类别",
+  "exit {code} · {events} event(s) · {files} file(s)": "退出 {code} · {events} 个事件 · {files} 个文件",
+  "Verdict and identity": "结论与标识",
+  "verdict changed": "结论不同",
+  "verdict identical": "结论相同",
+  "Field": "字段",
+  "Left": "左侧",
+  "Right": "右侧",
+  "Delta": "差异",
+  "Kind": "类型",
+  "First event difference at index {index}": "首个差异事件索引 {index}",
+  "{left} → {right} event(s), different": "{left} → {right} 个事件，不同",
+  "{left} event(s), identical": "{left} 个事件，相同",
+  "Only left": "仅左侧",
+  "Only right": "仅右侧",
+  "Changed size": "大小变化",
+  "Artifact files": "产物文件",
+  "file set changed": "文件集合不同",
+  "file set identical": "文件集合相同",
+  "This run wrote no files.": "该记录没有写入文件。",
+  "No trace events.": "没有 trace 事件。",
+  "Showing {shown} of {total} events.": "显示 {shown}/{total} 个事件。",
+  "clean": "正常",
+  "flow {id}": "Flow {id}",
+  "call_flow {id}": "调用 Flow {id}",
+  "Call flow {id}": "调用 Flow {id}",
+  "Flow {id}": "Flow {id}",
+  "entry point": "入口",
+  "bind {name}": "绑定 {name}",
+  "[{count} items]": "[{count} 项]",
+  "{count} keys": "{count} 个键",
+  "+{count} more": "+{count} 项",
+};
+
+
+function t(text, vars) {
+  if (text == null) return "";
+  let value = String(text);
+  if (state.lang === "zh") value = Object.prototype.hasOwnProperty.call(ZH, value) ? ZH[value] : value;
+  if (vars) {
+    value = value.replace(/\{(\w+)\}/g, (match, key) => (Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : match));
+  }
+  return value;
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAria));
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    node.setAttribute("title", t(node.dataset.i18nTitle));
+  });
+}
+
+const THEME_CYCLE = ["system", "light", "dark"];
+
+function resolvedTheme() {
+  if (state.themePref === "light" || state.themePref === "dark") return state.themePref;
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function applyTheme() {
+  const resolved = resolvedTheme();
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  writeStored("flowwright.console.theme", state.themePref);
+  updateTopbarControls();
+}
+
+function updateTopbarControls() {
+  const themeButton = document.getElementById("theme-toggle");
+  const themeLabel = document.getElementById("theme-label");
+  const langButton = document.getElementById("lang-toggle");
+  const langLabel = document.getElementById("lang-label");
+  const themeName = t(state.themePref === "system" ? "System" : state.themePref === "light" ? "Light" : "Dark");
+  if (themeLabel) themeLabel.textContent = themeName;
+  if (themeButton) {
+    themeButton.setAttribute("aria-label", t("Theme: {name}", { name: themeName }));
+    themeButton.title = t("Switch theme");
+  }
+  if (langLabel) langLabel.textContent = state.lang === "zh" ? "EN" : "中文";
+  if (langButton) {
+    langButton.setAttribute("aria-label", t("Switch language"));
+    langButton.title = t("Switch language");
+  }
+}
+
+function setLanguage(lang) {
+  if (lang !== "zh" && lang !== "en") return;
+  state.lang = lang;
+  writeStored("flowwright.console.lang", lang);
+  applyStaticI18n();
+  updateTopbarControls();
+  if (state.overview) rerenderCurrentView();
+  else if (state.view) setNav(state.view);
+}
+
+function rerenderCurrentView() {
+  if (state.view === "explore") {
+    if (state.overview) showExplore();
+  } else if (state.view === "run") {
+    if (state.executions) renderRunnerView();
+    else showRunner(false);
+  } else if (state.view === "history") {
+    const detail = state.historyDetail;
+    if (detail && detail.kind === "run") showRun(detail.name);
+    else if (detail && detail.kind === "matrix") showMatrix(detail.name);
+    else if (detail && detail.kind === "suite") showSuiteResult(detail.name);
+    else if (detail && detail.kind === "compare") showCompare(detail.left, detail.right);
+    else showHistory(state.historyTab);
+  } else if (state.view === "actions") {
+    showActions();
+  }
+}
 
 function h(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -117,7 +597,7 @@ function pageHead(title, sub, ...badges) {
 }
 
 function pill(text, tone, extra) {
-  return h("span", { class: `pill ${tone || ""} ${extra || ""}`.trim() }, text);
+  return h("span", { class: `pill ${tone || ""} ${extra || ""}`.trim() }, t(text));
 }
 
 function statusTone(status) {
@@ -154,17 +634,17 @@ function totalsText(totals) {
   if (!totals) return "";
   return Object.entries(totals)
     .filter(([, count]) => count)
-    .map(([key, count]) => `${count} ${key}`)
-    .join(" · ") || "empty";
+    .map(([key, count]) => `${count} ${t(key)}`)
+    .join(" · ") || t("empty");
 }
 
 function stat(label, value, note) {
   return h(
     "div",
     { class: "stat compact" },
-    h("div", { class: "label" }, label),
+    h("div", { class: "label" }, t(label)),
     h("div", { class: "value" }, value),
-    note ? h("div", { class: "note", title: note }, note) : null
+    note ? h("div", { class: "note", title: note }, t(note)) : null
   );
 }
 
@@ -172,7 +652,7 @@ function panel(title, hint, body, flush) {
   return h(
     "section",
     { class: "panel" },
-    h("div", { class: "panel-head" }, h("h2", {}, title), hint ? h("span", { class: "hint" }, hint) : null),
+    h("div", { class: "panel-head" }, h("h2", {}, t(title)), hint ? h("span", { class: "hint" }, t(hint)) : null),
     h("div", { class: `panel-body ${flush ? "flush" : ""}`.trim() }, body)
   );
 }
@@ -182,7 +662,7 @@ function chip(text, className) {
 }
 
 function chipList(values, className) {
-  if (!values || values.length === 0) return chip("none", "blank");
+  if (!values || values.length === 0) return chip(t("none"), "blank");
   return h("div", { class: "chips" }, values.map((value) => chip(value, className)));
 }
 
@@ -208,7 +688,7 @@ function formatBytes(size) {
 
 function formatTime(seconds) {
   if (!seconds) return "—";
-  return new Date(seconds * 1000).toLocaleString();
+  return new Date(seconds * 1000).toLocaleString(state.lang === "zh" ? "zh-CN" : "en-US");
 }
 
 function fileUrl(runName, path) {
@@ -234,7 +714,7 @@ function setNav(view) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  document.title = `${VIEW_TITLES[view] || "Console"} · Flowwright Console`;
+  document.title = `${t(VIEW_TITLES[view] || "Console")} · ${t("Flowwright Console")}`;
 }
 
 function stopExecutionPolling() {
@@ -260,8 +740,8 @@ function renderWorkspace() {
   const artifact = $("#artifact-root");
   if (artifact) {
     artifact.textContent = workspace.artifact_root
-      ? `evidence · ${workspace.artifact_root}`
-      : "no artifact_root configured";
+      ? t("evidence · {path}", { path: workspace.artifact_root })
+      : t("no artifact_root configured");
   }
 }
 
@@ -396,7 +876,7 @@ function collectionCounts() {
 function buildFlowTree(flows) {
   const root = {
     path: "root",
-    label: "All matching flows",
+    label: t("All matching flows"),
     children: new Map(),
     flows: [],
   };
@@ -405,7 +885,7 @@ function buildFlowTree(flows) {
       const tags = (flow.tags || []).filter(Boolean);
       if (!tags.length) {
         if (!root.children.has("untagged")) {
-          root.children.set("untagged", { path: "tag:__untagged", label: "Untagged", children: new Map(), flows: [] });
+          root.children.set("untagged", { path: "tag:__untagged", label: t("Untagged"), children: new Map(), flows: [] });
         }
         root.children.get("untagged").flows.push(flow);
         continue;
@@ -426,8 +906,8 @@ function buildFlowTree(flows) {
         if (!root.children.has("unclassified")) {
           root.children.set("unclassified", {
             path: "collection:__unclassified",
-            label: "Unclassified",
-            title: "Flows that belong to no matrix or suite",
+            label: t("Unclassified"),
+            title: t("Flows that belong to no matrix or suite"),
             children: new Map(),
             flows: [],
           });
@@ -438,7 +918,7 @@ function buildFlowTree(flows) {
         if (!root.children.has(collection.key)) {
           root.children.set(collection.key, {
             path: `collection:${collection.key}`,
-            label: `${collection.kind === "matrix" ? "Matrix" : "Suite"} · ${collection.id}`,
+            label: `${t(collection.kind === "matrix" ? "Matrix" : "Suite")} · ${collection.id}`,
             title: collection.path || collection.id,
             children: new Map(),
             flows: [],
@@ -506,8 +986,8 @@ function renderFilterPanel(host, onRedraw) {
         h(
           "div",
           { class: "filter-label-col" },
-          h("span", { class: "filter-label" }, "Tags"),
-          state.tagFilter.size ? h("span", { class: "filter-hint" }, "all match") : null
+          h("span", { class: "filter-label" }, t("Tags")),
+          state.tagFilter.size ? h("span", { class: "filter-hint" }, t("all match")) : null
         ),
         h(
           "div",
@@ -542,7 +1022,7 @@ function renderFilterPanel(host, onRedraw) {
       id: "collection-filter",
       class: "filter-select",
       "data-filter-key": "collection",
-      "aria-label": "Filter by collection",
+      "aria-label": t("Filter by collection"),
       onchange: (event) => {
         state.collectionFilter = event.target.value || null;
         change("collection");
@@ -553,14 +1033,14 @@ function renderFilterPanel(host, onRedraw) {
       if ((state.collectionFilter ?? "") === value) option.selected = true;
       collectionSelect.append(option);
     };
-    addOption("", `All flows (${state.flows.length})`);
+    addOption("", t("All flows ({count})", { count: state.flows.length }));
     for (const collection of state.collections) {
-      const kind = collection.kind === "matrix" ? "Matrix" : "Suite";
+      const kind = t(collection.kind === "matrix" ? "Matrix" : "Suite");
       const count = collectionCountsValue.map.get(collection.key) ?? 0;
       addOption(collection.key, `${kind} · ${collection.id} (${count})`);
     }
     if (collectionCountsValue.unclassified > 0) {
-      addOption("unclassified", `Unclassified (${collectionCountsValue.unclassified})`);
+      addOption("unclassified", `${t("Unclassified")} (${collectionCountsValue.unclassified})`);
     }
     parts.push(
       h(
@@ -569,7 +1049,7 @@ function renderFilterPanel(host, onRedraw) {
         h(
           "div",
           { class: "filter-label-col" },
-          h("label", { class: "filter-label", for: "collection-filter" }, "Collection")
+          h("label", { class: "filter-label", for: "collection-filter" }, t("Collection"))
         ),
         collectionSelect
       )
@@ -577,18 +1057,18 @@ function renderFilterPanel(host, onRedraw) {
   }
 
   const groupOptions = [
-    ["namespace", "Namespace"],
-    ["tag", "Tag"],
-    ["collection", "Collection"],
+    ["namespace", t("Namespace")],
+    ["tag", t("Tag")],
+    ["collection", t("Collection")],
   ];
   parts.push(
     h(
       "div",
       { class: "filter-group" },
-      h("div", { class: "filter-label-col" }, h("span", { class: "filter-label" }, "Group by")),
+      h("div", { class: "filter-label-col" }, h("span", { class: "filter-label" }, t("Group by"))),
       h(
         "div",
-        { class: "segmented", role: "group", "aria-label": "Group flows in the tree" },
+        { class: "segmented", role: "group", "aria-label": t("Group flows in the tree") },
         groupOptions.map(([value, label]) =>
           h(
             "button",
@@ -625,7 +1105,7 @@ function renderFilterPanel(host, onRedraw) {
             change("option:runnable");
           },
         }),
-        h("span", {}, "Runnable only")
+        h("span", {}, t("Runnable only"))
       ),
       h(
         "label",
@@ -639,7 +1119,7 @@ function renderFilterPanel(host, onRedraw) {
             change("option:selected");
           },
         }),
-        h("span", {}, "Selected only")
+        h("span", {}, t("Selected only"))
       )
     )
   );
@@ -660,7 +1140,7 @@ function createTreeRenderer(host, options) {
     host.replaceChildren();
     const tree = buildFlowTree(flows);
     if (flows.length === 0) {
-      host.append(h("div", { class: "empty" }, "No Flows match the current filters."));
+      host.append(h("div", { class: "empty" }, t("No Flows match the current filters.")));
       options.onSelectionChanged?.();
       return;
     }
@@ -672,7 +1152,7 @@ function createTreeRenderer(host, options) {
         type: "checkbox",
         "data-flow-id": flow.id,
         "data-focus-key": focusKey,
-        "aria-label": `Select ${flow.id}`,
+        "aria-label": t("Select {id}", { id: flow.id }),
       });
       checkbox.checked = state.selectedFlows.has(flow.id);
       checkbox.disabled = Boolean(busy) || !enabled;
@@ -708,7 +1188,7 @@ function createTreeRenderer(host, options) {
             style: `padding-left:${2 + depth * 8}px`,
           },
           h("span", { class: "tree-spacer" }),
-          h("label", { class: "tree-check", title: `Select ${flow.id}` }, checkbox),
+          h("label", { class: "tree-check", title: t("Select {id}", { id: flow.id }) }, checkbox),
           h(
             "div",
             { class: "tree-flow" },
@@ -743,7 +1223,7 @@ function createTreeRenderer(host, options) {
       const checkbox = h("input", {
         type: "checkbox",
         "data-focus-key": focusKey,
-        "aria-label": node.path === "root" ? "Select all shown Flows" : `Select group ${node.label}`,
+        "aria-label": node.path === "root" ? t("Select all shown Flows") : t("Select group {label}", { label: node.label }),
       });
       checkbox.checked = total > 0 && selected === total;
       checkbox.indeterminate = selected > 0 && selected < total;
@@ -763,7 +1243,7 @@ function createTreeRenderer(host, options) {
               type: "button",
               class: "tree-toggle",
               "data-focus-key": `toggle:${node.path}`,
-              "aria-label": collapsed ? `Expand ${node.label}` : `Collapse ${node.label}`,
+              "aria-label": collapsed ? t("Expand {label}", { label: node.label }) : t("Collapse {label}", { label: node.label }),
               "aria-expanded": collapsed ? "false" : "true",
               onclick: () => {
                 if (state.collapsedTree.has(node.path)) state.collapsedTree.delete(node.path);
@@ -782,7 +1262,7 @@ function createTreeRenderer(host, options) {
             style: `padding-left:${2 + depth * 8}px`,
           },
           toggle,
-          h("label", { class: "tree-check", title: `Select group ${node.label}` }, checkbox),
+          h("label", { class: "tree-check", title: t("Select group {label}", { label: node.label }) }, checkbox),
           h("span", { class: "tree-label", title: node.title || node.label }, node.label),
           h("span", { class: "tree-count" }, `${selected}/${total}`)
         )
@@ -819,7 +1299,7 @@ function tableToolbar({ redrawTree, sync, available, busy, showRunButton }) {
         redrawTree();
       },
     },
-    "Select shown"
+    t("Select shown")
   );
   const invert = h(
     "button",
@@ -835,7 +1315,7 @@ function tableToolbar({ redrawTree, sync, available, busy, showRunButton }) {
         redrawTree();
       },
     },
-    "Invert shown"
+    t("Invert shown")
   );
   const clear = h(
     "button",
@@ -847,7 +1327,7 @@ function tableToolbar({ redrawTree, sync, available, busy, showRunButton }) {
         redrawTree();
       },
     },
-    "Clear"
+    t("Clear")
   );
   const runButton = showRunButton
     ? h(
@@ -857,7 +1337,7 @@ function tableToolbar({ redrawTree, sync, available, busy, showRunButton }) {
           class: "pill blue",
           onclick: () => showRunner(true),
         },
-        "Review in Run"
+        t("Review in Run")
       )
     : null;
   const toolbar = h(
@@ -869,7 +1349,11 @@ function tableToolbar({ redrawTree, sync, available, busy, showRunButton }) {
   function syncToolbar() {
     const flows = visibleFlows();
     const selected = selectedRunnerFlows();
-    selectedCount.textContent = `${selected.length} selected · ${flows.length} of ${state.flows.length} shown`;
+    selectedCount.textContent = t("{selected} selected · {shown} of {total} shown", {
+      selected: selected.length,
+      shown: flows.length,
+      total: state.flows.length,
+    });
     const disabled = Boolean(busy()) || !available();
     selectAll.disabled = disabled;
     invert.disabled = disabled;
@@ -915,7 +1399,7 @@ function showExplore() {
   const root = viewRoot();
   root.replaceChildren();
   if (!state.overview) {
-    root.append(h("div", { class: "loading" }, "Loading the workspace…"));
+    root.append(h("div", { class: "loading" }, t("Loading the workspace…")));
     return;
   }
   const overview = state.overview;
@@ -925,21 +1409,26 @@ function showExplore() {
   const tagCount = flowTagCounts().length;
   root.append(
     pageHead(
-      "Explore flows",
-      "See how many Flows exist, group them by namespace, tag, matrix or suite, then preview a Flow's design.",
-      h("button", { class: "pill blue", type: "button", onclick: refreshExplore }, "Refresh")
+      t("Explore flows"),
+      t("See how many Flows exist, group them by namespace, tag, matrix or suite, then preview a Flow's design."),
+      h("button", { class: "pill blue", type: "button", onclick: refreshExplore }, t("Refresh"))
     )
   );
+  const matrixText = t(matrices === 1 ? "1 matrix" : "{count} matrices", { count: matrices });
+  const suiteText = t(suites === 1 ? "1 suite" : "{count} suites", { count: suites });
   root.append(
     h(
       "div",
       { class: "stat-grid" },
-      stat("Flows", overview.flows.total, `${overview.flows.runnable} runnable · ${overview.flows.reusable} reusable`),
       stat(
-        "Collections",
-        collections.length,
-        `${matrices} ${matrices === 1 ? "matrix" : "matrices"} · ${suites} ${suites === 1 ? "suite" : "suites"}`
+        "Flows",
+        overview.flows.total,
+        t("{runnable} runnable · {reusable} reusable", {
+          runnable: overview.flows.runnable,
+          reusable: overview.flows.reusable,
+        })
       ),
+      stat("Collections", collections.length, `${matrixText} · ${suiteText}`),
       stat("Tags", tagCount, "available as tree groups and filters"),
       stat("Runs", overview.runs.total, statusSummary(overview.runs.by_status))
     )
@@ -949,10 +1438,10 @@ function showExplore() {
     type: "search",
     id: "explore-search",
     "data-flow-search": true,
-    placeholder: "Filter by id, title, tag or path",
+    placeholder: t("Filter by id, title, tag or path"),
     autocomplete: "off",
     spellcheck: "false",
-    "aria-label": "Filter flows",
+    "aria-label": t("Filter flows"),
   });
   searchInput.value = state.filter;
   const searchBox = h(
@@ -979,8 +1468,8 @@ function showExplore() {
     h(
       "div",
       { class: "panel-head" },
-      h("h2", {}, "Flow tree"),
-      h("span", { class: "hint" }, "Group by namespace, tag or collection")
+      h("h2", {}, t("Flow tree")),
+      h("span", { class: "hint" }, t("Group by namespace, tag or collection"))
     ),
     h("div", { class: "panel-body" }, searchBox, filtersHost, toolbar.toolbar, treeScroll)
   );
@@ -1047,8 +1536,8 @@ function renderPreviewPane() {
       h(
         "section",
         { class: "panel preview-empty" },
-        h("strong", {}, "Select a Flow to preview"),
-        h("span", {}, "Its graph, steps, tags and collection membership will appear here.")
+        h("strong", {}, t("Select a Flow to preview")),
+        h("span", {}, t("Its graph, steps, tags and collection membership will appear here."))
       )
     );
     return;
@@ -1060,7 +1549,7 @@ function renderPreviewPane() {
       h(
         "section",
         { class: "panel preview-empty" },
-        h("strong", {}, "Loading Flow preview…"),
+        h("strong", {}, t("Loading Flow preview…")),
         h("span", { class: "mono" }, flowId)
       )
     );
@@ -1112,19 +1601,21 @@ function renderFlowPreview(host, detail) {
         Boolean(state.executions && state.executions.active) ||
         (state.executions ? !state.executions.available : false),
     },
-    "Run this Flow"
+    t("Run this Flow")
   );
   const badges = h(
     "div",
     { class: "preview-badges" },
     pill(inventory.runnable ? "runnable" : "reusable", inventory.runnable ? "green" : "purple"),
-    run.provider ? pill(`provider ${run.provider}`, "blue") : null,
-    flow.suite ? pill(`suite ${flow.suite}`, "mono") : null,
+    run.provider ? pill(t("provider {name}", { name: run.provider }), "blue") : null,
+    flow.suite ? pill(t("suite {name}", { name: flow.suite }), "mono") : null,
     ...(inventory.tags || []).map((tag) => pill(tag, "mono")),
     ...(collections.length
-      ? collections.map((collection) => pill(`${collection.kind} · ${collection.id}`, "mono"))
-      : [pill("unclassified", "mono")]),
-    ...(destructive.length ? [pill(`destructive: ${destructive.join(", ")}`, "red")] : [])
+      ? collections.map((collection) =>
+          pill(`${t(collection.kind === "matrix" ? "Matrix" : "Suite")} · ${collection.id}`, "mono")
+        )
+      : [pill(t("unclassified"), "mono")]),
+    ...(destructive.length ? [pill(t("destructive: {list}", { list: destructive.join(", ") }), "red")] : [])
   );
   const hero = h(
     "section",
@@ -1138,7 +1629,7 @@ function renderFlowPreview(host, detail) {
         { class: "preview-actions" },
         canRun ? runButton : null,
         canRun
-          ? h("label", { class: "check-label" }, quickCheckbox, h("span", {}, "Selected for batch"))
+          ? h("label", { class: "check-label" }, quickCheckbox, h("span", {}, t("Selected for batch")))
           : null
       )
     ),
@@ -1148,29 +1639,42 @@ function renderFlowPreview(host, detail) {
   const stats = h(
     "div",
     { class: "stat-grid" },
-    stat("Steps", graph.nodes.length - 1, `${(graph.actions || []).length} Actions`),
-    stat("Actions", (inventory.actions || []).length, (inventory.actions || []).join(", ") || "none"),
-    stat("Calls", (inventory.calls || []).length, (inventory.calls || []).join(", ") || "none"),
-    stat("Covers", (inventory.covers || []).length, (inventory.covers || []).join(", ") || "none")
+    stat("Steps", graph.nodes.length - 1, t("{count} Actions", { count: (graph.actions || []).length })),
+    stat("Actions", (inventory.actions || []).length, (inventory.actions || []).join(", ") || t("none")),
+    stat("Calls", (inventory.calls || []).length, (inventory.calls || []).join(", ") || t("none")),
+    stat("Covers", (inventory.covers || []).length, (inventory.covers || []).join(", ") || t("none"))
   );
-  const graphPanel = panel("Flow graph", `${graph.nodes.length - 1} step node(s) · top to bottom execution`, graphView(graph));
+  const graphPanel = panel(
+    "Flow graph",
+    t("{count} step node(s) · top to bottom execution", { count: graph.nodes.length - 1 }),
+    graphView(graph)
+  );
   const stepsPanel = panel("Steps", "execution order", stepList(graph), true);
   const detailsPanel = panel(
     "Details",
     null,
     kv([
-      ["Flow id", h("span", { class: "mono" }, flow.id)],
-      ["Path", h("span", { class: "mono" }, detail.path)],
-      ["Provider", run.provider || "—"],
-      ["Suite", inventory.suite || "—"],
-      ["Tags", chipList(inventory.tags || [])],
-      ["Collections", collections.length ? chipList(collections.map((collection) => `${collection.kind} ${collection.id}`)) : chip("none", "blank")],
-      ["Requirements", chipList(inventory.requirements || [])],
-      ["Covers", chipList(inventory.covers || [])],
-      ["Danger closure", chipList(inventory.danger || [], "danger")],
+      [t("Flow id"), h("span", { class: "mono" }, flow.id)],
+      [t("Path"), h("span", { class: "mono" }, detail.path)],
+      [t("Provider"), run.provider || "—"],
+      [t("Suite"), inventory.suite || "—"],
+      [t("Tags"), chipList(inventory.tags || [])],
+      [
+        t("Collections"),
+        collections.length
+          ? chipList(
+              collections.map(
+                (collection) => `${t(collection.kind === "matrix" ? "Matrix" : "Suite")} · ${collection.id}`
+              )
+            )
+          : chip(t("none"), "blank"),
+      ],
+      [t("Requirements"), chipList(inventory.requirements || [])],
+      [t("Covers"), chipList(inventory.covers || [])],
+      [t("Danger closure"), chipList(inventory.danger || [], "danger")],
     ])
   );
-  const raw = h("details", { class: "raw" }, h("summary", {}, "Flow document"));
+  const raw = h("details", { class: "raw" }, h("summary", {}, t("Flow document")));
   raw.append(h("pre", { class: "json" }, JSON.stringify(flow, null, 2)));
   host.replaceChildren(
     hero,
@@ -1186,13 +1690,13 @@ function summarizeArgValue(value) {
     if (value.length === 0) return "[]";
     const simple = value.every((item) => ["string", "number", "boolean"].includes(typeof item));
     if (simple && value.length <= 3) return `[${value.map(String).join(", ")}]`;
-    return `[${value.length} items]`;
+    return t("[{count} items]", { count: value.length });
   }
   if (value && typeof value === "object") {
     const keys = Object.keys(value);
     const json = JSON.stringify(value);
     if (keys.length <= 2 && json.length <= 28) return json;
-    return `{${keys.length} keys}`;
+    return `{${t("{count} keys", { count: keys.length })}}`;
   }
   if (typeof value === "string") return value.length > 24 ? `${value.slice(0, 22)}…` : value;
   return String(value);
@@ -1203,32 +1707,40 @@ function argsSignature(args) {
   const entries = Object.entries(args);
   if (!entries.length) return "";
   const parts = entries.slice(0, 3).map(([key, value]) => `${key}=${summarizeArgValue(value)}`);
-  if (entries.length > 3) parts.push(`+${entries.length - 3} more`);
+  if (entries.length > 3) parts.push(t("+{count} more", { count: entries.length - 3 }));
   return parts.join(", ");
 }
 
 function nodeCallText(node) {
-  if (node.id === "$") return node.flow ? `flow ${node.flow}` : "flow";
+  if (node.id === "$") return node.flow ? t("flow {id}", { id: node.flow }) : "flow";
   if (node.action) {
     const summary = argsSignature(node.args);
     return `${node.action}(${summary})`;
   }
-  if (node.flow) return `${node.kind === "call_flow" ? "call_flow" : node.kind} ${node.flow}`;
-  return node.kind;
+  if (node.flow) {
+    return node.kind === "call_flow"
+      ? t("call_flow {id}", { id: node.flow })
+      : t("flow {id}", { id: node.flow });
+  }
+  return t(node.kind);
 }
 
 function nodeHeadline(node) {
-  if (node.id === "$") return "Flow start";
+  if (node.id === "$") return t("Flow start");
   if (node.description) return node.description;
   if (node.assert_message) return node.assert_message;
   if (node.action) return node.action;
-  if (node.flow) return `${node.kind === "call_flow" ? "Call" : "Flow"} ${node.flow}`;
-  return node.kind;
+  if (node.flow) {
+    return node.kind === "call_flow"
+      ? t("Call flow {id}", { id: node.flow })
+      : t("Flow {id}", { id: node.flow });
+  }
+  return t(node.kind);
 }
 
 function nodePointerText(node) {
-  if (node.id === "$") return "entry point";
-  return `${node.id}${node.bind ? ` · bind ${node.bind}` : ""}`;
+  if (node.id === "$") return t("entry point");
+  return `${node.id}${node.bind ? ` · ${t("bind {name}", { name: node.bind })}` : ""}`;
 }
 
 function graphView(graph) {
@@ -1283,7 +1795,7 @@ function graphView(graph) {
     height,
     viewBox: `0 0 ${width} ${height}`,
     role: "img",
-    "aria-label": "Flow graph",
+    "aria-label": t("Flow graph"),
   });
   const arrowDefs = svg(
     "defs",
@@ -1350,8 +1862,8 @@ function graphView(graph) {
       node.description,
       node.assert_message,
       node.action ? `${node.action}(${args})` : null,
-      node.flow ? `flow ${node.flow}` : null,
-      node.bind ? `bind ${node.bind}` : null,
+      node.flow ? t("flow {id}", { id: node.flow }) : null,
+      node.bind ? t("bind {name}", { name: node.bind }) : null,
     ]
       .filter(Boolean)
       .join("\n");
@@ -1386,7 +1898,7 @@ function stepList(graph) {
         h(
           "div",
           { class: "step-main", style: `padding-left:${indent * 12}px` },
-          h("span", { class: "step-kind" }, node.kind),
+          h("span", { class: "step-kind" }, t(node.kind)),
           h("span", { class: "step-name" }, node.action || node.flow || node.id),
           node.description || node.assert_message
             ? h("span", { class: "step-desc" }, node.description || node.assert_message)
@@ -1428,11 +1940,11 @@ function appendCoverageDetails(root, overview) {
         "div",
         { class: "kv" },
         ...gaps.flatMap(([label, values, className]) => [
-          h("dt", {}, label),
+          h("dt", {}, t(label)),
           h("dd", {}, chipList(values, className)),
         ])
       )
-    : h("div", { class: "empty" }, "No coverage or declaration gaps detected.");
+    : h("div", { class: "empty" }, t("No coverage or declaration gaps detected."));
   const details = h(
     "details",
     { class: "panel coverage-details" },
@@ -1440,8 +1952,8 @@ function appendCoverageDetails(root, overview) {
       "summary",
       {},
       gaps.length
-        ? `Coverage and declaration checks · ${gaps.length} item${gaps.length === 1 ? "" : "s"} need attention`
-        : "Coverage and declaration checks · all clear"
+        ? t("Coverage and declaration checks · {count} item(s) need attention", { count: gaps.length })
+        : t("Coverage and declaration checks · all clear")
     ),
     h("div", { class: "panel-body" }, body)
   );
@@ -1467,7 +1979,7 @@ function showRunner(resetCompleted) {
   state.activeRun = null;
   setNav("run");
   const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, "Loading executions…"));
+  root.replaceChildren(h("div", { class: "loading" }, t("Loading executions…")));
   api("/api/executions")
     .then((data) => {
       if (state.view !== "run") return;
@@ -1511,10 +2023,10 @@ function renderRunSelectionView(root, data) {
     type: "search",
     id: "run-search",
     "data-flow-search": true,
-    placeholder: "Filter by id, title, tag or path",
+    placeholder: t("Filter by id, title, tag or path"),
     autocomplete: "off",
     spellcheck: "false",
-    "aria-label": "Filter flows for the batch",
+    "aria-label": t("Filter flows for the batch"),
   });
   searchInput.value = state.filter;
   const searchBox = h(
@@ -1541,8 +2053,8 @@ function renderRunSelectionView(root, data) {
     h(
       "div",
       { class: "panel-head" },
-      h("h2", {}, "Select Flows"),
-      h("span", { class: "hint" }, "Group, filter, then check the runnable leaves")
+      h("h2", {}, t("Select Flows")),
+      h("span", { class: "hint" }, t("Group, filter, then check the runnable leaves"))
     ),
     h("div", { class: "panel-body" }, searchBox, filtersHost, toolbar.toolbar, treeScroll)
   );
@@ -1557,32 +2069,34 @@ function renderRunSelectionView(root, data) {
   const startButton = h(
     "button",
     { type: "button", class: "pill blue big", id: "start-batch", onclick: startSelectedExecution },
-    "Start batch"
+    t("Start batch")
   );
   const summary = h(
     "section",
     { class: "panel run-summary" },
-    h("div", { class: "panel-head" }, h("h2", {}, "Batch queue"), h("span", { class: "hint" }, "serial · one Flow at a time")),
+    h("div", { class: "panel-head" }, h("h2", {}, t("Batch queue")), h("span", { class: "hint" }, t("serial · one Flow at a time"))),
     h(
       "div",
       { class: "panel-body" },
       queueHost,
       approvalWrap,
-      h("div", { class: "run-start-row" }, startButton, h("span", { class: "muted" }, "Approved destructive Actions apply to this batch only."))
+      h("div", { class: "run-start-row" }, startButton, h("span", { class: "muted" }, t("Approved destructive Actions apply to this batch only.")))
     )
   );
   const layout = h("div", { class: "run-layout" }, treePane, summary);
 
   root.append(
     pageHead(
-      "Run a batch",
-      "Select runnable Flows here; the queue runs them one at a time through the flowwright CLI.",
-      pill(available ? "execution ready" : "execution unavailable", available ? "green" : "yellow"),
-      h("button", { class: "pill", type: "button", onclick: () => showHistory("runs") }, "Open history")
+      t("Run a batch"),
+      t("Select runnable Flows here; the queue runs them one at a time through the flowwright CLI."),
+      pill(t(available ? "execution ready" : "execution unavailable"), available ? "green" : "yellow"),
+      h("button", { class: "pill", type: "button", onclick: () => showHistory("runs") }, t("Open history"))
     )
   );
   if (!available) {
-    root.append(h("div", { class: "error-box" }, `Execution unavailable: ${data.reason || "unknown reason"}`));
+    root.append(
+      h("div", { class: "error-box" }, t("Execution unavailable: {reason}", { reason: t(data.reason || "unknown reason") }))
+    );
   }
   root.append(layout);
 
@@ -1605,7 +2119,7 @@ function renderRunSelectionView(root, data) {
     const selected = selectedRunnerFlows();
     queueHost.replaceChildren();
     if (selected.length === 0) {
-      queueHost.append(h("div", { class: "queue-empty" }, "No Flows selected yet. Check leaves in the tree to build the batch."));
+      queueHost.append(h("div", { class: "queue-empty" }, t("No Flows selected yet. Check leaves in the tree to build the batch.")));
     } else {
       selected.forEach((flow, index) => {
         queueHost.append(
@@ -1635,13 +2149,13 @@ function renderRunSelectionView(root, data) {
               {
                 type: "button",
                 class: "pill red",
-                "aria-label": `Remove ${flow.id} from the batch`,
+                "aria-label": t("Remove {id} from the batch", { id: flow.id }),
                 onclick: () => {
                   state.selectedFlows.delete(flow.id);
                   tree.draw();
                 },
               },
-              "Remove"
+              t("Remove")
             )
           )
         );
@@ -1652,9 +2166,9 @@ function renderRunSelectionView(root, data) {
     approvalWrap.hidden = destructive.length === 0;
     approvalInput.checked = destructive.length > 0 && state.approveDestructive;
     approvalInput.disabled = !available;
-    approvalLabel.textContent = `Approve destructive Actions: ${destructive.join(", ")}`;
+    approvalLabel.textContent = t("Approve destructive Actions: {list}", { list: destructive.join(", ") });
     startButton.disabled = !available || selected.length === 0;
-    startButton.textContent = selected.length ? `Start batch (${selected.length})` : "Start batch";
+    startButton.textContent = selected.length ? t("Start batch ({count})", { count: selected.length }) : t("Start batch");
   }
   state.onFilterChanged = () => {
     searchInput.value = state.filter;
@@ -1674,13 +2188,13 @@ function liveStepBlock(current, progress, extraActive) {
   const long = elapsed >= 8.0;
   const event = progress && progress.last_event;
   const eventText = event
-    ? [event.kind, event.action, event.status].filter(Boolean).join(" ")
+    ? [event.kind, event.action, event.status ? t(event.status) : null].filter(Boolean).join(" ")
     : null;
   const note = long
-    ? `This step has been active for ${formatElapsed(elapsed)} — it may be waiting or stuck.`
+    ? t("This step has been active for {elapsed} — it may be waiting or stuck.", { elapsed: formatElapsed(elapsed) })
     : eventText
-      ? `Last event: ${eventText}`
-      : "Waiting for the step to finish";
+      ? t("Last event: {event}", { event: eventText })
+      : t("Waiting for the step to finish");
   const others = extraActive || [];
   return h(
     "div",
@@ -1690,14 +2204,14 @@ function liveStepBlock(current, progress, extraActive) {
       { class: "step-line" },
       h("span", { class: "step-pointer" }, current.pointer || "—"),
       current.action ? h("span", { class: "step-action" }, current.action) : null,
-      h("span", { class: "step-time" }, `running ${formatElapsed(elapsed)}`)
+      h("span", { class: "step-time" }, t("running {elapsed}", { elapsed: formatElapsed(elapsed) }))
     ),
     h("div", { class: "step-note" }, note),
     others.length
       ? h(
           "div",
           { class: "step-parallel" },
-          h("span", { class: "muted" }, `${others.length} other active step${others.length === 1 ? "" : "s"}:`),
+          h("span", { class: "muted" }, t("{count} other active step(s):", { count: others.length })),
           others.map((entry) =>
             h(
               "span",
@@ -1725,17 +2239,17 @@ function renderLiveView(root, job, data) {
   const stopButton = h(
     "button",
     { type: "button", class: "pill red big", onclick: cancelExecution },
-    "Stop batch"
+    t("Stop batch")
   );
   root.append(
     pageHead(
-      "Live execution",
-      `Batch ${job.id} · serial queue through the flowwright CLI`,
+      t("Live execution"),
+      t("Batch {id} · serial queue through the flowwright CLI", { id: job.id }),
       statusPill(job.status),
-      pill(`${finished}/${total} finished`, "mono"),
+      pill(t("{finished}/{total} finished", { finished, total }), "mono"),
       pill(durationText(job.duration_s), "mono"),
-      failed ? pill(`${failed} failed`, "red") : null,
-      (totals.cancelled || 0) ? pill(`${totals.cancelled} cancelled`, "purple") : null,
+      failed ? pill(t("{count} failed", { count: failed }), "red") : null,
+      (totals.cancelled || 0) ? pill(t("{count} cancelled", { count: totals.cancelled }), "purple") : null,
       stopButton
     )
   );
@@ -1748,7 +2262,7 @@ function renderLiveView(root, job, data) {
       h(
         "div",
         { class: "progress-caption" },
-        h("span", {}, `${finished} of ${total} Flows finished`),
+        h("span", {}, t("{finished} of {total} Flows finished", { finished, total })),
         h("span", { class: "mono" }, `${percent}% · ${durationText(job.duration_s)}`)
       ),
       h(
@@ -1756,7 +2270,7 @@ function renderLiveView(root, job, data) {
         {
           class: "progress-track",
           role: "progressbar",
-          "aria-label": "Batch progress",
+          "aria-label": t("Batch progress"),
           "aria-valuemin": "0",
           "aria-valuemax": String(total || 1),
           "aria-valuenow": String(finished),
@@ -1774,7 +2288,7 @@ function renderLiveView(root, job, data) {
     const progress = activeItem.progress;
     const current = progress && progress.current;
     activeCard.append(
-      h("div", { class: "label" }, "Currently running"),
+      h("div", { class: "label" }, t("Currently running")),
       h(
         "div",
         { class: "flow-line" },
@@ -1788,17 +2302,25 @@ function renderLiveView(root, job, data) {
             progress,
             (progress.active || []).filter((entry) => entry.pointer !== current.pointer)
           )
-        : h("div", { class: "detail muted" }, progress ? `Phase: ${progress.phase}…` : "Starting the Flow process…"),
+        : h(
+            "div",
+            { class: "detail muted" },
+            progress ? t("Phase: {phase}…", { phase: t(progress.phase) }) : t("Starting the Flow process…")
+          ),
       h(
         "div",
         { class: "detail muted" },
         progress
-          ? `Phase: ${progress.phase || "starting"} · ${progress.steps_finished || 0} step(s) finished · ${progress.steps_started || 0} started`
-          : "Waiting for the first progress event."
+          ? t("Phase: {phase} · {finished} step(s) finished · {started} started", {
+              phase: t(progress.phase || "starting"),
+              finished: progress.steps_finished || 0,
+              started: progress.steps_started || 0,
+            })
+          : t("Waiting for the first progress event.")
       )
     );
   } else {
-    activeCard.append(h("div", { class: "label" }, "Current Flow"), h("div", { class: "muted" }, "No Flow is active right now."));
+    activeCard.append(h("div", { class: "label" }, t("Current Flow")), h("div", { class: "muted" }, t("No Flow is active right now.")));
   }
   root.append(activeCard);
 
@@ -1810,7 +2332,7 @@ function renderLiveView(root, job, data) {
       statusPill(item.status),
       h("span", { class: "mono faint" }, durationText(item.duration_s)),
       item.run_name
-        ? h("button", { type: "button", class: "pill blue", onclick: () => showRun(item.run_name) }, "View run")
+        ? h("button", { type: "button", class: "pill blue", onclick: () => showRun(item.run_name) }, t("View run"))
         : null
     );
     const row = h(
@@ -1840,10 +2362,16 @@ function renderLiveView(root, job, data) {
       if (item.progress && item.progress.current) {
         row.append(liveStepBlock(item.progress.current, item.progress));
       } else {
-        row.append(h("div", { class: "detail muted" }, item.progress ? `Phase: ${item.progress.phase}…` : "Starting…"));
+        row.append(
+          h(
+            "div",
+            { class: "detail muted" },
+            item.progress ? t("Phase: {phase}…", { phase: t(item.progress.phase) }) : t("Starting…")
+          )
+        );
       }
     } else if (item.status === "pending") {
-      row.append(h("div", { class: "detail muted" }, "Queued — waiting for earlier Flows in the batch."));
+      row.append(h("div", { class: "detail muted" }, t("Queued — waiting for earlier Flows in the batch.")));
     }
     if (item.error) row.append(h("div", { class: "detail", style: "color: var(--red)" }, item.error));
     itemsHost.append(row);
@@ -1851,7 +2379,7 @@ function renderLiveView(root, job, data) {
   const itemsPanel = h(
     "section",
     { class: "panel" },
-    h("div", { class: "panel-head" }, h("h2", {}, "Batch items"), h("span", { class: "hint" }, `${items.length} Flow(s) · live state every 0.4s`)),
+    h("div", { class: "panel-head" }, h("h2", {}, t("Batch items")), h("span", { class: "hint" }, t("{count} Flow(s) · live state every 0.4s", { count: items.length }))),
     itemsHost
   );
   root.append(itemsPanel);
@@ -1869,13 +2397,13 @@ function renderCompletedView(root, job, data) {
   const cancelled = job.status === "cancelled";
   root.append(
     pageHead(
-      cancelled ? "Batch cancelled" : "Batch finished",
-      `Batch ${job.id} · serial queue through the flowwright CLI`,
+      t(cancelled ? "Batch cancelled" : "Batch finished"),
+      t("Batch {id} · serial queue through the flowwright CLI", { id: job.id }),
       statusPill(job.status),
-      pill(`${finished}/${total} finished`, "mono"),
+      pill(t("{finished}/{total} finished", { finished, total }), "mono"),
       pill(durationText(job.duration_s), "mono"),
-      (totals.failed || 0) ? pill(`${totals.failed} failed`, "red") : null,
-      (totals.error || 0) ? pill(`${totals.error} error`, "yellow") : null
+      (totals.failed || 0) ? pill(t("{count} failed", { count: totals.failed }), "red") : null,
+      (totals.error || 0) ? pill(t("{count} error", { count: totals.error }), "yellow") : null
     )
   );
   root.append(
@@ -1892,9 +2420,9 @@ function renderCompletedView(root, job, data) {
             renderRunnerView();
           },
         },
-        "Start another batch"
+        t("Start another batch")
       ),
-      h("button", { type: "button", class: "pill big", onclick: () => showHistory("runs") }, "Open run history")
+      h("button", { type: "button", class: "pill big", onclick: () => showHistory("runs") }, t("Open run history"))
     )
   );
   const percent = total ? Math.round((finished / total) * 100) : 0;
@@ -1908,17 +2436,23 @@ function renderCompletedView(root, job, data) {
         h(
           "div",
           { class: "progress-caption" },
-          h("span", {}, `${finished} of ${total} Flows finished${failed ? ` · ${failed} need attention` : ""}`),
+          h(
+            "span",
+            {},
+            failed
+              ? t("{finished} of {total} Flows finished · {failed} need attention", { finished, total, failed })
+              : t("{finished} of {total} Flows finished", { finished, total })
+          ),
           h("span", { class: "mono" }, `${percent}%`)
         ),
         h(
           "div",
-          { class: "progress-track", role: "progressbar", "aria-label": "Batch result", "aria-valuemin": "0", "aria-valuemax": String(total || 1), "aria-valuenow": String(finished) },
+          { class: "progress-track", role: "progressbar", "aria-label": t("Batch result"), "aria-valuemin": "0", "aria-valuemax": String(total || 1), "aria-valuenow": String(finished) },
           h("div", { class: `progress-fill${cancelled ? " failed" : failed ? " failed" : " done"}`, style: `width:${percent}%` })
         ),
         (job.approvals || []).length
-          ? h("div", { class: "muted" }, `Approved destructive Actions: ${job.approvals.join(", ")}`)
-          : h("div", { class: "muted" }, "No destructive Actions were approved for this batch.")
+          ? h("div", { class: "muted" }, t("Approved destructive Actions: {list}", { list: job.approvals.join(", ") }))
+          : h("div", { class: "muted" }, t("No destructive Actions were approved for this batch."))
       )
     )
   );
@@ -1949,7 +2483,7 @@ function renderCompletedView(root, job, data) {
         h("td", {}, statusPill(item.status)),
         h("td", { class: "num" }, item.exit_code ?? "—"),
         h("td", { class: "num" }, durationText(item.duration_s)),
-        h("td", {}, item.run_name ? h("button", { type: "button", class: "pill blue", onclick: () => showRun(item.run_name) }, "View run") : "—"),
+        h("td", {}, item.run_name ? h("button", { type: "button", class: "pill blue", onclick: () => showRun(item.run_name) }, t("View run")) : "—"),
         h("td", {}, item.error ? h("span", { class: "muted" }, item.error) : "—")
       )
     );
@@ -1957,14 +2491,14 @@ function renderCompletedView(root, job, data) {
   root.append(
     panel(
       "Results",
-      `${total} Flow(s)`,
+      t("{count} Flow(s)", { count: total }),
       h(
         "table",
         {},
         h(
           "thead",
           {},
-          h("tr", {}, h("th", {}, "#"), h("th", {}, "Flow"), h("th", {}, "Status"), h("th", {}, "Exit"), h("th", {}, "Time"), h("th", {}, "Evidence"), h("th", {}, "Detail"))
+          h("tr", {}, h("th", {}, "#"), h("th", {}, "Flow"), h("th", {}, t("Status")), h("th", {}, t("Exit")), h("th", {}, t("Time")), h("th", {}, t("Evidence")), h("th", {}, t("Detail")))
         ),
         body
       ),
@@ -2052,7 +2586,7 @@ async function startFlow(flowId) {
   const destructive = flow ? flowDestructiveActions(flow) : [];
   if (
     destructive.length > 0 &&
-    !window.confirm(`Approve destructive Actions: ${destructive.join(", ")}?`)
+    !window.confirm(t("Approve destructive Actions: {list}?", { list: destructive.join(", ") }))
   ) {
     return;
   }
@@ -2067,12 +2601,12 @@ async function startFlow(flowId) {
 async function startSelectedExecution() {
   const flows = selectedRunnerFlows().map((flow) => flow.id);
   if (flows.length === 0) {
-    toast("Select at least one runnable Flow.", "error");
+    toast(t("Select at least one runnable Flow."), "error");
     return;
   }
   const destructive = selectedDestructiveActions();
   if (destructive.length > 0 && !state.approveDestructive) {
-    toast(`Check "Approve destructive Actions" before starting: ${destructive.join(", ")}`, "error");
+    toast(t("Check \"Approve destructive Actions\" before starting: {list}", { list: destructive.join(", ") }), "error");
     return;
   }
   await submitExecution(flows, destructive.length > 0 ? destructive : []);
@@ -2087,7 +2621,7 @@ const HISTORY_TABS = [
 function historyTabs(active) {
   return h(
     "div",
-    { class: "subtabs", role: "tablist", "aria-label": "History sections" },
+    { class: "subtabs", role: "tablist", "aria-label": t("History sections") },
     HISTORY_TABS.map((tab) =>
       h(
         "button",
@@ -2098,7 +2632,7 @@ function historyTabs(active) {
           "aria-selected": tab.id === active ? "true" : "false",
           onclick: () => showHistory(tab.id),
         },
-        tab.label
+        t(tab.label)
       )
     )
   );
@@ -2109,9 +2643,10 @@ function showHistory(tab) {
   state.activeFlow = null;
   state.activeRun = null;
   state.historyTab = activeTab;
+  state.historyDetail = null;
   setNav("history");
   const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, "Loading history…"));
+  root.replaceChildren(h("div", { class: "loading" }, t("Loading history…")));
   const source =
     activeTab === "runs"
       ? api("/api/runs")
@@ -2125,18 +2660,18 @@ function showHistory(tab) {
       const root = viewRoot();
       root.replaceChildren();
       const badges = [];
-      if (activeTab === "runs") badges.push(pill(`${data.runs.length} run(s)`, "blue"));
-      if (activeTab === "matrices") badges.push(pill(`${data.matrices.length} result(s)`, "blue"));
-      if (activeTab === "suites") badges.push(pill(`${data.suites.length} result(s)`, "blue"));
+      if (activeTab === "runs") badges.push(pill(t("{count} run(s)", { count: data.runs.length }), "blue"));
+      if (activeTab === "matrices") badges.push(pill(t("{count} result(s)", { count: data.matrices.length }), "blue"));
+      if (activeTab === "suites") badges.push(pill(t("{count} result(s)", { count: data.suites.length }), "blue"));
       root.append(
         pageHead(
-          "History",
-          "Evidence runs, matrix results and suite summaries under artifact_root.",
+          t("History"),
+          t("Evidence runs, matrix results and suite summaries under artifact_root."),
           ...badges,
           h(
             "button",
             { type: "button", class: "pill blue", onclick: () => showHistory(state.historyTab) },
-            "Refresh"
+            t("Refresh")
           )
         )
       );
@@ -2150,7 +2685,9 @@ function showHistory(tab) {
         return;
       }
       const declared = (state.overview && state.overview.suites && state.overview.suites.items) || [];
-      if (declared.length) root.append(panel("Declared suites", `${declared.length} declared`, suitesTable(declared), true));
+      if (declared.length) {
+        root.append(panel("Declared suites", t("{count} declared", { count: declared.length }), suitesTable(declared), true));
+      }
       root.append(panel("Suite results", "newest first", suiteResultsTable(data.suites), true));
     })
     .catch(renderError);
@@ -2160,13 +2697,13 @@ function suitesTable(rows) {
   const body = h("tbody");
   for (const suite of rows) {
     const modifiers = Object.entries(suite.modifiers || {})
-      .map(([flowId, kind]) => `${kind}: ${flowId}`)
+      .map(([flowId, kind]) => `${t(kind)}: ${flowId}`)
       .join(", ");
     const lifecycle = [
-      (suite.setup || []).length ? `setup: ${suite.setup.join(", ")}` : "",
-      (suite.teardown || []).length ? `teardown: ${suite.teardown.join(", ")}` : "",
+      (suite.setup || []).length ? `${t("setup")}: ${suite.setup.join(", ")}` : "",
+      (suite.teardown || []).length ? `${t("teardown")}: ${suite.teardown.join(", ")}` : "",
       modifiers,
-    ].filter(Boolean).join(" · ") || "none";
+    ].filter(Boolean).join(" · ") || t("none");
     body.append(
       h(
         "tr",
@@ -2185,7 +2722,7 @@ function suitesTable(rows) {
     h(
       "thead",
       {},
-      h("tr", {}, h("th", {}, "Suite"), h("th", {}, "Tags"), h("th", {}, "Flows"), h("th", {}, "Lifecycle"), h("th", {}, "Path"))
+      h("tr", {}, h("th", {}, "Suite"), h("th", {}, t("Tags")), h("th", {}, t("Flows")), h("th", {}, t("Lifecycle")), h("th", {}, t("Path")))
     ),
     body
   );
@@ -2193,12 +2730,12 @@ function suitesTable(rows) {
 
 function statusSummary(byStatus) {
   const parts = Object.entries(byStatus || {});
-  if (!parts.length) return "no evidence yet";
-  return parts.map(([status, count]) => `${count} ${status}`).join(" · ");
+  if (!parts.length) return t("no evidence yet");
+  return parts.map(([status, count]) => `${count} ${t(status)}`).join(" · ");
 }
 
 function runsTable(rows) {
-  if (!rows || rows.length === 0) return h("div", { class: "empty" }, "No runs under artifact_root.");
+  if (!rows || rows.length === 0) return h("div", { class: "empty" }, t("No runs under artifact_root."));
   const body = h("tbody");
   for (const run of rows) {
     body.append(
@@ -2220,22 +2757,22 @@ function runsTable(rows) {
     h(
       "thead",
       {},
-      h("tr", {}, h("th", {}, "Status"), h("th", {}, "Flow"), h("th", {}, "Evidence"), h("th", {}, "Exit"), h("th", {}, "Flow hash"), h("th", {}, "Time"))
+      h("tr", {}, h("th", {}, t("Status")), h("th", {}, "Flow"), h("th", {}, t("Evidence")), h("th", {}, t("Exit")), h("th", {}, t("Flow hash")), h("th", {}, t("Time")))
     ),
     body
   );
 }
 
 function matricesTable(rows) {
-  if (!rows || rows.length === 0) return h("div", { class: "empty" }, "No matrix summaries under artifact_root.");
+  if (!rows || rows.length === 0) return h("div", { class: "empty" }, t("No matrix summaries under artifact_root."));
   const body = h("tbody");
   for (const row of rows) {
-    const shard = row.shard ? `${row.shard.index}/${row.shard.count}` : "all";
+    const shard = row.shard ? `${row.shard.index}/${row.shard.count}` : t("all");
     body.append(
       h(
         "tr",
         { class: "clickable", onclick: () => showMatrix(row.name) },
-        h("td", {}, pill(`exit ${row.exit_code ?? "—"}`, row.exit_code === 0 ? "green" : row.exit_code === 1 ? "red" : "yellow")),
+        h("td", {}, pill(t("exit {code}", { code: row.exit_code ?? "—" }), row.exit_code === 0 ? "green" : row.exit_code === 1 ? "red" : "yellow")),
         h("td", { class: "mono" }, row.name),
         h("td", { class: "mono" }, shortHash(row.matrix_id)),
         h("td", { class: "num" }, row.cell_count ?? 0),
@@ -2251,21 +2788,21 @@ function matricesTable(rows) {
     h(
       "thead",
       {},
-      h("tr", {}, h("th", {}, "Exit"), h("th", {}, "Result"), h("th", {}, "Matrix"), h("th", {}, "Cells"), h("th", {}, "Totals"), h("th", {}, "Shard"), h("th", {}, "Time"))
+      h("tr", {}, h("th", {}, t("Exit")), h("th", {}, t("Result")), h("th", {}, t("Matrix")), h("th", {}, t("Cells")), h("th", {}, t("Totals")), h("th", {}, t("Shard")), h("th", {}, t("Time")))
     ),
     body
   );
 }
 
 function suiteResultsTable(rows) {
-  if (!rows || rows.length === 0) return h("div", { class: "empty" }, "No suite results under artifact_root.");
+  if (!rows || rows.length === 0) return h("div", { class: "empty" }, t("No suite results under artifact_root."));
   const body = h("tbody");
   for (const row of rows) {
     body.append(
       h(
         "tr",
         { class: "clickable", onclick: () => showSuiteResult(row.name) },
-        h("td", {}, pill(`exit ${row.exit_code ?? "—"}`, row.exit_code === 0 ? "green" : row.exit_code === 1 ? "red" : "yellow")),
+        h("td", {}, pill(t("exit {code}", { code: row.exit_code ?? "—" }), row.exit_code === 0 ? "green" : row.exit_code === 1 ? "red" : "yellow")),
         h("td", { class: "mono" }, row.id || "—"),
         h("td", {}, row.title || "—"),
         h("td", {}, chipList(row.tags || [], "mono")),
@@ -2282,7 +2819,7 @@ function suiteResultsTable(rows) {
     h(
       "thead",
       {},
-      h("tr", {}, h("th", {}, "Exit"), h("th", {}, "Suite"), h("th", {}, "Title"), h("th", {}, "Tags"), h("th", {}, "Entries"), h("th", {}, "Totals"), h("th", {}, "Evidence"), h("th", {}, "Time"))
+      h("tr", {}, h("th", {}, t("Exit")), h("th", {}, "Suite"), h("th", {}, t("Title")), h("th", {}, t("Tags")), h("th", {}, t("Entries")), h("th", {}, t("Totals")), h("th", {}, t("Evidence")), h("th", {}, t("Time")))
     ),
     body
   );
@@ -2320,20 +2857,23 @@ function actionCard(action) {
     h(
       "div",
       { class: "action-card-meta" },
-      chipList(action.effects || [], (action.effects || []).includes("mutate") ? "danger" : ""),
+      chipList(
+        (action.effects || []).map((effect) => t(effect)),
+        (action.effects || []).includes("mutate") ? "danger" : ""
+      ),
       chipList(action.providers || [], "mono")
     ),
     h(
       "div",
       { class: "action-card-args" },
-      h("span", { class: "faint" }, "args "),
-      h("span", { class: "mono" }, args.length ? args.join(", ") : "none")
+      h("span", { class: "faint" }, t("args ")),
+      h("span", { class: "mono" }, args.length ? args.join(", ") : t("none"))
     ),
     required.size
       ? h(
           "div",
           { class: "action-card-args" },
-          h("span", { class: "faint" }, "required "),
+          h("span", { class: "faint" }, t("required ")),
           h("span", { class: "mono" }, [...required].join(", "))
         )
       : null
@@ -2367,14 +2907,14 @@ function showActions() {
   root.replaceChildren();
   root.append(
     pageHead(
-      "Actions",
-      "Grouped by Action namespace; expand a group or search to inspect arguments, effects and providers.",
-      pill(`${actions.length} registered`, "blue"),
-      pill(`version ${state.actions?.registry_version || "—"}`, "mono")
+      t("Actions"),
+      t("Grouped by Action namespace; expand a group or search to inspect arguments, effects and providers."),
+      pill(t("{count} registered", { count: actions.length }), "blue"),
+      pill(t("version {version}", { version: state.actions?.registry_version || "—" }), "mono")
     )
   );
   if (actions.length === 0) {
-    root.append(h("div", { class: "empty" }, "This workspace has no Action manifest."));
+    root.append(h("div", { class: "empty" }, t("This workspace has no Action manifest.")));
     return;
   }
 
@@ -2389,21 +2929,21 @@ function showActions() {
   const searchInput = h("input", {
     type: "search",
     id: "action-search",
-    placeholder: "Filter Actions by name, argument, effect or provider",
+    placeholder: t("Filter Actions by name, argument, effect or provider"),
     autocomplete: "off",
     spellcheck: "false",
-    "aria-label": "Filter Actions",
+    "aria-label": t("Filter Actions"),
   });
   const matchSummary = h("span", { class: "muted action-match-count" });
   const expandAll = h(
     "button",
     { type: "button", class: "pill", onclick: () => groupsHost.querySelectorAll("details").forEach((node) => { node.open = true; }) },
-    "Expand all"
+    t("Expand all")
   );
   const collapseAll = h(
     "button",
     { type: "button", class: "pill", onclick: () => groupsHost.querySelectorAll("details").forEach((node) => { node.open = false; }) },
-    "Collapse all"
+    t("Collapse all")
   );
   const groupsHost = h("div", { class: "action-groups" });
 
@@ -2421,19 +2961,21 @@ function showActions() {
       const summary = h(
         "summary",
         {},
-        h("span", { class: "action-group-name" }, prefix),
+        h("span", { class: "action-group-name" }, t(prefix)),
         h(
           "span",
           { class: "action-group-count" },
-          query ? `${matched.length} / ${groupActions.length} actions` : `${matched.length} actions`
+          query
+            ? t("{matched} / {total} actions", { matched: matched.length, total: groupActions.length })
+            : t("{count} actions", { count: matched.length })
         ),
         h(
           "span",
           { class: "action-group-meta" },
           [
-            providers.length ? `providers ${providers.join(", ")}` : null,
-            dangerCount ? `${dangerCount} guarded/destructive` : null,
-            mutated ? `${mutated} mutate` : null,
+            providers.length ? t("providers {list}", { list: providers.join(", ") }) : null,
+            dangerCount ? t("{count} guarded/destructive", { count: dangerCount }) : null,
+            mutated ? t("{count} mutate", { count: mutated }) : null,
           ]
             .filter(Boolean)
             .join(" · ")
@@ -2456,8 +2998,8 @@ function showActions() {
               h(
                 "summary",
                 {},
-                h("span", { class: "action-subgroup-name" }, segment),
-                h("span", { class: "action-group-count" }, `${segmentActions.length} actions`)
+                h("span", { class: "action-subgroup-name" }, t(segment)),
+                h("span", { class: "action-group-count" }, t("{count} actions", { count: segmentActions.length }))
               ),
               actionCards(segmentActions)
             )
@@ -2475,11 +3017,11 @@ function showActions() {
       groupsHost.append(details);
     }
     if (matches === 0) {
-      groupsHost.append(h("div", { class: "empty" }, "No Actions match this filter."));
+      groupsHost.append(h("div", { class: "empty" }, t("No Actions match this filter.")));
     }
     matchSummary.textContent = query
-      ? `${matches} of ${actions.length} Actions shown`
-      : `${orderedGroups.length} groups · ${actions.length} Actions`;
+      ? t("{matches} of {total} Actions shown", { matches, total: actions.length })
+      : t("{groups} groups · {total} Actions", { groups: orderedGroups.length, total: actions.length });
   }
 
   searchInput.addEventListener("input", renderGroups);
@@ -2499,9 +3041,10 @@ function showMatrix(name) {
   state.activeRun = null;
   state.activeFlow = null;
   state.historyTab = "matrices";
+  state.historyDetail = { kind: "matrix", name };
   setNav("history");
   const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, `Loading ${name}…`));
+  root.replaceChildren(h("div", { class: "loading" }, t("Loading {name}…", { name })));
   api(`/api/matrices/${encodeURIComponent(name)}`)
     .then((detail) => {
       const summary = detail.summary || {};
@@ -2510,13 +3053,15 @@ function showMatrix(name) {
       root.replaceChildren();
       root.append(
         pageHead(
-          "Matrix result",
+          t("Matrix result"),
           detail.name,
-          pill(`exit ${summary.exit_code ?? "—"}`, summary.exit_code === 0 ? "green" : "red"),
-          pill(`matrix ${shortHash(summary.matrix_id)}`, "mono"),
-          summary.shard ? pill(`shard ${summary.shard.index}/${summary.shard.count}`, "mono") : null,
-          h("button", { type: "button", class: "pill blue", onclick: () => showMatrix(detail.name) }, "Reload"),
-          h("button", { type: "button", class: "pill", onclick: () => showHistory("matrices") }, "Back")
+          pill(t("exit {code}", { code: summary.exit_code ?? "—" }), summary.exit_code === 0 ? "green" : "red"),
+          pill(t("matrix {hash}", { hash: shortHash(summary.matrix_id) }), "mono"),
+          summary.shard
+            ? pill(t("shard {index}/{count}", { index: summary.shard.index, count: summary.shard.count }), "mono")
+            : null,
+          h("button", { type: "button", class: "pill blue", onclick: () => showMatrix(detail.name) }, t("Reload")),
+          h("button", { type: "button", class: "pill", onclick: () => showHistory("matrices") }, t("Back"))
         )
       );
       root.append(
@@ -2524,9 +3069,13 @@ function showMatrix(name) {
           "div",
           { class: "stat-grid" },
           stat("Cells", cells.length, totalsText(summary.totals)),
-          stat("Flows", ((summary.matrix || {}).flows || []).length, ((summary.matrix || {}).flows || []).join(", ") || "none"),
-          stat("Flake rate", summary.flake_rate == null ? "—" : `${(summary.flake_rate * 100).toFixed(1)}%`, `budget ${summary.flake_budget ?? 0}`),
-          stat("Shard", summary.shard ? `${summary.shard.index}/${summary.shard.count}` : "all", null)
+          stat("Flows", ((summary.matrix || {}).flows || []).length, ((summary.matrix || {}).flows || []).join(", ") || t("none")),
+          stat(
+            "Flake rate",
+            summary.flake_rate == null ? "—" : `${(summary.flake_rate * 100).toFixed(1)}%`,
+            t("budget {count}", { count: summary.flake_budget ?? 0 })
+          ),
+          stat("Shard", summary.shard ? `${summary.shard.index}/${summary.shard.count}` : t("all"), null)
         )
       );
       const body = h("tbody");
@@ -2550,17 +3099,31 @@ function showMatrix(name) {
       root.append(
         panel(
           "Cells",
-          `${cells.length} cell(s)`,
+          t("{count} cell(s)", { count: cells.length }),
           h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, h("th", {}, "Status"), h("th", {}, "Cell"), h("th", {}, "Category"), h("th", {}, "Inputs"), h("th", {}, "Time"), h("th", {}, "Attempts"), h("th", {}, "Detail"))),
+            h(
+              "thead",
+              {},
+              h(
+                "tr",
+                {},
+                h("th", {}, t("Status")),
+                h("th", {}, t("Cell")),
+                h("th", {}, t("Category")),
+                h("th", {}, t("Inputs")),
+                h("th", {}, t("Time")),
+                h("th", {}, t("Attempts")),
+                h("th", {}, t("Detail"))
+              )
+            ),
             body
           ),
           true
         )
       );
-      const raw = h("details", { class: "raw" }, h("summary", {}, "Matrix summary JSON"));
+      const raw = h("details", { class: "raw" }, h("summary", {}, t("Matrix summary JSON")));
       raw.append(h("pre", { class: "json" }, JSON.stringify(summary, null, 2)));
       root.append(h("section", { class: "panel" }, raw));
     })
@@ -2577,9 +3140,10 @@ function showSuiteResult(name) {
   state.activeRun = null;
   state.activeFlow = null;
   state.historyTab = "suites";
+  state.historyDetail = { kind: "suite", name };
   setNav("history");
   const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, `Loading ${name}…`));
+  root.replaceChildren(h("div", { class: "loading" }, t("Loading {name}…", { name })));
   api(`/api/suite-results/${encodeURIComponent(name)}`)
     .then((detail) => {
       const summary = detail.summary || {};
@@ -2589,12 +3153,12 @@ function showSuiteResult(name) {
       root.replaceChildren();
       root.append(
         pageHead(
-          "Suite result",
+          t("Suite result"),
           detail.name,
-          pill(`exit ${summary.exit_code ?? "—"}`, summary.exit_code === 0 ? "green" : "red"),
-          suite.id ? pill(`suite ${suite.id}`, "mono") : null,
-          h("button", { type: "button", class: "pill blue", onclick: () => showSuiteResult(detail.name) }, "Reload"),
-          h("button", { type: "button", class: "pill", onclick: () => showHistory("suites") }, "Back")
+          pill(t("exit {code}", { code: summary.exit_code ?? "—" }), summary.exit_code === 0 ? "green" : "red"),
+          suite.id ? pill(t("suite {id}", { id: suite.id }), "mono") : null,
+          h("button", { type: "button", class: "pill blue", onclick: () => showSuiteResult(detail.name) }, t("Reload")),
+          h("button", { type: "button", class: "pill", onclick: () => showHistory("suites") }, t("Back"))
         )
       );
       root.append(
@@ -2602,9 +3166,17 @@ function showSuiteResult(name) {
           "div",
           { class: "stat-grid" },
           stat("Entries", entries.length, totalsText(summary.totals)),
-          stat("Flows", (summary.flows || []).length, (summary.flows || []).join(", ") || "none"),
-          stat("Setup / Teardown", `${(summary.setup || []).length} / ${(summary.teardown || []).length}`, [...(summary.setup || []), ...(summary.teardown || [])].join(", ") || "none"),
-          stat("Env keys", (summary.environment_keys || []).length, (summary.environment_keys || []).join(", ") || "none")
+          stat("Flows", (summary.flows || []).length, (summary.flows || []).join(", ") || t("none")),
+          stat(
+            "Setup / Teardown",
+            `${(summary.setup || []).length} / ${(summary.teardown || []).length}`,
+            [...(summary.setup || []), ...(summary.teardown || [])].join(", ") || t("none")
+          ),
+          stat(
+            "Env keys",
+            (summary.environment_keys || []).length,
+            (summary.environment_keys || []).join(", ") || t("none")
+          )
         )
       );
       const body = h("tbody");
@@ -2619,24 +3191,46 @@ function showSuiteResult(name) {
             h("td", { class: "mono" }, entry.error_category || "—"),
             h("td", { class: "mono" }, entry.modifier || "—"),
             h("td", { class: "num" }, durationText(entry.duration_s)),
-            h("td", {}, entry.error || entry.reason || ((entry.soft_failures || []).length ? `${entry.soft_failures.length} soft failure(s)` : ""))
+            h(
+              "td",
+              {},
+              entry.error ||
+                entry.reason ||
+                ((entry.soft_failures || []).length
+                  ? t("{count} soft failure(s)", { count: entry.soft_failures.length })
+                  : "")
+            )
           )
         );
       }
       root.append(
         panel(
           "Entries",
-          `${entries.length} entr${entries.length === 1 ? "y" : "ies"}`,
+          t("{count} entry/entries", { count: entries.length }),
           h(
             "table",
             {},
-            h("thead", {}, h("tr", {}, h("th", {}, "Status"), h("th", {}, "Role"), h("th", {}, "Flow"), h("th", {}, "Category"), h("th", {}, "Modifier"), h("th", {}, "Time"), h("th", {}, "Detail"))),
+            h(
+              "thead",
+              {},
+              h(
+                "tr",
+                {},
+                h("th", {}, t("Status")),
+                h("th", {}, t("Role")),
+                h("th", {}, "Flow"),
+                h("th", {}, t("Category")),
+                h("th", {}, t("Modifier")),
+                h("th", {}, t("Time")),
+                h("th", {}, t("Detail"))
+              )
+            ),
             body
           ),
           true
         )
       );
-      const raw = h("details", { class: "raw" }, h("summary", {}, "Suite summary JSON"));
+      const raw = h("details", { class: "raw" }, h("summary", {}, t("Suite summary JSON")));
       raw.append(h("pre", { class: "json" }, JSON.stringify(summary, null, 2)));
       root.append(h("section", { class: "panel" }, raw));
     })
@@ -2647,9 +3241,10 @@ function showRun(name) {
   state.activeRun = name;
   state.activeFlow = null;
   state.historyTab = "runs";
+  state.historyDetail = { kind: "run", name };
   setNav("history");
   const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, `Loading ${name}…`));
+  root.replaceChildren(h("div", { class: "loading" }, t("Loading {name}…", { name })));
   api(`/api/runs/${encodeURIComponent(name)}`)
     .then((detail) => renderRun(detail))
     .catch(renderError);
@@ -2660,9 +3255,10 @@ function compareControls(detail) {
   if (others.length === 0) return null;
   const flowId = detail.outcome && detail.outcome.flow_id;
   others.sort((a, b) => Number(b.flow_id === flowId) - Number(a.flow_id === flowId));
-  const select = h("select", { "aria-label": "Compare with run" });
+  const select = h("select", { "aria-label": t("Compare with run") });
   for (const run of others) {
-    const label = `${run.name} · ${run.status || "?"}${run.flow_id ? ` · ${run.flow_id}` : ""}`;
+    const statusLabel = run.status ? t(run.status) : "?";
+    const label = `${run.name} · ${statusLabel}${run.flow_id ? ` · ${run.flow_id}` : ""}`;
     select.append(h("option", { value: run.name }, label));
   }
   return panel(
@@ -2672,7 +3268,7 @@ function compareControls(detail) {
       "div",
       { class: "toolbar" },
       select,
-      h("button", { type: "button", class: "pill blue", onclick: () => showCompare(select.value, detail.name) }, "Compare")
+      h("button", { type: "button", class: "pill blue", onclick: () => showCompare(select.value, detail.name) }, t("Compare"))
     )
   );
 }
@@ -2683,7 +3279,10 @@ function renderRecording(recording) {
   const actions = document.actions || [];
   const body = h("tbody");
   actions.forEach((action, index) => {
-    const payload = action.status === "error" ? `${action.category || "error"}: ${action.error || ""}` : JSON.stringify(action.result);
+    const payload =
+      action.status === "error"
+        ? `${action.category || t("error")}: ${action.error || ""}`
+        : JSON.stringify(action.result);
     body.append(
       h(
         "tr",
@@ -2697,9 +3296,18 @@ function renderRecording(recording) {
     );
   });
   const table = actions.length
-    ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Action"), h("th", {}, "Pointer"), h("th", {}, "Status"), h("th", {}, "Result / error"))), body)
-    : h("div", { class: "empty" }, "Recording has no Actions.");
-  return panel("Recording", `${actions.length} action(s) · ${recording.source}`, table, true);
+    ? h(
+        "table",
+        {},
+        h(
+          "thead",
+          {},
+          h("tr", {}, h("th", {}, "#"), h("th", {}, t("Action")), h("th", {}, t("Pointer")), h("th", {}, t("Status")), h("th", {}, t("Result / error")))
+        ),
+        body
+      )
+    : h("div", { class: "empty" }, t("Recording has no Actions."));
+  return panel("Recording", t("{count} action(s) · {source}", { count: actions.length, source: recording.source }), table, true);
 }
 
 function renderOtel(otel, runName) {
@@ -2722,15 +3330,33 @@ function renderOtel(otel, runName) {
   const summary = h(
     "div",
     { class: "panel-body toolbar" },
-    h("a", { class: "pill blue", href: `/api/runs/${encodeURIComponent(runName)}/otel`, target: "_blank", rel: "noopener" }, "Raw OTLP/JSON"),
+    h(
+      "a",
+      { class: "pill blue", href: `/api/runs/${encodeURIComponent(runName)}/otel`, target: "_blank", rel: "noopener" },
+      t("Raw OTLP/JSON")
+    ),
     (otel.problems || []).length
-      ? h("span", { class: "pill red" }, `${otel.problems.length} validation problem(s)`)
-      : h("span", { class: "pill green" }, "valid OTLP structure")
+      ? h("span", { class: "pill red" }, t("{count} validation problem(s)", { count: otel.problems.length }))
+      : h("span", { class: "pill green" }, t("valid OTLP structure"))
   );
   const table = spans.length
-    ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Span"), h("th", {}, "Status"), h("th", {}, "Events"), h("th", {}, "Duration"))), body)
-    : h("div", { class: "empty" }, "This trace has no spans.");
-  return panel("OTel", `${otel.source} · ${otel.span_count} span(s) · ${otel.event_count} event(s)`, h("div", {}, summary, table), true);
+    ? h(
+        "table",
+        {},
+        h("thead", {}, h("tr", {}, h("th", {}, t("Span")), h("th", {}, t("Status")), h("th", {}, t("Events")), h("th", {}, t("Duration")))),
+        body
+      )
+    : h("div", { class: "empty" }, t("This trace has no spans."));
+  return panel(
+    "OTel",
+    t("{source} · {spans} span(s) · {events} event(s)", {
+      source: otel.source,
+      spans: otel.span_count,
+      events: otel.event_count,
+    }),
+    h("div", {}, summary, table),
+    true
+  );
 }
 
 function renderRun(detail) {
@@ -2765,11 +3391,11 @@ function renderRun(detail) {
       detail.name,
       subtitle,
       statusPill(status),
-      pill(`exit ${outcome.exit_code ?? "—"}`, "mono"),
+      pill(t("exit {code}", { code: outcome.exit_code ?? "—" }), "mono"),
       hasRecording ? pill("recording", "purple") : null,
-      hasOtel ? pill(`otel ${detail.otel.span_count}`, "blue") : null,
-      h("button", { type: "button", class: "pill blue", onclick: () => showRun(detail.name) }, "Reload"),
-      h("button", { type: "button", class: "pill", onclick: () => showHistory("runs") }, "Back to runs")
+      hasOtel ? pill(t("OTel {count}", { count: detail.otel.span_count }), "blue") : null,
+      h("button", { type: "button", class: "pill blue", onclick: () => showRun(detail.name) }, t("Reload")),
+      h("button", { type: "button", class: "pill", onclick: () => showHistory("runs") }, t("Back to runs"))
     )
   );
   if (outcome.error) root.append(h("div", { class: "error-box" }, outcome.error));
@@ -2778,7 +3404,11 @@ function renderRun(detail) {
       "div",
       { class: "stat-grid" },
       stat("Flow hash", shortHash(outcome.flow_hash || manifest.flow_hash), "canonical AST + referenced Flows"),
-      stat("Registry hash", shortHash(outcome.registry_hash || manifest.registry_hash), `provider ${manifest.provider || "—"}`),
+      stat(
+        "Registry hash",
+        shortHash(outcome.registry_hash || manifest.registry_hash),
+        t("provider {name}", { name: manifest.provider || "—" })
+      ),
       stat("Events", detail.trace.length, "trace.jsonl"),
       stat("Files", detail.files.length, formatBytes(detail.files.reduce((sum, file) => sum + file.size, 0)))
     )
@@ -2786,21 +3416,23 @@ function renderRun(detail) {
   const compare = compareControls(detail);
   if (compare) root.append(compare);
   const softFailures = (outcome.soft_failures || []).join(" · ");
-  const cleanup = outcome.cleanup_error ? `${outcome.cleanup_category || "error"}: ${outcome.cleanup_error}` : "—";
+  const cleanup = outcome.cleanup_error
+    ? `${outcome.cleanup_category || t("error")}: ${outcome.cleanup_error}`
+    : "—";
   const capture = outcome.failure_capture ? JSON.stringify(outcome.failure_capture) : "—";
   root.append(
     panel(
       "Outcome",
       null,
       kv([
-        ["Status", statusPill(status)],
-        ["Exit code", String(outcome.exit_code ?? "—")],
-        ["Category", outcome.error_category || "—"],
-        ["Soft failures", softFailures || "—"],
-        ["Cleanup", cleanup],
-        ["Failure capture", capture],
-        ["Close", outcome.close ? (outcome.close.clean ? "clean" : "failed") : "—"],
-        ["Close detail", outcome.close ? outcome.close.reason || outcome.close.notes || "—" : "—"],
+        [t("Status"), statusPill(status)],
+        [t("Exit code"), String(outcome.exit_code ?? "—")],
+        [t("Category"), outcome.error_category || "—"],
+        [t("Soft failures"), softFailures || "—"],
+        [t("Cleanup"), cleanup],
+        [t("Failure capture"), capture],
+        [t("Close"), outcome.close ? t(outcome.close.clean ? "clean" : "failed") : "—"],
+        [t("Close detail"), outcome.close ? outcome.close.reason || outcome.close.notes || "—" : "—"],
       ])
     )
   );
@@ -2808,9 +3440,9 @@ function renderRun(detail) {
   if (recording) root.append(recording);
   const otel = renderOtel(detail.otel, detail.name);
   if (otel) root.append(otel);
-  root.append(panel("Files", `${detail.files.length} artifact(s)`, fileGrid(detail.name, detail.files), true));
-  root.append(panel("Trace", `${detail.trace.length} event(s)`, traceTable(detail.trace), true));
-  const raw = h("details", { class: "raw" }, h("summary", {}, "Manifest and outcome JSON"));
+  root.append(panel("Files", t("{count} artifact(s)", { count: detail.files.length }), fileGrid(detail.name, detail.files), true));
+  root.append(panel("Trace", t("{count} event(s)", { count: detail.trace.length }), traceTable(detail.trace), true));
+  const raw = h("details", { class: "raw" }, h("summary", {}, t("Manifest and outcome JSON")));
   raw.append(h("pre", { class: "json" }, JSON.stringify({ manifest: detail.manifest, outcome: detail.outcome }, null, 2)));
   root.append(h("section", { class: "panel" }, raw));
 }
@@ -2824,9 +3456,10 @@ function displayValue(value) {
 function showCompare(leftName, rightName) {
   state.activeRun = rightName;
   state.activeFlow = null;
+  state.historyDetail = { kind: "compare", left: leftName, right: rightName };
   setNav("history");
   const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, "Comparing runs…"));
+  root.replaceChildren(h("div", { class: "loading" }, t("Comparing runs…")));
   api(`/api/runs/compare?left=${encodeURIComponent(leftName)}&right=${encodeURIComponent(rightName)}`)
     .then(renderCompare)
     .catch(renderError);
@@ -2839,14 +3472,14 @@ function renderCompare(data) {
   root.replaceChildren();
   root.append(
     pageHead(
-      "Run comparison",
+      t("Run comparison"),
       `${left.name} → ${right.name}`,
-      pill(data.same_flow ? "same flow" : "different flow", data.same_flow ? "green" : "yellow"),
-      pill(data.same_flow_hash ? "same flow hash" : "flow hash changed", data.same_flow_hash ? "green" : "yellow"),
-      pill(data.same_registry_hash ? "same registry" : "registry changed", data.same_registry_hash ? "green" : "yellow"),
-      h("button", { type: "button", class: "pill", onclick: () => showRun(left.name) }, "Left run"),
-      h("button", { type: "button", class: "pill", onclick: () => showRun(right.name) }, "Right run"),
-      h("button", { type: "button", class: "pill", onclick: () => showHistory("runs") }, "Back to history")
+      pill(t(data.same_flow ? "same flow" : "different flow"), data.same_flow ? "green" : "yellow"),
+      pill(t(data.same_flow_hash ? "same flow hash" : "flow hash changed"), data.same_flow_hash ? "green" : "yellow"),
+      pill(t(data.same_registry_hash ? "same registry" : "registry changed"), data.same_registry_hash ? "green" : "yellow"),
+      h("button", { type: "button", class: "pill", onclick: () => showRun(left.name) }, t("Left run")),
+      h("button", { type: "button", class: "pill", onclick: () => showRun(right.name) }, t("Right run")),
+      h("button", { type: "button", class: "pill", onclick: () => showHistory("runs") }, t("Back to history"))
     )
   );
   const cards = h(
@@ -2858,7 +3491,15 @@ function renderCompare(data) {
         { class: "compare-card" },
         h("div", { class: "title" }, h("span", {}, side.name), " ", statusPill(side.status)),
         h("div", { class: "path" }, side.flow_id || "—"),
-        h("div", { class: "muted" }, `exit ${side.exit_code ?? "—"} · ${side.event_count ?? 0} event(s) · ${side.file_count ?? 0} file(s)`)
+        h(
+          "div",
+          { class: "muted" },
+          t("exit {code} · {events} event(s) · {files} file(s)", {
+            code: side.exit_code ?? "—",
+            events: side.event_count ?? 0,
+            files: side.file_count ?? 0,
+          })
+        )
       )
     )
   );
@@ -2867,22 +3508,22 @@ function renderCompare(data) {
   const leftValues = Object.assign({}, verdict.left || {}, { flow_hash: left.flow_hash, registry_hash: left.registry_hash });
   const rightValues = Object.assign({}, verdict.right || {}, { flow_hash: right.flow_hash, registry_hash: right.registry_hash });
   const labels = {
-    status: "Status",
-    exit_code: "Exit code",
-    error_category: "Category",
-    error: "Error",
-    cleanup_error: "Cleanup error",
-    cleanup_category: "Cleanup category",
-    failure_capture: "Failure capture",
-    soft_failures: "Soft failures",
-    close: "Close",
-    flow_hash: "Flow hash",
-    registry_hash: "Registry hash",
+    status: t("Status"),
+    exit_code: t("Exit code"),
+    error_category: t("Category"),
+    error: t("Error"),
+    cleanup_error: t("Cleanup error"),
+    cleanup_category: t("Cleanup category"),
+    failure_capture: t("Failure capture"),
+    soft_failures: t("Soft failures"),
+    close: t("Close"),
+    flow_hash: t("Flow hash"),
+    registry_hash: t("Registry hash"),
   };
   const verdictBody = h("tbody");
   for (const [key, label] of Object.entries(labels)) {
-    const leftText = displayValue(leftValues[key]);
-    const rightText = displayValue(rightValues[key]);
+    const leftText = key === "status" ? t(displayValue(leftValues[key])) : displayValue(leftValues[key]);
+    const rightText = key === "status" ? t(displayValue(rightValues[key])) : displayValue(rightValues[key]);
     const changed = JSON.stringify(leftValues[key] ?? null) !== JSON.stringify(rightValues[key] ?? null);
     verdictBody.append(
       h("tr", { class: changed ? "compare-changed" : "" }, h("td", {}, label), h("td", { class: "mono" }, leftText), h("td", { class: "mono" }, rightText))
@@ -2891,8 +3532,13 @@ function renderCompare(data) {
   root.append(
     panel(
       "Verdict and identity",
-      verdict.changed ? "verdict changed" : "verdict identical",
-      h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Field"), h("th", {}, left.name), h("th", {}, right.name))), verdictBody),
+      t(verdict.changed ? "verdict changed" : "verdict identical"),
+      h(
+        "table",
+        {},
+        h("thead", {}, h("tr", {}, h("th", {}, t("Field")), h("th", {}, left.name), h("th", {}, right.name))),
+        verdictBody
+      ),
       true
     )
   );
@@ -2911,7 +3557,12 @@ function renderCompare(data) {
     );
   }
   const traceParts = [
-    h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Kind"), h("th", {}, "Left"), h("th", {}, "Right"), h("th", {}, "Delta"))), kindBody),
+    h(
+      "table",
+      {},
+      h("thead", {}, h("tr", {}, h("th", {}, t("Kind")), h("th", {}, t("Left")), h("th", {}, t("Right")), h("th", {}, t("Delta")))),
+      kindBody
+    ),
   ];
   if (trace.first_difference) {
     const diff = trace.first_difference;
@@ -2919,7 +3570,7 @@ function renderCompare(data) {
       h(
         "div",
         { class: "panel-body" },
-        h("strong", {}, `First event difference at index ${diff.index}`),
+        h("strong", {}, t("First event difference at index {index}", { index: diff.index })),
         h("pre", { class: "json" }, JSON.stringify({ left: diff.left, right: diff.right }, null, 2))
       )
     );
@@ -2927,22 +3578,30 @@ function renderCompare(data) {
   root.append(
     panel(
       "Trace",
-      trace.changed ? `${trace.left_events} → ${trace.right_events} event(s), different` : `${trace.left_events} event(s), identical`,
+      trace.changed
+        ? t("{left} → {right} event(s), different", { left: trace.left_events, right: trace.right_events })
+        : t("{left} event(s), identical", { left: trace.left_events }),
       h("div", {}, traceParts),
       true
     )
   );
   const files = data.files || {};
   const fileRows = [
-    ["Only left", files.only_left || []],
-    ["Only right", files.only_right || []],
-    ["Changed size", files.changed_paths || []],
+    [t("Only left"), files.only_left || []],
+    [t("Only right"), files.only_right || []],
+    [t("Changed size"), files.changed_paths || []],
   ];
-  root.append(panel("Artifact files", files.changed ? "file set changed" : "file set identical", kv(fileRows.map(([label, values]) => [label, chipList(values, "mono")]))));
+  root.append(
+    panel(
+      "Artifact files",
+      t(files.changed ? "file set changed" : "file set identical"),
+      kv(fileRows.map(([label, values]) => [label, chipList(values, "mono")]))
+    )
+  );
 }
 
 function fileGrid(runName, files) {
-  if (!files || files.length === 0) return h("div", { class: "empty" }, "This run wrote no files.");
+  if (!files || files.length === 0) return h("div", { class: "empty" }, t("This run wrote no files."));
   const grid = h("div", { class: "file-grid" });
   for (const file of files) {
     const url = fileUrl(runName, file.path);
@@ -2962,7 +3621,7 @@ function fileGrid(runName, files) {
 }
 
 function traceTable(events) {
-  if (!events || events.length === 0) return h("div", { class: "empty" }, "No trace events.");
+  if (!events || events.length === 0) return h("div", { class: "empty" }, t("No trace events."));
   const shown = events.slice(0, 800);
   const body = h("tbody");
   shown.forEach((event, index) => {
@@ -2983,11 +3642,20 @@ function traceTable(events) {
   const table = h(
     "table",
     {},
-    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Kind"), h("th", {}, "Pointer"), h("th", {}, "Action"), h("th", {}, "Status"), h("th", {}, "Detail"))),
+    h(
+      "thead",
+      {},
+      h("tr", {}, h("th", {}, "#"), h("th", {}, t("Kind")), h("th", {}, t("Pointer")), h("th", {}, t("Action")), h("th", {}, t("Status")), h("th", {}, t("Detail")))
+    ),
     body
   );
   if (events.length > shown.length) {
-    return h("div", {}, table, h("div", { class: "panel-body muted" }, `Showing ${shown.length} of ${events.length} events.`));
+    return h(
+      "div",
+      {},
+      table,
+      h("div", { class: "panel-body muted" }, t("Showing {shown} of {total} events.", { shown: shown.length, total: events.length }))
+    );
   }
   return table;
 }
@@ -2995,11 +3663,39 @@ function traceTable(events) {
 function renderError(error) {
   const root = viewRoot();
   root.replaceChildren();
-  root.append(pageHead("Console error", String(error && error.message ? error.message : error)));
-  root.append(h("div", { class: "error-box" }, "The console could not read this view. Check the server terminal for details."));
+  root.append(pageHead(t("Console error"), String(error && error.message ? error.message : error)));
+  root.append(
+    h("div", { class: "error-box" }, t("The console could not read this view. Check the server terminal for details."))
+  );
 }
 
 function boot() {
+  applyStaticI18n();
+  applyTheme();
+  const initialWorkspace = document.getElementById("workspace");
+  if (initialWorkspace && !state.overview) initialWorkspace.textContent = t("loading…");
+
+  const themeButton = document.getElementById("theme-toggle");
+  if (themeButton) {
+    themeButton.addEventListener("click", () => {
+      const index = THEME_CYCLE.indexOf(state.themePref);
+      state.themePref = THEME_CYCLE[(index + 1) % THEME_CYCLE.length];
+      applyTheme();
+    });
+  }
+  const langButton = document.getElementById("lang-toggle");
+  if (langButton) {
+    langButton.addEventListener("click", () => setLanguage(state.lang === "zh" ? "en" : "zh"));
+  }
+  if (window.matchMedia) {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    if (query.addEventListener) {
+      query.addEventListener("change", () => {
+        if (state.themePref === "system") applyTheme();
+      });
+    }
+  }
+
   loadAllData()
     .then(() => {
       renderWorkspace();
