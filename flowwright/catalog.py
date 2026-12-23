@@ -233,6 +233,15 @@ def _node(
     if step is not None:
         if isinstance(step.get("description"), str):
             row["description"] = step["description"]
+        assertion = step.get("assert")
+        if isinstance(assertion, Mapping) and isinstance(assertion.get("message"), str):
+            row["assert_message"] = assertion["message"]
+        args = step.get("args")
+        if isinstance(args, Mapping):
+            row["args"] = dict(args)
+        bind = step.get("bind")
+        if isinstance(bind, str):
+            row["bind"] = bind
         action = step.get("call")
         if isinstance(action, str):
             row["action"] = action

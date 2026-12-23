@@ -496,20 +496,23 @@ function renderFilterPanel(host, onRedraw) {
   const change = (key) => {
     onRedraw(key);
   };
+  const parts = [];
   const tagCounts = flowTagCounts();
-  const tagsGroup = h(
-    "div",
-    { class: "filter-group" },
-    h(
-      "div",
-      { class: "filter-label-col" },
-      h("span", { class: "filter-label" }, "Tags"),
-      h("span", { class: "filter-hint" }, state.tagFilter.size ? "all match" : "filter by tag")
-    ),
-    h("div", { class: "filter-chips" },
-      tagCounts.length === 0
-        ? h("span", { class: "faint" }, "No tags declared in this workspace.")
-        : tagCounts.map(([tag, count]) => {
+  if (tagCounts.length > 0) {
+    parts.push(
+      h(
+        "div",
+        { class: "filter-group" },
+        h(
+          "div",
+          { class: "filter-label-col" },
+          h("span", { class: "filter-label" }, "Tags"),
+          state.tagFilter.size ? h("span", { class: "filter-hint" }, "all match") : null
+        ),
+        h(
+          "div",
+          { class: "filter-chips" },
+          tagCounts.map(([tag, count]) => {
             const active = state.tagFilter.has(tag);
             return h(
               "button",
@@ -528,138 +531,120 @@ function renderFilterPanel(host, onRedraw) {
               h("span", { class: "count" }, String(count))
             );
           })
-    )
-  );
-
-  const collectionCountsValue = collectionCounts();
-  const collectionChips = [
-    h(
-      "button",
-      {
-        type: "button",
-        class: `filter-chip${state.collectionFilter === null ? " active" : ""}`,
-        "data-filter-key": "collection:all",
-        "aria-pressed": state.collectionFilter === null ? "true" : "false",
-        onclick: () => {
-          state.collectionFilter = null;
-          change("collection:all");
-        },
-      },
-      h("span", { class: "label" }, "All flows"),
-      h("span", { class: "count" }, String(state.flows.length))
-    ),
-  ];
-  for (const collection of state.collections) {
-    const active = state.collectionFilter === collection.key;
-    collectionChips.push(
-      h(
-        "button",
-        {
-          type: "button",
-          class: `filter-chip${active ? " active" : ""}`,
-          "data-filter-key": `collection:${collection.key}`,
-          "aria-pressed": active ? "true" : "false",
-          title: collection.path || collection.id,
-          onclick: () => {
-            state.collectionFilter = active ? null : collection.key;
-            change(`collection:${collection.key}`);
-          },
-        },
-        h("span", { class: "kind" }, collection.kind === "matrix" ? "matrix" : "suite"),
-        h("span", { class: "label" }, collection.id),
-        h("span", { class: "count" }, String(collectionCountsValue.map.get(collection.key) ?? 0))
+        )
       )
     );
   }
-  collectionChips.push(
-    h(
-      "button",
-      {
-        type: "button",
-        class: `filter-chip${state.collectionFilter === "unclassified" ? " active" : ""}`,
-        "data-filter-key": "collection:unclassified",
-        "aria-pressed": state.collectionFilter === "unclassified" ? "true" : "false",
-        onclick: () => {
-          state.collectionFilter = state.collectionFilter === "unclassified" ? null : "unclassified";
-          change("collection:unclassified");
-        },
+
+  const collectionCountsValue = collectionCounts();
+  if (state.collections.length > 0 || collectionCountsValue.unclassified > 0) {
+    const collectionSelect = h("select", {
+      id: "collection-filter",
+      class: "filter-select",
+      "data-filter-key": "collection",
+      "aria-label": "Filter by collection",
+      onchange: (event) => {
+        state.collectionFilter = event.target.value || null;
+        change("collection");
       },
-      h("span", { class: "label" }, "Unclassified"),
-      h("span", { class: "count" }, String(collectionCountsValue.unclassified))
-    )
-  );
-  const collectionsGroup = h(
-    "div",
-    { class: "filter-group" },
-    h("div", { class: "filter-label-col" }, h("span", { class: "filter-label" }, "Collections")),
-    h("div", { class: "filter-chips" }, collectionChips)
-  );
+    });
+    const addOption = (value, label) => {
+      const option = h("option", { value }, label);
+      if ((state.collectionFilter ?? "") === value) option.selected = true;
+      collectionSelect.append(option);
+    };
+    addOption("", `All flows (${state.flows.length})`);
+    for (const collection of state.collections) {
+      const kind = collection.kind === "matrix" ? "Matrix" : "Suite";
+      const count = collectionCountsValue.map.get(collection.key) ?? 0;
+      addOption(collection.key, `${kind} · ${collection.id} (${count})`);
+    }
+    if (collectionCountsValue.unclassified > 0) {
+      addOption("unclassified", `Unclassified (${collectionCountsValue.unclassified})`);
+    }
+    parts.push(
+      h(
+        "div",
+        { class: "filter-group" },
+        h(
+          "div",
+          { class: "filter-label-col" },
+          h("label", { class: "filter-label", for: "collection-filter" }, "Collection")
+        ),
+        collectionSelect
+      )
+    );
+  }
 
   const groupOptions = [
     ["namespace", "Namespace"],
     ["tag", "Tag"],
     ["collection", "Collection"],
   ];
-  const groupControl = h(
-    "div",
-    { class: "filter-group" },
-    h("div", { class: "filter-label-col" }, h("span", { class: "filter-label" }, "Tree grouping")),
+  parts.push(
     h(
       "div",
-      { class: "segmented", role: "group", "aria-label": "Group flows in the tree" },
-      groupOptions.map(([value, label]) =>
-        h(
-          "button",
-          {
-            type: "button",
-            class: state.groupBy === value ? "active" : "",
-            "data-filter-key": `group:${value}`,
-            "aria-pressed": state.groupBy === value ? "true" : "false",
-            onclick: () => {
-              state.groupBy = value;
-              change(`group:${value}`);
+      { class: "filter-group" },
+      h("div", { class: "filter-label-col" }, h("span", { class: "filter-label" }, "Group by")),
+      h(
+        "div",
+        { class: "segmented", role: "group", "aria-label": "Group flows in the tree" },
+        groupOptions.map(([value, label]) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: state.groupBy === value ? "active" : "",
+              "data-filter-key": `group:${value}`,
+              "aria-pressed": state.groupBy === value ? "true" : "false",
+              onclick: () => {
+                state.groupBy = value;
+                change(`group:${value}`);
+              },
             },
-          },
-          label
+            label
+          )
         )
       )
     )
   );
 
-  const options = h(
-    "div",
-    { class: "filter-options" },
+  parts.push(
     h(
-      "label",
-      { class: "check-label" },
-      h("input", {
-        type: "checkbox",
-        "data-filter-key": "option:runnable",
-        checked: state.runnableOnly,
-        onchange: (event) => {
-          state.runnableOnly = event.target.checked;
-          change("option:runnable");
-        },
-      }),
-      h("span", {}, "Runnable only")
-    ),
-    h(
-      "label",
-      { class: "check-label" },
-      h("input", {
-        type: "checkbox",
-        "data-filter-key": "option:selected",
-        checked: state.showSelectedOnly,
-        onchange: (event) => {
-          state.showSelectedOnly = event.target.checked;
-          change("option:selected");
-        },
-      }),
-      h("span", {}, "Selected only")
+      "div",
+      { class: "filter-options" },
+      h(
+        "label",
+        { class: "check-label" },
+        h("input", {
+          type: "checkbox",
+          "data-filter-key": "option:runnable",
+          checked: state.runnableOnly,
+          onchange: (event) => {
+            state.runnableOnly = event.target.checked;
+            change("option:runnable");
+          },
+        }),
+        h("span", {}, "Runnable only")
+      ),
+      h(
+        "label",
+        { class: "check-label" },
+        h("input", {
+          type: "checkbox",
+          "data-filter-key": "option:selected",
+          checked: state.showSelectedOnly,
+          onchange: (event) => {
+            state.showSelectedOnly = event.target.checked;
+            change("option:selected");
+          },
+        }),
+        h("span", {}, "Selected only")
+      )
     )
   );
 
-  host.append(tagsGroup, collectionsGroup, groupControl, options);
+  host.append(...parts);
 }
 
 function createTreeRenderer(host, options) {
@@ -697,7 +682,7 @@ function createTreeRenderer(host, options) {
         draw();
       });
       const tags = flow.tags || [];
-      const visibleTags = tags.slice(0, 3);
+      const visibleTags = tags.slice(0, 1);
       const hiddenTags = tags.length - visibleTags.length;
       const danger = flowDestructiveActions(flow);
       const meta = h("div", { class: "tree-meta" });
@@ -720,7 +705,7 @@ function createTreeRenderer(host, options) {
           {
             class: `tree-row leaf${flow.id === state.activeFlow ? " active" : ""}`,
             "data-flow-id": flow.id,
-            style: `padding-left:${8 + depth * 16}px`,
+            style: `padding-left:${2 + depth * 8}px`,
           },
           h("span", { class: "tree-spacer" }),
           h("label", { class: "tree-check", title: `Select ${flow.id}` }, checkbox),
@@ -732,6 +717,7 @@ function createTreeRenderer(host, options) {
               {
                 href: "#",
                 class: "flow-link flow-title",
+                title: flow.id,
                 onclick: (event) => {
                   event.preventDefault();
                   options.onSelectFlow(flow.id);
@@ -739,7 +725,9 @@ function createTreeRenderer(host, options) {
               },
               flow.title || flow.id
             ),
-            h("span", { class: "flow-id" }, flow.id)
+            !flow.title || flow.title === flow.id
+              ? h("span", { class: "flow-id" }, flow.id)
+              : null
           ),
           meta
         )
@@ -768,8 +756,7 @@ function createTreeRenderer(host, options) {
         draw();
       });
       const hasChildren = node.children.size > 0 || node.flows.length > 0;
-      const hasNested = node.children.size > 0;
-      const toggle = hasNested
+      const toggle = hasChildren
         ? h(
             "button",
             {
@@ -792,7 +779,7 @@ function createTreeRenderer(host, options) {
           "div",
           {
             class: `tree-row group${node.path === "root" ? " root" : ""}`,
-            style: `padding-left:${8 + depth * 16}px`,
+            style: `padding-left:${2 + depth * 8}px`,
           },
           toggle,
           h("label", { class: "tree-check", title: `Select group ${node.label}` }, checkbox),
@@ -1194,6 +1181,56 @@ function renderFlowPreview(host, detail) {
   );
 }
 
+function summarizeArgValue(value) {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    const simple = value.every((item) => ["string", "number", "boolean"].includes(typeof item));
+    if (simple && value.length <= 3) return `[${value.map(String).join(", ")}]`;
+    return `[${value.length} items]`;
+  }
+  if (value && typeof value === "object") {
+    const keys = Object.keys(value);
+    const json = JSON.stringify(value);
+    if (keys.length <= 2 && json.length <= 28) return json;
+    return `{${keys.length} keys}`;
+  }
+  if (typeof value === "string") return value.length > 24 ? `${value.slice(0, 22)}…` : value;
+  return String(value);
+}
+
+function argsSignature(args) {
+  if (!args || typeof args !== "object") return "";
+  const entries = Object.entries(args);
+  if (!entries.length) return "";
+  const parts = entries.slice(0, 3).map(([key, value]) => `${key}=${summarizeArgValue(value)}`);
+  if (entries.length > 3) parts.push(`+${entries.length - 3} more`);
+  return parts.join(", ");
+}
+
+function nodeCallText(node) {
+  if (node.id === "$") return node.flow ? `flow ${node.flow}` : "flow";
+  if (node.action) {
+    const summary = argsSignature(node.args);
+    return `${node.action}(${summary})`;
+  }
+  if (node.flow) return `${node.kind === "call_flow" ? "call_flow" : node.kind} ${node.flow}`;
+  return node.kind;
+}
+
+function nodeHeadline(node) {
+  if (node.id === "$") return "Flow start";
+  if (node.description) return node.description;
+  if (node.assert_message) return node.assert_message;
+  if (node.action) return node.action;
+  if (node.flow) return `${node.kind === "call_flow" ? "Call" : "Flow"} ${node.flow}`;
+  return node.kind;
+}
+
+function nodePointerText(node) {
+  if (node.id === "$") return "entry point";
+  return `${node.id}${node.bind ? ` · bind ${node.bind}` : ""}`;
+}
+
 function graphView(graph) {
   const nodeIds = new Set(graph.nodes.map((node) => node.id));
   const depth = new Map([["$", 0]]);
@@ -1217,10 +1254,10 @@ function graphView(graph) {
     if (!groups.has(level)) groups.set(level, []);
     groups.get(level).push(node);
   }
-  const nodeWidth = 238;
-  const nodeHeight = 44;
+  const nodeWidth = 372;
+  const nodeHeight = 60;
   const gapX = 26;
-  const gapY = 34;
+  const gapY = 24;
   const pad = 22;
   let maxCols = 1;
   let maxLevel = 0;
@@ -1303,22 +1340,30 @@ function graphView(graph) {
 
   for (const node of graph.nodes) {
     const position = positions.get(node.id);
-    const label = node.action || node.flow || (node.kind === "flow" ? "Flow root" : node.kind);
-    const subtitle =
-      node.id === "$"
-        ? "flow start"
-        : node.kind === "flow_ref"
-          ? `flow ref · ${node.flow}`
-          : node.id;
-    const title = `${node.id} · ${node.kind}${node.action ? ` · ${node.action}` : ""}${node.description ? `\n${node.description}` : ""}`;
+    const headline = nodeHeadline(node);
+    const call = nodeCallText(node);
+    const pointer = nodePointerText(node);
+    const args = argsSignature(node.args);
+    const title = [
+      node.id,
+      node.kind,
+      node.description,
+      node.assert_message,
+      node.action ? `${node.action}(${args})` : null,
+      node.flow ? `flow ${node.flow}` : null,
+      node.bind ? `bind ${node.bind}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n");
     picture.append(
       svg(
         "g",
         { class: `graph-node ${node.kind}` },
         svg("title", {}, title),
         svg("rect", { x: position.x, y: position.y, width: nodeWidth, height: nodeHeight, rx: 8 }),
-        svg("text", { class: "label", x: position.x + 11, y: position.y + 17 }, truncate(label, 28)),
-        svg("text", { class: "kind", x: position.x + 11, y: position.y + 33 }, truncate(subtitle, 32))
+        svg("text", { class: "label", x: position.x + 12, y: position.y + 18 }, truncate(headline, 56)),
+        svg("text", { class: "call", x: position.x + 12, y: position.y + 34 }, truncate(call, 56)),
+        svg("text", { class: "kind", x: position.x + 12, y: position.y + 49 }, truncate(pointer, 58))
       )
     );
   }
@@ -1333,16 +1378,20 @@ function stepList(graph) {
     const meta = h("div", { class: "step-meta" });
     if (node.danger && node.danger !== "none") meta.append(pill(node.danger, "red"));
     for (const effect of node.effects || []) meta.append(pill(effect, "mono"));
+    const args = argsSignature(node.args);
     list.append(
       h(
         "div",
         { class: "step-row" },
         h(
           "div",
-          { class: "step-main", style: `padding-left:${indent * 16}px` },
+          { class: "step-main", style: `padding-left:${indent * 12}px` },
           h("span", { class: "step-kind" }, node.kind),
           h("span", { class: "step-name" }, node.action || node.flow || node.id),
-          node.description ? h("span", { class: "step-desc" }, node.description) : null
+          node.description || node.assert_message
+            ? h("span", { class: "step-desc" }, node.description || node.assert_message)
+            : null,
+          args ? h("span", { class: "step-args" }, args) : null
         ),
         meta
       )
@@ -2239,6 +2288,76 @@ function suiteResultsTable(rows) {
   );
 }
 
+function actionNamespace(action) {
+  const name = String(action.name || "");
+  const dot = name.indexOf(".");
+  return dot > 0 ? name.slice(0, dot) : "(other)";
+}
+
+function actionSecondSegment(action) {
+  const name = String(action.name || "");
+  const parts = name.split(".");
+  return parts.length > 2 ? parts[1] : "(root)";
+}
+
+function actionArgs(action) {
+  return action.args && action.args.properties ? Object.keys(action.args.properties) : [];
+}
+
+function actionCard(action) {
+  const args = actionArgs(action);
+  const required = new Set((action.args && action.args.required) || []);
+  const dangerous = action.danger && action.danger !== "none";
+  return h(
+    "article",
+    { class: "action-card" },
+    h(
+      "div",
+      { class: "action-card-head" },
+      h("code", { class: "action-name", title: action.name }, action.name),
+      dangerous ? pill(action.danger, "red") : null
+    ),
+    h(
+      "div",
+      { class: "action-card-meta" },
+      chipList(action.effects || [], (action.effects || []).includes("mutate") ? "danger" : ""),
+      chipList(action.providers || [], "mono")
+    ),
+    h(
+      "div",
+      { class: "action-card-args" },
+      h("span", { class: "faint" }, "args "),
+      h("span", { class: "mono" }, args.length ? args.join(", ") : "none")
+    ),
+    required.size
+      ? h(
+          "div",
+          { class: "action-card-args" },
+          h("span", { class: "faint" }, "required "),
+          h("span", { class: "mono" }, [...required].join(", "))
+        )
+      : null
+  );
+}
+
+function actionCards(actions) {
+  return h("div", { class: "action-cards" }, actions.map(actionCard));
+}
+
+function actionMatches(action, query) {
+  if (!query) return true;
+  const haystack = [
+    action.name,
+    action.danger,
+    ...(action.effects || []),
+    ...(action.providers || []),
+    ...actionArgs(action),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(query);
+}
+
 function showActions() {
   state.activeFlow = null;
   state.activeRun = null;
@@ -2249,42 +2368,131 @@ function showActions() {
   root.append(
     pageHead(
       "Actions",
-      "The committed Action manifest snapshot; lint consumes the same registry surface.",
-      pill(`${actions.length} registered`, "blue")
+      "Grouped by Action namespace; expand a group or search to inspect arguments, effects and providers.",
+      pill(`${actions.length} registered`, "blue"),
+      pill(`version ${state.actions?.registry_version || "—"}`, "mono")
     )
   );
   if (actions.length === 0) {
     root.append(h("div", { class: "empty" }, "This workspace has no Action manifest."));
     return;
   }
-  const body = h("tbody");
+
+  const groups = new Map();
   for (const action of actions) {
-    const args = action.args && action.args.properties ? Object.keys(action.args.properties) : [];
-    const required = new Set((action.args && action.args.required) || []);
-    body.append(
-      h(
-        "tr",
-        {},
-        h("td", { class: "mono" }, action.name),
-        h("td", {}, chipList(action.effects || [], action.effects?.includes("mutate") ? "danger" : "")),
-        h("td", {}, action.danger && action.danger !== "none" ? pill(action.danger, "red") : h("span", { class: "faint" }, "none")),
-        h("td", {}, chipList(args, "action")),
-        h("td", { class: "muted" }, args.filter((key) => required.has(key)).join(", ") || "—"),
-        h("td", {}, chipList(action.providers || []))
-      )
-    );
+    const key = actionNamespace(action);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(action);
   }
-  const table = h(
-    "table",
-    {},
-    h(
-      "thead",
-      {},
-      h("tr", {}, h("th", {}, "Action"), h("th", {}, "Effects"), h("th", {}, "Danger"), h("th", {}, "Arguments"), h("th", {}, "Required"), h("th", {}, "Providers"))
-    ),
-    body
+  const orderedGroups = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+
+  const searchInput = h("input", {
+    type: "search",
+    id: "action-search",
+    placeholder: "Filter Actions by name, argument, effect or provider",
+    autocomplete: "off",
+    spellcheck: "false",
+    "aria-label": "Filter Actions",
+  });
+  const matchSummary = h("span", { class: "muted action-match-count" });
+  const expandAll = h(
+    "button",
+    { type: "button", class: "pill", onclick: () => groupsHost.querySelectorAll("details").forEach((node) => { node.open = true; }) },
+    "Expand all"
   );
-  root.append(panel("Registry", `version ${state.actions.registry_version || "—"}`, table, true));
+  const collapseAll = h(
+    "button",
+    { type: "button", class: "pill", onclick: () => groupsHost.querySelectorAll("details").forEach((node) => { node.open = false; }) },
+    "Collapse all"
+  );
+  const groupsHost = h("div", { class: "action-groups" });
+
+  function renderGroups() {
+    const query = searchInput.value.trim().toLowerCase();
+    groupsHost.replaceChildren();
+    let matches = 0;
+    for (const [prefix, groupActions] of orderedGroups) {
+      const matched = groupActions.filter((action) => actionMatches(action, query));
+      if (!matched.length) continue;
+      matches += matched.length;
+      const providers = [...new Set(matched.flatMap((action) => action.providers || []))].sort();
+      const dangerCount = matched.filter((action) => action.danger && action.danger !== "none").length;
+      const mutated = matched.filter((action) => (action.effects || []).includes("mutate")).length;
+      const summary = h(
+        "summary",
+        {},
+        h("span", { class: "action-group-name" }, prefix),
+        h(
+          "span",
+          { class: "action-group-count" },
+          query ? `${matched.length} / ${groupActions.length} actions` : `${matched.length} actions`
+        ),
+        h(
+          "span",
+          { class: "action-group-meta" },
+          [
+            providers.length ? `providers ${providers.join(", ")}` : null,
+            dangerCount ? `${dangerCount} guarded/destructive` : null,
+            mutated ? `${mutated} mutate` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        )
+      );
+      const children = [];
+      const second = new Map();
+      for (const action of matched) {
+        const key = actionSecondSegment(action);
+        if (!second.has(key)) second.set(key, []);
+        second.get(key).push(action);
+      }
+      const familyCount = [...second.keys()].filter((key) => key !== "(root)").length;
+      if (matched.length > 12 && familyCount >= 4) {
+        for (const [segment, segmentActions] of [...second.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+          children.push(
+            h(
+              "details",
+              { class: "action-subgroup", open: Boolean(query) || undefined },
+              h(
+                "summary",
+                {},
+                h("span", { class: "action-subgroup-name" }, segment),
+                h("span", { class: "action-group-count" }, `${segmentActions.length} actions`)
+              ),
+              actionCards(segmentActions)
+            )
+          );
+        }
+      } else {
+        children.push(actionCards(matched));
+      }
+      const details = h(
+        "details",
+        { class: "action-group", open: Boolean(query) || undefined },
+        summary,
+        ...children
+      );
+      groupsHost.append(details);
+    }
+    if (matches === 0) {
+      groupsHost.append(h("div", { class: "empty" }, "No Actions match this filter."));
+    }
+    matchSummary.textContent = query
+      ? `${matches} of ${actions.length} Actions shown`
+      : `${orderedGroups.length} groups · ${actions.length} Actions`;
+  }
+
+  searchInput.addEventListener("input", renderGroups);
+  const toolbar = h(
+    "div",
+    { class: "actions-toolbar" },
+    h("div", { class: "search-box" }, searchInput),
+    matchSummary,
+    expandAll,
+    collapseAll
+  );
+  root.append(toolbar, groupsHost);
+  renderGroups();
 }
 
 function showMatrix(name) {

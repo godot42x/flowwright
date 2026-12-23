@@ -62,6 +62,11 @@ class CatalogTests(unittest.TestCase):
                     "call": "test.read",
                     "args": {},
                     "bind": "value",
+                    "assert": {
+                        "value": "${value}",
+                        "eq": 1,
+                        "message": "read returns one",
+                    },
                 },
                 {"call_flow": "child"},
                 {"call": "test.write", "args": {}},
@@ -113,6 +118,9 @@ class CatalogTests(unittest.TestCase):
         nodes = {node["id"]: node for node in graph["nodes"]}
         self.assertEqual(nodes["/steps/0"]["kind"], "call")
         self.assertEqual(nodes["/steps/0"]["description"], "Read once before calling the child flow")
+        self.assertEqual(nodes["/steps/0"]["assert_message"], "read returns one")
+        self.assertEqual(nodes["/steps/0"]["bind"], "value")
+        self.assertEqual(nodes["/steps/0"]["args"], {})
         self.assertEqual(nodes["/steps/1"]["kind"], "call_flow")
         self.assertEqual(nodes["flow:child"]["kind"], "flow_ref")
         self.assertIn({"from": "/steps/1", "to": "flow:child", "kind": "call_flow"}, graph["edges"])

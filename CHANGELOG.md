@@ -18,6 +18,12 @@ optional `flowwright-extensions` package are released together from this reposit
   streams redacted trace events as JSONL so the console tails per-item live progress
   without importing provider modules. `catalog` graph edges now form a sequential DAG
   (`next`/`branch`/`finally`/`call_flow`) instead of root-to-every-step fan-out.
+- Console usability follow-up: compact Explore tree (collection select, empty tags
+  omitted, small indentation, dense single-line rows) with collapse on every group that
+  has children or direct Flows; graph nodes expose description/assertion-message headline,
+  action call signature with args, bind and pointer (`catalog` graph nodes carry `args`,
+  `bind`, `assert_message`); Actions view groups the registry into collapsed namespace
+  sections with search, expand/collapse all, nested families and compact cards.
 - Hosted instances: `flowwright.hosting` adds a file-backed cross-process `HostManager`
   with `HostDriver`/`HostRecord`/`HostLease`, spec fingerprint matching, lease heartbeat,
   busy-lease waiting, stale/dead host replacement, idle sweep and explicit stop. Adapter
