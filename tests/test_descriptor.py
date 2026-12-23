@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from flowwright.api import API_VERSION, check_api_compatibility
 from flowwright.descriptor import ProviderDescriptor
 from flowwright.errors import ConfigurationError
 from flowwright.lint import lint_files
@@ -52,6 +53,45 @@ class DescriptorTests(unittest.TestCase):
         self.assertTrue(descriptor.validate_options({"timeout_s": 0}))
         self.assertIsNone(descriptor.check_requirement("demo"))
         self.assertIsNotNone(descriptor.check_requirement("gpu"))
+
+    def test_api_compatibility_declarations_accept_ranges_reject_mismatch_and_allow_absence(self):
+        self.assertIsNone(check_api_compatibility(None, None))
+        self.assertIsNone(check_api_compatibility(API_VERSION, None))
+        self.assertIsNone(check_api_compatibility(None, "1"))
+        self.assertIsNone(check_api_compatibility(API_VERSION, "1"))
+        self.assertIsNone(check_api_compatibility("2", "1", current="2"))
+        self.assertIn("requires Flowwright API", check_api_compatibility("99", None))
+        self.assertIn("requires Flowwright API", check_api_compatibility(None, "99"))
+        self.assertIn("supports Flowwright API", check_api_compatibility("1", None))
+        self.assertIn("supports Flowwright API", check_api_compatibility("1", "1"))
+        self.assertIn("exceeds", check_api_compatibility("2", "3"))
+        self.assertIn("dotted integer", check_api_compatibility("next", None))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "demo.provider.json"
+            write_json(path, descriptor_document(api_version=API_VERSION))
+            descriptor = ProviderDescriptor.load(path)
+            self.assertEqual(descriptor.api_version, API_VERSION)
+            self.assertIsNone(descriptor.min_api_version)
+            write_json(path, descriptor_document(api_version=str(int(API_VERSION) + 1)))
+            with self.assertRaises(ConfigurationError) as future:
+                ProviderDescriptor.load(path)
+            self.assertIn("requires Flowwright API", str(future.exception))
+            write_json(path, descriptor_document(min_api_version="99"))
+            with self.assertRaises(ConfigurationError) as minimum:
+                ProviderDescriptor.load(path)
+            self.assertIn("requires Flowwright API >= 99", str(minimum.exception))
+            write_json(path, descriptor_document(api_version=API_VERSION, min_api_version="1"))
+            ranged = ProviderDescriptor.load(path)
+            self.assertEqual(ranged.api_version, API_VERSION)
+            self.assertEqual(ranged.min_api_version, "1")
+            write_json(path, descriptor_document(api_version="1", min_api_version="1"))
+            with self.assertRaises(ConfigurationError) as old:
+                ProviderDescriptor.load(path)
+            self.assertIn("supports Flowwright API", str(old.exception))
+            write_json(path, descriptor_document(api_version="bad"))
+            with self.assertRaises(ConfigurationError):
+                ProviderDescriptor.load(path)
 
     def test_descriptor_rejects_bad_documents_and_wrong_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -168,6 +208,7 @@ class ContractTests(unittest.TestCase):
             self.assertIn("actions.py", names)
             descriptor = ProviderDescriptor.load(root / "demo-adapter.provider.json")
             self.assertEqual(descriptor.id, "demo-adapter")
+            self.assertEqual(descriptor.api_version, API_VERSION)
             fragment = json.loads((root / "workspace.fragment.json").read_text(encoding="utf-8"))
             self.assertEqual(fragment["providers"][0]["descriptor"], "demo-adapter.provider.json")
             compile((root / "provider.py").read_text(encoding="utf-8"), "provider.py", "exec")

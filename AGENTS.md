@@ -59,6 +59,10 @@ named-context files under `contexts/<name>/`).
   lint or snapshot `--check`, regenerate the snapshot from the registry rather than
   editing `actions.json` by hand. Keep Action `args`/`result` schemas identical to runtime
   behavior.
+- **Adapters declare API compatibility.** Provider descriptors and extension manifests
+  accept optional `api_version`/`min_api_version`; omission stays accepted for older
+  adapters. Loading rejects incompatible declarations with `ConfigurationError`; update
+  the declaration when relying on a changed public API rather than bypassing the check.
 - **Don't bypass configuration errors.** A missing `run.provider` is an error unless a suite
   `defaults.provider` supplies it. Unknown contexts, provider-incompatible Actions,
   invalid targets and required capability mismatches are lint/runtime errors; fix the

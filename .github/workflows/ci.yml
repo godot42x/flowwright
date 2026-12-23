@@ -44,6 +44,8 @@ jobs:
         run: python -m pip wheel ./extensions --no-deps -w dist
       - name: Check extension wheel
         run: python extensions/scripts/check_wheel.py dist
+      - name: External wheel-only project gate
+        run: python scripts/check_external_project.py dist
 
   playwright:
     runs-on: ubuntu-latest

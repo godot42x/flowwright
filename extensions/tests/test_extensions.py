@@ -28,7 +28,7 @@ def write_json(path: Path, document) -> None:
 
 
 def workspace_file(root: Path, **extra) -> Path:
-    (root / "flows").mkdir(exist_ok=True)
+    (root / "flows").mkdir(parents=True, exist_ok=True)
     document = {
         "schema": "flowwright.workspace/v1",
         "roots": ["flows"],
@@ -243,6 +243,57 @@ class ExtensionWorkspaceTests(unittest.TestCase):
                     )
                 )
             self.assertIn("duplicate provider id", str(provider_error.exception))
+
+    def test_extension_manifest_api_version_declarations_are_checked(self):
+        from flowwright.api import API_VERSION
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            good = root / "good"
+            write_json(good / "good.extension.json", {
+                "schema": "flowwright.extension/v1",
+                "id": "good",
+                "api_version": API_VERSION,
+                "min_api_version": "1",
+            })
+            loaded = load_workspace(workspace_file(root / "good-ws", extensions={
+                "paths": [str(good)],
+            }))
+            self.assertEqual(len(loaded.extension_files), 1)
+            legacy = root / "legacy"
+            write_json(legacy / "legacy.extension.json", {
+                "schema": "flowwright.extension/v1",
+                "id": "legacy",
+            })
+            self.assertEqual(
+                len(load_workspace(workspace_file(root / "legacy-ws", extensions={
+                    "paths": [str(legacy)],
+                })).extension_files),
+                1,
+            )
+            future = root / "future"
+            write_json(future / "future.extension.json", {
+                "schema": "flowwright.extension/v1",
+                "id": "future",
+                "api_version": str(int(API_VERSION) + 1),
+            })
+            with self.assertRaises(ConfigurationError) as rejected:
+                load_workspace(workspace_file(root / "future-ws", extensions={
+                    "paths": [str(future)],
+                }))
+            self.assertIn("extension 'future'", str(rejected.exception))
+            self.assertIn("requires Flowwright API", str(rejected.exception))
+            minimum = root / "minimum"
+            write_json(minimum / "minimum.extension.json", {
+                "schema": "flowwright.extension/v1",
+                "id": "minimum",
+                "min_api_version": "99",
+            })
+            with self.assertRaises(ConfigurationError) as too_new:
+                load_workspace(workspace_file(root / "minimum-ws", extensions={
+                    "paths": [str(minimum)],
+                }))
+            self.assertIn("requires Flowwright API >= 99", str(too_new.exception))
 
     def test_extension_manifests_and_schemas_stay_current(self):
         with tempfile.TemporaryDirectory() as temporary:

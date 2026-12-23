@@ -104,9 +104,11 @@ named by the workspace; the file is committed and a drift check keeps it current
 declared requirement vocabulary, and suite paths/globs feed catalog/console suite views.
 A provider entry may also reference a `descriptor` (`flowwright.provider/v1`, JSON Schema
 in `schemas/provider.schema.json`): a static JSON document with `id`, `capabilities`, the
-JSON Schema for `run.target`, and optional JSON Schema for factory `options`. Workspace
-loading validates the descriptor, that its `id` matches the entry, and that entry options
-match its schema; descriptor capabilities are merged with entry capabilities. Lint
+JSON Schema for `run.target`, optional JSON Schema for factory `options`, and optional
+`api_version`/`min_api_version` compatibility declarations (see Adapter API contract).
+Workspace loading validates the descriptor, that its `id` matches the entry, that entry
+options match its schema and that the API declaration accepts this build; descriptor
+capabilities are merged with entry capabilities. Lint
 reports `FLOW-038` when a Flow's `run.target` violates the declared provider target schema,
 and runtime validates the same target (an `environment` error before provider lifecycle).
 The contrib process descriptor ships inside the package at
@@ -898,15 +900,27 @@ implements this subset.
 
 ## Adapter API contract
 
-`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"3"`) versions the
+`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"4"`) versions the
 stable Python surface for project adapters, external extension packages and embedded
 project runners. `flowwright.PUBLIC_MODULES` and `flowwright.PUBLIC_SYMBOLS` are the
 machine-readable contract; `tests/test_public_api.py` freezes them and proves every
 declared symbol imports. Changes to this surface update the API version and contract
 test; modules outside the list are implementation details.
 
+Adapters can declare compatibility in provider descriptors and extension manifests with
+optional dotted-integer `api_version` (the target/upper API version) and
+`min_api_version` (the oldest supported API version): omission keeps older adapters
+working; `api_version` alone requires that exact API version; `min_api_version` alone
+accepts every newer API version; both declare an inclusive `[min_api_version,
+api_version]` range. Workspace loading rejects an incompatible descriptor or extension
+with a `ConfigurationError` naming the file, adapter id and required/current version;
+`flowwright.api.check_api_compatibility(api_version, min_api_version)` exposes the same
+check for adapter tests. A Flowwright API version bump should accompany any public module
+or symbol change; the bundled browser/CUA extension manifests declare the current API.
+
 | Group | Public modules and key symbols |
 |---|---|
+| API compatibility | `flowwright.api.check_api_compatibility`, `flowwright.API_VERSION` |
 | Execution entries | `flowwright.matrix.execute_matrix` (legacy matrix compatibility input; `flowwright.cli.execute_matrix` is the alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `SuiteCase`, `load_suite`, `resolve_suite`, `expand`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
 | Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
@@ -989,7 +1003,7 @@ rejects raw `start_new_session`, `creationflags`, `os.killpg`,
 the extensions package; `scripts/check_boundary.py` limits core imports to the standard
 library, PyYAML and `flowwright` itself. Both gates ship mutation `--self-test`s.
 
-Verified on darwin/arm64: 369 core tests and 54 extension tests (two optional live tests
+Verified on darwin/arm64: 371 core tests and 57 extension tests (two optional live tests
 skipped without Playwright or `cua-driver`; the live read-only check-permissions/
 list-apps/list-windows/screen-size smoke ran against local cua-driver 0.21.0 using a
 private daemon socket, and left no daemon running) run in roughly 11s and 5s respectively;
@@ -1006,7 +1020,11 @@ This repository is the standalone `flowwright` core package plus the separate
 statically in `pyproject.toml` and checked against `flowwright/__init__.py` by the
 packaging tests; wheels include the schemas, console assets and the contrib process
 descriptor as package data, and the `flowwright` console script dispatches to
-`flowwright.cli:main`. `python -m flowwright` is equivalent. The supported interpreter
+`flowwright.cli:main`. `scripts/check_external_project.py dist` is the wheel-only
+integration gate: it installs both built wheels into a clean temporary venv (without
+source-tree imports), creates a fresh external project from `adapter-template`, and runs
+lint → snapshot check → run → suite → report; `scripts/check_release.py --dist dist` runs
+both wheel checks plus that gate, and CI invokes it after building wheels. `python -m flowwright` is equivalent. The supported interpreter
 range is Python 3.12–3.13; the only runtime dependency is PyYAML. Release history and the
 0.1.0 verification summary live in [CHANGELOG.md](CHANGELOG.md).
 

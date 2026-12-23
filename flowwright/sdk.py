@@ -15,6 +15,7 @@ from typing import Any
 
 from .descriptor import ProviderDescriptor, SCHEMA as PROVIDER_SCHEMA
 from .errors import ConfigurationError, UsageError
+from .api import API_VERSION
 from .fmt import serialize_document
 
 _ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
@@ -72,6 +73,14 @@ class ProviderConformanceMixin:
         with self.assertRaises(ConfigurationError):
             ProviderDescriptor.load(self.provider_descriptor_path, expected_id="not-" + descriptor.id)
 
+    def test_descriptor_api_declaration_is_compatible(self):
+        from flowwright.api import check_api_compatibility
+
+        descriptor = self._descriptor()
+        self.assertIsNone(
+            check_api_compatibility(descriptor.api_version, descriptor.min_api_version)
+        )
+
 
 def _template_files(adapter_id: str) -> dict[str, str]:
     if not _ID_PATTERN.fullmatch(adapter_id):
@@ -85,6 +94,7 @@ def _template_files(adapter_id: str) -> dict[str, str]:
         "id": adapter_id,
         "title": f"{adapter_id} adapter",
         "description": "Generated Flowwright adapter template; describe this provider and edit the target schema.",
+        "api_version": API_VERSION,
         "capabilities": [token],
         "target": {
             "type": "object",
@@ -173,7 +183,9 @@ and merge `workspace.fragment.json` into the project's existing workspace.
 ## Files
 
 - `{adapter_id}.provider.json` — provider descriptor (`flowwright.provider/v1`): target
-  schema, capabilities and factory options.
+  schema, capabilities, factory options and `api_version` compatibility declaration
+  (add `min_api_version` when supporting an older API range; omit both only for legacy
+  adapters that do not depend on a specific Flowwright API version).
 - `provider.py` — `BaseProvider` lifecycle hooks (`setup`/`open`/`close`).
 - `actions.py` — project `ActionRegistry`; keep args/result schemas aligned with lint.
 - `actions.json` — committed Action manifest snapshot for the generated `{action_name}`

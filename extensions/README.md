@@ -47,6 +47,12 @@ A workspace opts in with `extensions`:
 }
 ```
 
+Extension manifests accept optional `api_version` and `min_api_version` dotted-integer
+declarations (`flowwright.api.check_api_compatibility` semantics); omission stays
+backward compatible, while workspace loading rejects a manifest whose declared range does
+not include the core build. The bundled browser and cua manifests declare the current API
+version.
+
 Rule resolution:
 
 - Omitting `extensions` collects no extensions.

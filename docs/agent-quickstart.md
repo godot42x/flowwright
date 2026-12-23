@@ -78,6 +78,9 @@ file's directory:
 - `descriptor` is `flowwright.provider/v1` (JSON Schema file described by
   `provider.schema.json`): declare `id`, `capabilities`, `target` schema and optional
   `options` schema. The provider `capabilities` set must cover descriptor capabilities.
+  Declare `api_version` (and `min_api_version` for a supported range) so workspace loading
+  rejects adapters incompatible with the installed core API; omitting both is accepted for
+  older adapters. Extension manifests accept the same optional fields.
 - Implement `BaseProvider` lifecycle hooks (`setup`, `open`, `close`; optionally
   `build`, `abort`, `capture_failure`, `check_requirement`). Return `CloseOutcome(True)`
   for a clean close; report cleanup failures through the supported outcome fields.

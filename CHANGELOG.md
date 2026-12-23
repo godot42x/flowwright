@@ -7,6 +7,14 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Adapter API compatibility declarations and wheel-only integration gate: provider
+  descriptors and extension manifests accept optional `api_version`/`min_api_version`
+  ranged declarations, validation rejects incompatible adapters with file/id/version
+  context while undeclared adapters remain accepted; `check_api_compatibility` is exported
+  and `API_VERSION` is `"4"`. `scripts/check_external_project.py` installs core and
+  extension wheels into a clean temporary venv, verifies imports come from site-packages,
+  generates an external project with `adapter-template` and runs lint → snapshot check →
+  run → suite → report; wired into `scripts/check_release.py --dist` and CI.
 - Agent onboarding and adapter starter: root `AGENTS.md` plus
   `docs/agent-quickstart.md` cover install, workspace, provider/Action registration,
   Flows and lint, snapshot, run/evidence/replay, suites and reports, multi-context Flows

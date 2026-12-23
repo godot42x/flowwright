@@ -10,7 +10,72 @@ from __future__ import annotations
 
 from typing import Final
 
-API_VERSION: Final = "3"
+API_VERSION: Final = "4"
+
+_VERSION_PATTERN = __import__("re").compile(r"^[0-9]+(?:\.[0-9]+)*$")
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in value.split("."))
+
+
+def check_api_compatibility(
+    api_version: str | None = None,
+    min_api_version: str | None = None,
+    *,
+    current: str = API_VERSION,
+) -> str | None:
+    """Return a readable reason when an adapter's API declaration rejects `current`.
+
+    Declarations are optional for backward compatibility. `api_version` is the target
+    (upper) API version; `min_api_version` is the oldest API version still supported.
+    With only `api_version`, the adapter targets that exact API version. With only
+    `min_api_version`, every newer API version is accepted.
+    """
+    if api_version is None and min_api_version is None:
+        return None
+    for field, value in (
+        ("api_version", api_version),
+        ("min_api_version", min_api_version),
+    ):
+        if value is not None and (
+            not isinstance(value, str) or not _VERSION_PATTERN.fullmatch(value)
+        ):
+            return f"{field} must be a dotted integer version, got {value!r}"
+    parsed = _version_tuple(current)
+    low_declared = min_api_version if min_api_version is not None else api_version
+    low = _version_tuple(low_declared) if low_declared is not None else None
+    high = _version_tuple(api_version) if api_version is not None else None
+    if low is not None and high is not None and low > high:
+        return (
+            f"min_api_version {min_api_version!r} exceeds api_version {api_version!r}"
+        )
+    if low is not None and parsed < low:
+        if min_api_version is not None and api_version is not None:
+            return (
+                f"requires Flowwright API between {min_api_version} and {api_version}, "
+                f"but this build provides {current}"
+            )
+        if api_version is not None:
+            return (
+                f"requires Flowwright API {api_version}, "
+                f"but this build provides {current}"
+            )
+        return (
+            f"requires Flowwright API >= {min_api_version}, "
+            f"but this build provides {current}"
+        )
+    if high is not None and parsed > high:
+        if min_api_version is not None:
+            return (
+                f"supports Flowwright API between {min_api_version} and {api_version}, "
+                f"but this build provides {current}"
+            )
+        return (
+            f"supports Flowwright API <= {api_version}, "
+            f"but this build provides {current}"
+        )
+    return None
 
 PUBLIC_MODULES: Final = (
     "flowwright",
@@ -43,7 +108,9 @@ PUBLIC_MODULES: Final = (
 PUBLIC_SYMBOLS: Final = {
     "flowwright": ("__version__", "API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS"),
     "flowwright.actions": ("ActionContext", "ActionRegistry", "ActionSpec", "ActionCallable"),
-    "flowwright.api": ("API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS"),
+    "flowwright.api": (
+        "API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS", "check_api_compatibility",
+    ),
     "flowwright.artifacts": ("EvidencePolicy", "truncate_text"),
     "flowwright.cli": ("main", "execute_matrix", "execute_suite"),
     "flowwright.coverage": ("CoveragePolicy", "CoverageWaiver"),
@@ -108,4 +175,4 @@ PUBLIC_SYMBOLS: Final = {
     ),
 }
 
-__all__ = ["API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS"]
+__all__ = ["API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS", "check_api_compatibility"]

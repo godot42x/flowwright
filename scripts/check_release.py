@@ -54,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         dist = Path(args.dist).resolve()
         _run([python, "scripts/check_wheel.py", str(dist)], cwd=ROOT)
         _run([python, "extensions/scripts/check_wheel.py", str(dist)], cwd=ROOT)
+        _run([python, "scripts/check_external_project.py", str(dist)], cwd=ROOT)
     else:
         print("release-check: source gates and tests passed; pass --dist DIR to verify wheels")
     print("release-check: passed")

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import schema
+from .api import check_api_compatibility
 from .errors import ConfigurationError, InputError
 
 SCHEMA = "flowwright.provider/v1"
@@ -31,6 +32,16 @@ class ProviderDescriptor:
     @property
     def title(self) -> str | None:
         value = self.document.get("title")
+        return value if isinstance(value, str) else None
+
+    @property
+    def api_version(self) -> str | None:
+        value = self.document.get("api_version")
+        return value if isinstance(value, str) else None
+
+    @property
+    def min_api_version(self) -> str | None:
+        value = self.document.get("min_api_version")
         return value if isinstance(value, str) else None
 
     @classmethod
@@ -60,6 +71,13 @@ class ProviderDescriptor:
             raise ConfigurationError(
                 f"{path}: provider descriptor id {descriptor_id!r} does not match "
                 f"workspace provider {expected_id!r}"
+            )
+        problem = check_api_compatibility(
+            document.get("api_version"), document.get("min_api_version")
+        )
+        if problem:
+            raise ConfigurationError(
+                f"{path}: provider descriptor {descriptor_id!r} {problem}"
             )
         capabilities = tuple(document.get("capabilities", []))
         target = document.get("target") or {"type": "object"}

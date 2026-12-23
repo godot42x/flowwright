@@ -20,6 +20,7 @@ from .actions import ActionRegistry
 from .artifacts import EvidencePolicy
 from .coverage import CoveragePolicy
 from .descriptor import ProviderDescriptor
+from .api import check_api_compatibility
 from .errors import ConfigurationError, InputError
 from .provider import Provider
 from .redaction import Redactor
@@ -223,6 +224,13 @@ def _collect_extension_entries(
         if extension_id in extension_ids:
             raise ConfigurationError(
                 f"{extension_path}: duplicate extension id {extension_id!r}"
+            )
+        problem = check_api_compatibility(
+            extension.get("api_version"), extension.get("min_api_version")
+        )
+        if problem:
+            raise ConfigurationError(
+                f"{extension_path}: extension {extension_id!r} {problem}"
             )
         extension_ids.add(extension_id)
         manifest_base = extension_path.parent.resolve()
