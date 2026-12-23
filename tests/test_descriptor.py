@@ -174,6 +174,68 @@ class ContractTests(unittest.TestCase):
             compile((root / "actions.py").read_text(encoding="utf-8"), "actions.py", "exec")
             compile((root / "test_conformance.py").read_text(encoding="utf-8"), "test_conformance.py", "exec")
 
+    def test_adapter_template_starter_runs_lint_snapshot_run_suite_report(self):
+        import sys
+
+        from .test_cli import invoke
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "demo-adapter"
+            write_adapter_template(root, "demo-adapter")
+            readme = (root / "README.md").read_text(encoding="utf-8")
+            for term in (
+                "HostManager",
+                "HostDriver",
+                "HostDiscovery",
+                "HostConflictError",
+                "external",
+                "owned",
+                "detach",
+            ):
+                self.assertIn(term, readme)
+            workspace = str(root / "workspace.json")
+            flow = str(root / "flows" / "demo_adapter.smoke.flow.json")
+            suite = str(root / "suites" / "smoke.suite.json")
+            try:
+                code, _out, err = invoke([
+                    "lint", str(root / "flows"), "--workspace", workspace,
+                ])
+                self.assertEqual(code, 0, err)
+                code, _out, err = invoke([
+                    "snapshot", "--workspace", workspace,
+                    "--out", str(root / "actions.json"), "--check",
+                ])
+                self.assertEqual(code, 0, err)
+                code, out, err = invoke([
+                    "run", flow, "--workspace", workspace,
+                    "--input", "value=hello", "--artifacts", str(root / "run-artifacts"),
+                ])
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["status"], "passed")
+                code, out, err = invoke([
+                    "suite", suite, "--workspace", workspace,
+                    "--artifacts", str(root / "suite-artifacts"),
+                    "--report-dir", str(root / "reports"),
+                ])
+                self.assertEqual(code, 0, err)
+                summary = json.loads(out)
+                self.assertEqual(summary["totals"]["passed"], 2)
+                self.assertEqual(
+                    [entry["axis_values"] for entry in summary["entries"]],
+                    [{"value": "hello"}, {"value": "world"}],
+                )
+                self.assertTrue((root / "reports" / "junit.xml").is_file())
+                summary_path = next((root / "suite-artifacts").glob("*/summary.json"))
+                code, _out, err = invoke([
+                    "report", str(summary_path),
+                    "--report-dir", str(root / "report-check"),
+                ])
+                self.assertEqual(code, 0, err)
+                self.assertTrue((root / "report-check" / "summary.html").is_file())
+            finally:
+                for name in ("actions", "provider"):
+                    sys.modules.pop(name, None)
+
 
 if __name__ == "__main__":
     unittest.main()

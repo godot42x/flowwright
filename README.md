@@ -7,6 +7,10 @@ project capabilities registered as Actions through a manifest snapshot do not ca
 source format wrote the Flow; the core does not know the engine, images, logs, UI or
 project paths.
 
+Agent start here: [AGENTS.md](AGENTS.md) gives the shortest path and invariants;
+[docs/agent-quickstart.md](docs/agent-quickstart.md) gives task recipes for workspace,
+provider/Action, Flow, suite, failure evidence, multi-context and host-conflict work.
+
 The `flowwright` console script (also available as `python -m flowwright`) exposes
 `fmt`/`lint`/`hook-step-descriptions`/`actions`/`snapshot`, `catalog`/`coverage`/`graph`,
 `run`, `replay`, `matrix`, `suite`, `report`, `adapter-template`, `otel-check`, and
@@ -112,8 +116,12 @@ installed path.
 Adapter SDK helpers live in `flowwright.sdk`: `check_provider_contract` checks a provider
 against its descriptor (required lifecycle methods, capabilities, sample target),
 `ProviderConformanceMixin` supplies reusable unittest cases for adapter test suites, and
-`flowwright adapter-template DIR --id ID` writes a descriptor, provider, Action registry,
-workspace fragment and conformance test starter. Project adapters should run the mixin in
+`flowwright adapter-template DIR --id ID` writes a runnable starter: descriptor, provider,
+Action registry, committed `actions.json`, standalone `workspace.json` plus
+`workspace.fragment.json`, minimal Flow, smoke suite with an input axis, conformance test
+and README. The starter README documents the install → lint → snapshot → run → suite →
+report path and the host ownership/external attach/single-instance conflict conventions
+(without engine- or debugger-specific cases). Project adapters should run the mixin in
 their own tests.
 
 `redaction` and `evidence` are optional evidence policies: omission keeps the built-in
@@ -913,6 +921,8 @@ the same function object.
 ## Layout
 
 ```text
+AGENTS.md         concise agent invariants, commands and traps
+docs/             agent-quickstart.md task recipes and setup guidance
 flowwright/
   cli.py          fmt / lint / hook-step-descriptions / actions / snapshot / catalog /
                   coverage / graph / run / replay / matrix / suite / report /
@@ -979,7 +989,7 @@ rejects raw `start_new_session`, `creationflags`, `os.killpg`,
 the extensions package; `scripts/check_boundary.py` limits core imports to the standard
 library, PyYAML and `flowwright` itself. Both gates ship mutation `--self-test`s.
 
-Verified on darwin/arm64: 367 core tests and 54 extension tests (two optional live tests
+Verified on darwin/arm64: 369 core tests and 54 extension tests (two optional live tests
 skipped without Playwright or `cua-driver`; the live read-only check-permissions/
 list-apps/list-windows/screen-size smoke ran against local cua-driver 0.21.0 using a
 private daemon socket, and left no daemon running) run in roughly 11s and 5s respectively;

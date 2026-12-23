@@ -1,0 +1,102 @@
+# Flowwright Agent Guide
+
+Flowwright is a Python 3.12/3.13 E2E runner and static validator. A Flow is the only case
+unit; providers and Actions are project code loaded through workspace manifests, while
+static tools and the console never import project code. A suite/test plan selects runnable
+Flows, optionally expands input axes, and owns defaults, lifecycle, modifiers and reports.
+
+## Shortest path
+
+1. Install Flowwright (`python -m pip install flowwright`, or the wheel/editable source
+   checkout). Project entry points are `flowwright ...` and `python -m flowwright ...`.
+2. Start a workspace with `flowwright adapter-template adapter --id my-adapter`, or create
+   a `flowwright.workspace.json` listing `roots`, `providers`, `actions`, `suites` and
+   `artifact_root`.
+3. Register capabilities in an `ActionRegistry` (`args`/`result` schemas, effects,
+   danger, providers), then write `actions.json` with
+   `flowwright snapshot --workspace flowwright.workspace.json --out actions.json`.
+4. Write Flows and run `flowwright lint <flows> --workspace flowwright.workspace.json`,
+   then `flowwright run <flow> --workspace ... --artifacts artifacts`.
+5. Put Flows in a `flowwright.suite/v1` document with `axes` when needed, run
+   `flowwright suite plan.suite.json --workspace ... --artifacts artifacts --report-dir reports`,
+   and render CI output with `flowwright report ...` or `--annotations github`.
+6. When a provider drives a long-lived single-instance resource, coordinate ownership
+   through `flowwright.hosting` (`HostManager`/`HostDriver`; see below).
+
+## Key commands
+
+```sh
+flowwright adapter-template adapter --id my-adapter
+flowwright snapshot --workspace flowwright.workspace.json --out actions.json
+flowwright snapshot --workspace flowwright.workspace.json --out actions.json --check
+flowwright lint flows --workspace flowwright.workspace.json
+flowwright catalog --workspace flowwright.workspace.json
+flowwright run flows/smoke.flow.json --workspace flowwright.workspace.json --artifacts artifacts
+flowwright suite suites/smoke.suite.json --workspace flowwright.workspace.json \
+  --artifacts artifacts --report-dir artifacts/reports
+flowwright report artifacts/suite-*/summary.json --report-dir artifacts/report-check
+flowwright replay artifacts/run-*/recording.json --workspace flowwright.workspace.json --artifacts artifacts-replay
+flowwright console --workspace flowwright.workspace.json --port 8765
+```
+
+Commands print JSON (or requested reports) to stdout; exit codes are `0` pass, `1`
+assertion/finding, `2` usage/configuration/IO/infrastructure failure. Evidence lives under
+the run/suite directory (`outcome.json`, `manifest.json`, `trace.jsonl`, captures/logs,
+named-context files under `contexts/<name>/`).
+
+## Invariants and traps
+
+- **Suites + `axes` are the only test-plan model.** A suite selects Flows and owns
+  setup/teardown once around all expanded cases, setup-failure skipping, skip/xfail/
+  quarantine (Flow id or cell id), defaults, variables, environment and `flow_id#index`
+  cells. Axis values merge into inputs as suite variables < axis values < CLI inputs.
+  Legacy `*.matrix.json` documents and `flowwright matrix` remain accepted as a
+  compatibility wrapper over the same suite plan engine; matrix keeps only
+  shard/merge/repeat/flake-budget and its v1 summary. Do not add matrix-only lifecycle
+  behavior; migrate new plans to suites.
+- **Static tools never import project code.** `lint`, `catalog`, `coverage`, `graph` and
+  the console read `actions.json` snapshots and workspace metadata only. If a Flow fails
+  lint or snapshot `--check`, regenerate the snapshot from the registry rather than
+  editing `actions.json` by hand. Keep Action `args`/`result` schemas identical to runtime
+  behavior.
+- **Don't bypass configuration errors.** A missing `run.provider` is an error unless a suite
+  `defaults.provider` supplies it. Unknown contexts, provider-incompatible Actions,
+  invalid targets and required capability mismatches are lint/runtime errors; fix the
+  workspace/Flow or the adapter descriptor.
+- **Providers have explicit ownership.** A provider `owned` by `HostManager` is started
+  and stopped by it. A discovered `external` host may be adopted (`discover` returns
+  `HostDiscovery(adoptable=True)`), and release/stop/sweep/replacement only call
+  `driver.detach`; never kill an external instance. A conflicting non-adoptable instance
+  raises `HostConflictError` before `start`; report the conflict instead of terminating
+  the occupant. Derive keys from canonical resource identity and choose project vs machine
+  scope deliberately.
+- **Multi-context Flows are one Flow, many sessions.** `run.contexts` opens providers in
+  declaration order and closes them in reverse; step `context` (or the default context)
+  routes calls. Failure capture runs for every opened context before `finally`, and named
+  context evidence lives under `artifacts/contexts/<name>/`. Legacy `run.provider` is the
+  implicit `default` context.
+- **Evidence is the source of truth for failures.** Inspect the emitted evidence directory:
+  `outcome.json`/`manifest.json` for verdict and cleanup/close errors, `trace.jsonl` for
+  step/assert/timeout/failure-capture events, and provider artifacts for screenshots/logs.
+  `run --record FILE` plus `replay FILE` reproduces an Action stream without the original
+  engine, and `run --otel FILE`/`otel-check` validates trace export.
+- **Reproduce before claiming a fix.** Add or reuse a failing Flow/suite case, run it
+  through the real CLI/workspace, capture evidence, and preserve the regression check.
+  Keep changes reproducible with relative workspace paths; docs and commits must not
+  contain host absolute paths.
+- **Legacy matrix input is still runnable.** In console/API, suite and legacy matrix test
+  plans are unified (`legacy_matrix: true` on old matrix entries); `/api/matrices` and
+  `/api/suite-results` remain compatibility endpoints behind `/api/test-plans`.
+
+## Deeper docs
+
+- [Agent quickstart and task recipes](docs/agent-quickstart.md) — step-by-step flows for
+  workspace, provider/Action, suite, failure evidence, multi-context and host conflicts.
+- [README](README.md) — complete CLI, schema, runtime, hosted-instance, suite, reports,
+  console and API-contract reference.
+- [Extension packages](extensions/README.md) — optional browser/CUA adapters and extension
+  manifest rules.
+- [Changelog](CHANGELOG.md) — release history and version notes.
+- Source entry points: `flowwright/sdk.py` (adapter starter/conformance),
+  `flowwright/hosting.py` (host ownership), `flowwright/suite.py` (test plans),
+  `flowwright/matrix.py` (legacy compatibility), `flowwright/workspace.py` (manifests).

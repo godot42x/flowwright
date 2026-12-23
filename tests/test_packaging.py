@@ -47,6 +47,23 @@ class PackagingTests(unittest.TestCase):
         self.assertFalse(root.joinpath("contrib", "cua.provider.json").exists())
         self.assertTrue(re.search(r"main", (PACKAGE_ROOT / "flowwright" / "__main__.py").read_text()))
 
+    def test_agent_docs_links_resolve_and_have_no_host_absolute_paths(self):
+        import re
+
+        for relative in ("AGENTS.md", "docs/agent-quickstart.md", "README.md"):
+            path = PACKAGE_ROOT / relative
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"/Users/[^\s/]+")
+            self.assertNotRegex(text, r"[A-Z]:/Users/")
+            for match in re.finditer(r"\[[^\]]*\]\(([^)]+)\)", text):
+                target = match.group(1).split("#", 1)[0]
+                if not target or "://" in target or target.startswith("mailto:"):
+                    continue
+                self.assertTrue(
+                    (path.parent / target).exists(),
+                    f"{relative}: broken link {match.group(1)}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

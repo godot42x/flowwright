@@ -7,6 +7,14 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Agent onboarding and adapter starter: root `AGENTS.md` plus
+  `docs/agent-quickstart.md` cover install, workspace, provider/Action registration,
+  Flows and lint, snapshot, run/evidence/replay, suites and reports, multi-context Flows
+  and host ownership/conflict handling. `flowwright adapter-template` now emits a
+  runnable standalone workspace (`workspace.json`, `actions.json`, Flow and smoke suite
+  with an input axis) alongside the existing merge fragment, conformance test and README;
+  the README verification path runs lint → snapshot check → run → suite → report and
+  explains owned/external host attach, detach and `HostConflictError` semantics.
 - Unified test plan execution: legacy `flowwright.matrix/v1` documents and the `matrix`
   command now run through the same suite + axes engine as `suite`. Referenced suites (via
   matrix `suite` or `--suite`) apply setup/teardown, skip/xfail/quarantine, defaults,
