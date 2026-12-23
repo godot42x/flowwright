@@ -7,6 +7,13 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Suite input axes: suite documents accept optional `axes` (`name`/`values`), expanding
+  selected Flows into stable `flow#index` cases with `axis_values` merged into Flow
+  inputs; setup/teardown, skip/xfail/quarantine (matching Flow id or cell id),
+  defaults/variables/environment and setup-failure cleanup apply uniformly. Suite
+  summaries carry top-level `axes` and per-cell `id`/`index`/`axis_values`; reports
+  render axis values in JUnit system-out/failure text, Markdown and HTML; CLI filters
+  apply before expansion and `flowwright suite` runs the expanded plan end to end.
 - Named multi-context Flows: `run.contexts` declares ordered provider/target/requirement
   contexts, `run.default_context` picks the default, and `call` steps route via
   `context` while legacy `run.provider`/`run.target` remains the implicit `default`

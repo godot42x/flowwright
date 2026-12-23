@@ -38,6 +38,7 @@ def _case(
     modifier: str | None = None,
     reason: str | None = None,
     contexts: Any = None,
+    axis_values: Any = None,
 ) -> dict[str, Any]:
     return {
         "group": group,
@@ -51,6 +52,7 @@ def _case(
         "failure_capture": failure_capture,
         "soft_failures": list(soft_failures),
         "contexts": list(contexts or []),
+        "axis_values": axis_values,
         "artifacts": artifacts,
         "duration_s": duration_s,
         "inputs": inputs,
@@ -176,6 +178,11 @@ def from_suite_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
             modifier=entry.get("modifier"),
             reason=entry.get("reason"),
             contexts=named_context_outcomes_payload(entry.get("contexts") or []),
+            axis_values=(
+                dict(entry["axis_values"])
+                if isinstance(entry.get("axis_values"), Mapping)
+                else None
+            ),
         ))
     exit_code = int(summary.get("exit_code", 0))
     suite = summary.get("suite") if isinstance(summary.get("suite"), Mapping) else {}
@@ -299,6 +306,12 @@ def _details_lines(case: Mapping[str, Any]) -> list[str]:
             "failure capture: "
             + json.dumps(case["failure_capture"], ensure_ascii=False, sort_keys=True)
         )
+    axis_values = case.get("axis_values")
+    if isinstance(axis_values, Mapping) and axis_values:
+        lines.append(
+            "axis_values: "
+            + json.dumps(axis_values, ensure_ascii=False, sort_keys=True)
+        )
     lines.extend(_context_lines(case))
     if case.get("reason"):
         lines.append(f"reason: {case['reason']}")
@@ -376,6 +389,12 @@ def render_junit(document: Mapping[str, Any]) -> str:
             if case.get("inputs") is not None:
                 system_lines.append(
                     "inputs: " + json.dumps(case["inputs"], ensure_ascii=False, sort_keys=True)
+                )
+            axis_values = case.get("axis_values")
+            if isinstance(axis_values, Mapping) and axis_values:
+                system_lines.append(
+                    "axis_values: "
+                    + json.dumps(axis_values, ensure_ascii=False, sort_keys=True)
                 )
             system_lines.extend(_context_lines(case))
             if system_lines:
@@ -547,6 +566,12 @@ def render_annotations(document: Mapping[str, Any]) -> list[str]:
                 message_parts.append(f"cleanup: {case['cleanup_error']}")
             for failure in case.get("soft_failures") or []:
                 message_parts.append(f"soft: {failure}")
+            axis_values = case.get("axis_values")
+            if isinstance(axis_values, Mapping) and axis_values:
+                message_parts.append(
+                    "axis: "
+                    + json.dumps(axis_values, ensure_ascii=False, sort_keys=True)
+                )
             if case.get("artifacts"):
                 message_parts.append(f"artifacts: {case['artifacts']}")
             command = "error"

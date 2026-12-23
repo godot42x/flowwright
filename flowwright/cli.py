@@ -8,6 +8,7 @@ generator, and `run`.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 import threading
@@ -46,8 +47,10 @@ from .sdk import write_adapter_template
 from .trace import trace_duration_s
 from .suite import (
     SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA,
+    SuiteCase,
     SuitePlan,
     effective_flow,
+    expand,
     flow_tags,
     load_suite,
     matches_flow_filters,
@@ -296,13 +299,24 @@ def _cmd_matrix(args: argparse.Namespace) -> int:
     return int(summary["exit_code"])
 
 
-def _suite_base(flow_id: str, role: str, document: Mapping[str, Any]) -> dict[str, Any]:
-    return {
+def _suite_base(
+    flow_id: str,
+    role: str,
+    document: Mapping[str, Any],
+    *,
+    case: SuiteCase | None = None,
+) -> dict[str, Any]:
+    base = {
         "id": flow_id,
         "flow_id": flow_id,
         "role": role,
         "tags": flow_tags(document),
     }
+    if case is not None:
+        base["id"] = case.id
+        base["index"] = case.index
+        base["axis_values"] = copy.deepcopy(case.axis_values)
+    return base
 
 
 def _skipped_suite_entry(
@@ -312,9 +326,10 @@ def _skipped_suite_entry(
     *,
     reason: str,
     modifier: str | None = None,
+    case: SuiteCase | None = None,
 ) -> dict[str, Any]:
     return {
-        **_suite_base(flow_id, role, document),
+        **_suite_base(flow_id, role, document, case=case),
         "status": "skipped",
         "exit_code": 0,
         "flow_status": "skipped",
@@ -340,9 +355,10 @@ def _error_suite_entry(
     *,
     modifier: str | None = None,
     reason: str | None = None,
+    case: SuiteCase | None = None,
 ) -> dict[str, Any]:
     return {
-        **_suite_base(flow_id, role, document),
+        **_suite_base(flow_id, role, document, case=case),
         "status": "error",
         "exit_code": 2,
         "flow_status": "error",
@@ -368,9 +384,10 @@ def _result_suite_entry(
     artifacts: Path,
     *,
     modifier: str | None = None,
+    case: SuiteCase | None = None,
 ) -> dict[str, Any]:
     entry = {
-        **_suite_base(flow_id, role, document),
+        **_suite_base(flow_id, role, document, case=case),
         "status": result.status,
         "exit_code": result.exit_code,
         "flow_status": result.status,
@@ -403,6 +420,19 @@ def _result_suite_entry(
     return entry
 
 
+def _case_inputs(
+    suite: Any,
+    case: SuiteCase,
+    cli_inputs: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    if not suite.axes:
+        return merge_inputs(suite, cli_inputs)
+    combined = copy.deepcopy(case.axis_values)
+    if cli_inputs:
+        combined.update(copy.deepcopy(dict(cli_inputs)))
+    return merge_inputs(suite, combined)
+
+
 def _run_suite_flow(
     workspace: Any,
     flows: Mapping[str, Mapping[str, Any]],
@@ -414,6 +444,7 @@ def _run_suite_flow(
     suite_dir: Path,
     *,
     modifier: str | None = None,
+    case: SuiteCase | None = None,
 ) -> dict[str, Any]:
     document = flows[flow_id]
     try:
@@ -425,8 +456,13 @@ def _run_suite_flow(
             catalog,
             declared_capabilities,
         ) = load_flow_runtime(workspace, effective)
-        directory = run_directory(suite_dir, f"{role}-{flow_id}")
+        directory_id = case.id if case is not None else flow_id
+        directory = run_directory(suite_dir, f"{role}-{directory_id}")
         directory.mkdir(parents=True, exist_ok=True)
+        suite_meta: dict[str, Any] = {"id": suite.id, "role": role}
+        if case is not None:
+            suite_meta["cell"] = case.id
+            suite_meta["axis_values"] = copy.deepcopy(case.axis_values)
         runner = FlowRunner(
             actions,
             providers,
@@ -445,13 +481,17 @@ def _run_suite_flow(
             catalog,
             directory,
             provider_name,
-            extra={"suite": {"id": suite.id, "role": role}},
+            extra={"suite": suite_meta},
             redactor=workspace.redactor,
             policy=workspace.evidence_policy,
         )
     except FlowwrightError as error:
-        return _error_suite_entry(flow_id, role, document, error, modifier=modifier)
-    return _result_suite_entry(flow_id, role, document, result, directory, modifier=modifier)
+        return _error_suite_entry(
+            flow_id, role, document, error, modifier=modifier, case=case
+        )
+    return _result_suite_entry(
+        flow_id, role, document, result, directory, modifier=modifier, case=case
+    )
 
 
 def _suite_totals(entries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
@@ -503,6 +543,7 @@ def execute_suite(
     if not filtered_flows:
         raise ConfigurationError("suite CLI filters select no Flows")
     plan = SuitePlan(tuple(filtered_flows), plan.setup, plan.teardown)
+    cases = expand(suite, flows, flow_ids=filtered_flows)
     artifact_root = Path(artifacts) if artifacts else workspace.artifact_root
     if artifact_root is None:
         raise UsageError("--artifacts or workspace artifact_root is required")
@@ -525,27 +566,33 @@ def execute_suite(
                 setup_failed = True
                 break
         if setup_failed:
-            for flow_id in plan.flows:
+            for case in cases:
                 entries.append(
                     _skipped_suite_entry(
-                        flow_id, "flow", flows[flow_id], reason="setup failed"
+                        case.flow_id, "flow", flows[case.flow_id],
+                        reason="setup failed",
+                        case=case if suite.axes else None,
                     )
                 )
         else:
-            for flow_id in plan.flows:
-                modifier = modifier_for(suite, flow_id)
+            for case in cases:
+                flow_id = case.flow_id
+                entry_case = case if suite.axes else None
+                case_id = entry_case.id if entry_case is not None else None
+                modifier = modifier_for(suite, flow_id, case_id)
                 if modifier == "skip":
                     entries.append(
                         _skipped_suite_entry(
                             flow_id, "flow", flows[flow_id],
-                            reason="suite skip", modifier="skip",
+                            reason="suite skip", modifier="skip", case=entry_case,
                         )
                     )
                 else:
                     entries.append(
                         _run_suite_flow(
                             workspace, flows, suite, flow_id, "flow",
-                            shared_inputs, approvals, suite_dir, modifier=modifier,
+                            _case_inputs(suite, case, inputs), approvals, suite_dir,
+                            modifier=modifier, case=entry_case,
                         )
                     )
         for flow_id in plan.teardown:
@@ -562,6 +609,7 @@ def execute_suite(
             "title": suite.document.get("title"),
             "tags": list(suite.tags),
         },
+        "axes": copy.deepcopy(list(suite.axes)),
         "flows": list(plan.flows),
         "setup": list(plan.setup),
         "teardown": list(plan.teardown),

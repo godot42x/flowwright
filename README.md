@@ -670,6 +670,7 @@ Flows and declares suite-level configuration and lifecycle:
   },
   "variables": {"marker": "shared"},
   "environment": {"FLOWWRIGHT_MODE": "headless"},
+  "axes": [{"name": "lang", "values": ["py", "cpp"]}],
   "setup": ["suite.boot"],
   "teardown": ["suite.shutdown"],
   "skip": ["sample.ui.slow"],
@@ -682,7 +683,15 @@ Flow documents may carry `suite` and `tags` metadata for selection. `flows` is a
 Flow-id glob patterns; `exclude` removes matches; `flow_suite` matches the Flow `suite`
 field; `flow_tags` requires every listed tag. Every selected Flow and every setup or
 teardown match must be runnable, and an include pattern that matches nothing is an
-error. `defaults` fills a missing `run.provider`/`run.timeout_s` and merges `target`
+error. An optional `axes` list (`{"name": ..., "values": [...]}`) expands every selected
+Flow through the stable Cartesian product of axis values into cases identified by
+`flow_id#index`; axis values merge into Flow `inputs` (suite variables < axis values <
+CLI inputs). Setup and teardown run once around all expanded cases, setup failure skips
+every remaining case while teardown still runs, and `skip`/`xfail`/`quarantine` patterns
+match either the Flow id or the expanded cell id. The summary records top-level `axes`
+and each axis entry carries `id`/`index`/`axis_values`; reports render the same cell id
+and `inputs`/axis values. `--flow`/`--tag`/`--flow-suite` filters apply to selected Flows
+before expansion. `defaults` fills a missing `run.provider`/`run.timeout_s` and merges `target`
 (Flow target keys win); `variables` are base Flow inputs overridden by CLI or matrix
 inputs; `environment` is applied to the runner process (and inherited subprocesses) for
 the suite run and restored afterwards.
@@ -875,7 +884,7 @@ test; modules outside the list are implementation details.
 
 | Group | Public modules and key symbols |
 |---|---|
-| Execution entries | `flowwright.matrix.execute_matrix` (`flowwright.cli.execute_matrix` is the compatibility alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `load_suite`, `resolve_suite`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
+| Execution entries | `flowwright.matrix.execute_matrix` (`flowwright.cli.execute_matrix` is the compatibility alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `SuiteCase`, `load_suite`, `resolve_suite`, `expand`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
 | Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
 | Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostDiscovery`, `HostError`, `HostBusyError`, `HostConflictError`, `host_registry_directory`, ownership/scope constants, `HOSTS_SCHEMA`) |

@@ -92,9 +92,9 @@ PUBLIC_SYMBOLS: Final = {
         "flow_id_from_path", "is_flow_file", "parse_flow_file", "parse_flow_text",
     ),
     "flowwright.suite": (
-        "Suite", "SuitePlan", "load_suite", "resolve_suite", "effective_flow", "flow_tags",
-        "matches_flow_filters", "merge_inputs", "modifier_for", "suite_environment",
-        "select_flows", "SCHEMA", "SUMMARY_SCHEMA",
+        "Suite", "SuitePlan", "SuiteCase", "load_suite", "resolve_suite", "expand",
+        "effective_flow", "flow_tags", "matches_flow_filters", "merge_inputs",
+        "modifier_for", "suite_environment", "select_flows", "SCHEMA", "SUMMARY_SCHEMA",
     ),
     "flowwright.trace": ("TraceEvent", "TraceWriter", "trace_duration_s"),
     "flowwright.web_driver": (

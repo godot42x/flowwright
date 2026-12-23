@@ -13,6 +13,7 @@ import contextlib
 import copy
 import dataclasses
 import fnmatch
+import itertools
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,7 @@ class Suite:
     id: str
     tags: tuple[str, ...]
     flows: tuple[str, ...]
+    axes: tuple[dict[str, Any], ...]
     exclude: tuple[str, ...]
     flow_tags: tuple[str, ...]
     flow_suite: str | None
@@ -51,6 +53,14 @@ class SuitePlan:
     flows: tuple[str, ...]
     setup: tuple[str, ...]
     teardown: tuple[str, ...]
+
+
+@dataclasses.dataclass(frozen=True)
+class SuiteCase:
+    index: int
+    id: str
+    flow_id: str
+    axis_values: dict[str, Any]
 
 
 def _strings(value: Any) -> tuple[str, ...]:
@@ -78,12 +88,18 @@ def load_suite(path: Path) -> Suite:
     defaults = document.get("defaults", {})
     variables = document.get("variables", {})
     environment = document.get("environment", {})
+    raw_axes = document.get("axes", [])
+    axes = tuple(copy.deepcopy(axis) for axis in raw_axes) if isinstance(raw_axes, list) else ()
+    names = [axis.get("name") for axis in axes]
+    if len(names) != len(set(names)):
+        raise ConfigurationError(f"{path}: suite axis names must be unique: {names}")
     return Suite(
         path=path,
         document=document,
         id=str(document.get("id") or path.stem),
         tags=_strings(document.get("tags")),
         flows=_strings(document.get("flows")),
+        axes=axes,
         exclude=_strings(document.get("exclude")),
         flow_tags=_strings(document.get("flow_tags")),
         flow_suite=document.get("flow_suite"),
@@ -193,12 +209,49 @@ def resolve_suite(suite: Suite, flows: Mapping[str, Mapping[str, Any]]) -> Suite
     return SuitePlan(tuple(selected), tuple(setup), tuple(teardown))
 
 
-def modifier_for(suite: Suite, flow_id: str) -> str | None:
-    if matches(suite.skip, flow_id):
+def expand(
+    suite: Suite,
+    flows: Mapping[str, Mapping[str, Any]],
+    *,
+    flow_ids: Sequence[str] | None = None,
+) -> list[SuiteCase]:
+    selected = list(select_flows(suite, flows)) if flow_ids is None else list(flow_ids)
+    axes = list(suite.axes)
+    names = [str(axis.get("name", "")) for axis in axes]
+    combinations = (
+        list(itertools.product(*(axis.get("values", []) for axis in axes)))
+        if axes
+        else [()]
+    )
+    cases: list[SuiteCase] = []
+    for flow_id in selected:
+        for combination in combinations:
+            index = len(cases)
+            case_id = f"{flow_id}#{index}" if axes else flow_id
+            cases.append(
+                SuiteCase(
+                    index=index,
+                    id=case_id,
+                    flow_id=flow_id,
+                    axis_values=copy.deepcopy(dict(zip(names, combination))),
+                )
+            )
+    return cases
+
+
+def _matches_any(patterns: Sequence[str], values: Sequence[str | None]) -> bool:
+    return any(matches(patterns, value) for value in values if value)
+
+
+def modifier_for(
+    suite: Suite, flow_id: str, case_id: str | None = None
+) -> str | None:
+    targets = (flow_id, case_id)
+    if _matches_any(suite.skip, targets):
         return "skip"
-    if matches(suite.xfail, flow_id):
+    if _matches_any(suite.xfail, targets):
         return "xfail"
-    if matches(suite.quarantine, flow_id):
+    if _matches_any(suite.quarantine, targets):
         return "quarantine"
     return None
 

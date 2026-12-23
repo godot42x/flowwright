@@ -11,6 +11,7 @@ from flowwright.cli import execute_suite
 from flowwright.errors import ConfigurationError, InputError
 from flowwright.suite import (
     effective_flow,
+    expand,
     load_suite,
     merge_inputs,
     modifier_for,
@@ -166,6 +167,65 @@ class SuiteModelTests(unittest.TestCase):
         with self.assertRaises(ConfigurationError):
             effective_flow(suite, {"schema": "flowwright.flow/v1", "id": "a", "steps": []}, "a")
 
+    def test_axes_schema_expansion_order_and_modifiers_by_cell(self):
+        flows = {
+            "a": {"id": "a", "run": {"provider": "fake"}, "steps": []},
+            "b": {"id": "b", "run": {"provider": "fake"}, "steps": []},
+        }
+        suite = self.suite({
+            "schema": "flowwright.suite/v1",
+            "flows": ["a", "b"],
+            "axes": [
+                {"name": "lang", "values": ["py", "cpp"]},
+                {"name": "mode", "values": ["fast"]},
+            ],
+            "skip": ["a#1", "b#2"],
+        })
+        self.assertEqual(suite.axes, (
+            {"name": "lang", "values": ["py", "cpp"]},
+            {"name": "mode", "values": ["fast"]},
+        ))
+        cases = expand(suite, flows)
+        self.assertEqual(
+            [(case.id, case.index, case.flow_id, case.axis_values) for case in cases],
+            [
+                ("a#0", 0, "a", {"lang": "py", "mode": "fast"}),
+                ("a#1", 1, "a", {"lang": "cpp", "mode": "fast"}),
+                ("b#2", 2, "b", {"lang": "py", "mode": "fast"}),
+                ("b#3", 3, "b", {"lang": "cpp", "mode": "fast"}),
+            ],
+        )
+        filtered = expand(suite, flows, flow_ids=["b"])
+        self.assertEqual([case.id for case in filtered], ["b#0", "b#1"])
+        self.assertEqual(modifier_for(suite, "a"), None)
+        self.assertEqual(modifier_for(suite, "a#0"), None)
+        self.assertEqual(modifier_for(suite, "a", "a#1"), "skip")
+        self.assertEqual(modifier_for(suite, "b", "b#2"), "skip")
+
+        plain = self.suite({
+            "schema": "flowwright.suite/v1",
+            "flows": ["a", "b"],
+        })
+        self.assertEqual(
+            [(case.id, case.axis_values) for case in expand(plain, flows)],
+            [("a", {}), ("b", {})],
+        )
+        with self.assertRaises(ConfigurationError):
+            self.suite({
+                "schema": "flowwright.suite/v1",
+                "flows": ["a"],
+                "axes": [
+                    {"name": "lang", "values": ["py"]},
+                    {"name": "lang", "values": ["cpp"]},
+                ],
+            })
+        with self.assertRaises(ConfigurationError):
+            self.suite({
+                "schema": "flowwright.suite/v1",
+                "flows": ["a"],
+                "axes": [{"name": "lang", "values": []}],
+            })
+
     def test_inputs_modifiers_and_environment_restore(self):
         suite = self.suite({
             "schema": "flowwright.suite/v1",
@@ -213,6 +273,7 @@ class SuiteExecutionTests(unittest.TestCase):
             "            with open(path, 'a', encoding='utf-8') as stream:\n"
             "                stream.write(json.dumps({\n"
             "                    'flow': context.flow_id, 'value': value,\n"
+            "                    'env': os.environ.get('SUITE_TEST_ENV'),\n"
             "                }) + '\\n')\n"
             "        return value\n"
             "    registry.register('project.noop', noop)\n"
@@ -502,6 +563,197 @@ class SuiteExecutionTests(unittest.TestCase):
         self.assertEqual(run["provider"], "log")
         self.assertEqual(run["target"], {"project": "flow-project", "mode": "headless"})
         self.assertEqual(run["timeout_s"], 12)
+
+    def test_suite_axes_expand_cases_with_lifecycle_defaults_and_variables(self):
+        self.write_flow("suite.axis", "project.noop", "${inputs.lang}-${inputs.marker}")
+        suite = self.write_suite(
+            "axes",
+            flows=["suite.axis"],
+            axes=[
+                {"name": "lang", "values": ["py", "cpp"]},
+                {"name": "mode", "values": ["fast"]},
+            ],
+            variables={"marker": "vars"},
+            environment={
+                "SUITE_PROVIDER_LOG": str(self.root / "axes-provider.jsonl"),
+                "SUITE_ACTION_LOG": str(self.root / "axes-action.jsonl"),
+                "SUITE_TEST_ENV": "axes-env",
+            },
+            defaults={
+                "target": {"project": "base", "mode": "headless"},
+                "timeout_s": 12,
+            },
+            setup=["suite.setup"],
+            teardown=["suite.teardown"],
+        )
+        summary = execute_suite(self.workspace, suite, artifacts=self.root / "axes-artifacts")
+        self.assertEqual(summary["exit_code"], 0, summary)
+        self.assertEqual(summary["axes"], [
+            {"name": "lang", "values": ["py", "cpp"]},
+            {"name": "mode", "values": ["fast"]},
+        ])
+        self.assertEqual(summary["flows"], ["suite.axis"])
+        entries = summary["entries"]
+        self.assertEqual([entry["role"] for entry in entries], [
+            "setup", "flow", "flow", "teardown",
+        ])
+        self.assertEqual([entry["status"] for entry in entries], ["passed"] * 4)
+        self.assertEqual([entry["id"] for entry in entries], [
+            "suite.setup", "suite.axis#0", "suite.axis#1", "suite.teardown",
+        ])
+        self.assertNotIn("axis_values", entries[0])
+        self.assertEqual(entries[1]["flow_id"], "suite.axis")
+        self.assertEqual(entries[1]["index"], 0)
+        self.assertEqual(entries[1]["axis_values"], {"lang": "py", "mode": "fast"})
+        self.assertEqual(entries[2]["id"], "suite.axis#1")
+        self.assertEqual(entries[2]["index"], 1)
+        self.assertEqual(entries[2]["axis_values"], {"lang": "cpp", "mode": "fast"})
+        self.assertEqual(summary["totals"], {
+            "entries": 4,
+            "passed": 4,
+            "failed": 0,
+            "error": 0,
+            "skipped": 0,
+            "xfailed": 0,
+            "xpassed": 0,
+            "quarantined": 0,
+        })
+        actions = self.action_log("axes")
+        self.assertEqual(
+            [(row["flow"], row["value"], row["env"]) for row in actions],
+            [
+                ("suite.setup", "setup", "axes-env"),
+                ("suite.axis", "py-vars", "axes-env"),
+                ("suite.axis", "cpp-vars", "axes-env"),
+                ("suite.teardown", "teardown", "axes-env"),
+            ],
+        )
+        opens = [row for row in self.provider_log("axes") if row["event"] == "open"]
+        self.assertEqual(len(opens), 4)
+        for row in opens[1:3]:
+            self.assertEqual(row["run"]["target"], {"project": "base", "mode": "headless"})
+            self.assertEqual(row["run"]["timeout_s"], 12)
+        manifest = json.loads(
+            (Path(entries[1]["artifacts"]) / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            manifest["suite"],
+            {
+                "id": "axes",
+                "role": "flow",
+                "cell": "suite.axis#0",
+                "axis_values": {"lang": "py", "mode": "fast"},
+            },
+        )
+
+    def test_suite_axes_modifiers_setup_failure_and_failure_exit_code(self):
+        self.write_flow(
+            "suite.axis.fail", "project.noop", "${inputs.lang}", expected="py",
+        )
+        suite = self.write_suite(
+            "axismod",
+            flows=["suite.axis.fail"],
+            axes=[{"name": "lang", "values": ["py", "cpp"]}],
+            skip=["suite.axis.fail#1"],
+        )
+        summary = execute_suite(
+            self.workspace, suite, artifacts=self.root / "axismod-artifacts"
+        )
+        entries = summary["entries"]
+        self.assertEqual([entry["id"] for entry in entries], [
+            "suite.axis.fail#0", "suite.axis.fail#1",
+        ])
+        self.assertEqual([entry["status"] for entry in entries], ["passed", "skipped"])
+        self.assertEqual([entry["exit_code"] for entry in entries], [0, 0])
+        self.assertEqual(entries[1]["modifier"], "skip")
+        self.assertEqual(entries[1]["axis_values"], {"lang": "cpp"})
+        self.assertEqual(summary["exit_code"], 0)
+
+        failing = self.write_suite(
+            "axisfail",
+            flows=["suite.axis.fail"],
+            axes=[{"name": "lang", "values": ["py", "cpp"]}],
+        )
+        summary = execute_suite(
+            self.workspace, failing, artifacts=self.root / "axisfail-artifacts"
+        )
+        entries = summary["entries"]
+        self.assertEqual([entry["status"] for entry in entries], ["passed", "failed"])
+        self.assertEqual([entry["exit_code"] for entry in entries], [0, 1])
+        self.assertEqual(entries[1]["axis_values"], {"lang": "cpp"})
+        self.assertEqual(summary["exit_code"], 1)
+        self.assertEqual(summary["totals"]["failed"], 1)
+
+        setup_fail = self.write_suite(
+            "axissetupfail",
+            flows=["suite.axis.fail"],
+            axes=[{"name": "lang", "values": ["py", "cpp"]}],
+            setup=["suite.setup.fail"],
+            teardown=["suite.teardown"],
+        )
+        summary = execute_suite(
+            self.workspace, setup_fail, artifacts=self.root / "axissetupfail-artifacts"
+        )
+        entries = summary["entries"]
+        self.assertEqual([entry["role"] for entry in entries], [
+            "setup", "flow", "flow", "teardown",
+        ])
+        self.assertEqual([entry["status"] for entry in entries], [
+            "failed", "skipped", "skipped", "passed",
+        ])
+        self.assertEqual(entries[1]["reason"], "setup failed")
+        self.assertEqual(entries[2]["id"], "suite.axis.fail#1")
+        self.assertEqual(entries[2]["axis_values"], {"lang": "cpp"})
+        self.assertIsNone(entries[2]["artifacts"])
+        self.assertEqual(summary["exit_code"], 1)
+
+    def test_suite_axes_cli_filters_before_expansion_and_reports(self):
+        self.write_flow("suite.axis", "project.noop", "${inputs.lang}", tags=["smoke"])
+        self.write_flow("suite.axis.other", "project.noop", "${inputs.lang}", tags=["other"])
+        suite = self.write_suite(
+            "axisreport",
+            flows=["suite.axis*"],
+            axes=[{"name": "lang", "values": ["py", "cpp"]}],
+        )
+        reports = self.root / "axis-reports"
+        code, out, err = invoke([
+            "suite", str(suite), "--workspace", self.workspace,
+            "--artifacts", str(self.root / "axis-filter-artifacts"),
+            "--flow", "suite.axis*", "--tag", "smoke",
+            "--report-dir", str(reports),
+        ])
+        self.assertEqual(code, 0, err)
+        summary = json.loads(out)
+        self.assertEqual(summary["flows"], ["suite.axis"])
+        self.assertEqual([entry["id"] for entry in summary["entries"]], [
+            "suite.axis#0", "suite.axis#1",
+        ])
+        self.assertEqual(
+            [entry["axis_values"] for entry in summary["entries"]],
+            [{"lang": "py"}, {"lang": "cpp"}],
+        )
+        action_rows = self.action_log("axisreport")
+        self.assertEqual(
+            [(row["flow"], row["value"]) for row in action_rows],
+            [("suite.axis", "py"), ("suite.axis", "cpp")],
+        )
+        from flowwright.reports import from_suite_summary, render_html, render_junit, render_markdown
+
+        document = from_suite_summary(summary)
+        self.assertEqual(document["cases"][0]["name"], "suite.axis#0")
+        self.assertEqual(document["cases"][0]["axis_values"], {"lang": "py"})
+        junit = render_junit(document)
+        markdown = render_markdown(document)
+        html_text = render_html(document)
+        for text in (junit, markdown, html_text):
+            self.assertIn("suite.axis#0", text)
+            self.assertIn("axis_values:", text)
+        self.assertIn('"lang": "py"', junit)
+        self.assertIn('"lang": "py"', markdown)
+        self.assertIn("&quot;lang&quot;: &quot;py&quot;", html_text)
+        self.assertIn("suite.axis#1", (reports / "junit.xml").read_text(encoding="utf-8"))
+        self.assertIn("axis_values:", (reports / "summary.md").read_text(encoding="utf-8"))
+        self.assertIn("axis_values:", (reports / "summary.html").read_text(encoding="utf-8"))
 
     def test_cli_flow_filters_narrow_selected_flows(self):
         suite = self.write_suite(

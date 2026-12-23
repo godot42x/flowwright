@@ -25,6 +25,10 @@
       "items": {"type": "string", "minLength": 1},
       "uniqueItems": true
     },
+    "axes": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/axis"}
+    },
     "exclude": {
       "type": "array",
       "items": {"type": "string", "minLength": 1},
@@ -74,6 +78,17 @@
       "type": "array",
       "items": {"type": "string", "minLength": 1},
       "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "axis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "values"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "values": {"type": "array", "minItems": 1}
+      }
     }
   }
 }
