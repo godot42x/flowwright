@@ -3,42 +3,47 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Flowwright</title>
+<title>Explore · Flowwright Console</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<a class="skip-link" href="#view">Skip to workspace</a>
 <header class="topbar">
   <div class="brand">
-    <span class="mark">FW</span>
-    <span class="name">Flowwright</span>
-    <span class="tag">local console</span>
-  </div>
-  <div class="workspace" id="workspace">loading…</div>
-</header>
-
-<div class="shell">
-  <aside class="sidebar">
-    <div class="search">
-      <input id="flow-search" type="search" placeholder="Filter flows" autocomplete="off" spellcheck="false" aria-label="Filter flows">
-      <kbd>/</kbd>
+    <span class="mark" aria-hidden="true">FW</span>
+    <div class="brand-copy">
+      <span class="name">Flowwright</span>
+      <span class="product">Local workspace console</span>
     </div>
-    <nav class="nav" id="nav" aria-label="Views">
-      <button type="button" data-view="overview" class="active">Overview</button>
-      <button type="button" data-view="run">Run</button>
-      <button type="button" data-view="runs">Runs</button>
-      <button type="button" data-view="matrices">Matrices</button>
-      <button type="button" data-view="suite-results">Suite runs</button>
-      <button type="button" data-view="actions">Actions</button>
-    </nav>
-    <div class="section-title">Flows <span id="flow-count" class="count"></span></div>
-    <div class="flow-list" id="flow-list"></div>
-    <div class="sidebar-foot" id="artifact-root"></div>
-  </aside>
-  <main class="main" id="view">
-    <div class="empty">Loading the workspace…</div>
-  </main>
-</div>
-
+  </div>
+  <nav class="primary-nav" id="nav" aria-label="Primary">
+    <button type="button" data-view="explore" class="active">
+      <span class="nav-title">Explore</span>
+      <span class="nav-sub">Flows, groups &amp; preview</span>
+    </button>
+    <button type="button" data-view="run">
+      <span class="nav-title">Run</span>
+      <span class="nav-sub">Select &amp; monitor batch</span>
+    </button>
+    <button type="button" data-view="history">
+      <span class="nav-title">History</span>
+      <span class="nav-sub">Runs, matrices &amp; suites</span>
+    </button>
+    <button type="button" data-view="actions">
+      <span class="nav-title">Actions</span>
+      <span class="nav-sub">Action registry</span>
+    </button>
+  </nav>
+  <div class="workspace-block">
+    <span class="workspace-label">Workspace</span>
+    <code id="workspace">loading…</code>
+    <span class="workspace-meta" id="artifact-root"></span>
+  </div>
+</header>
+<main class="main" id="view" tabindex="-1">
+  <div class="empty">Loading the workspace…</div>
+</main>
+<div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import threading
 import time
+from collections.abc import Callable
 from typing import Any, Iterable, Mapping
 
 
@@ -33,9 +34,10 @@ class TraceEvent:
 class TraceWriter:
     """Append-only events; parallel branches may append from different threads."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_event: Callable[[TraceEvent], None] | None = None) -> None:
         self._events: list[TraceEvent] = []
         self._lock = threading.Lock()
+        self._on_event = on_event
 
     def add(
         self,
@@ -50,6 +52,12 @@ class TraceWriter:
         event = TraceEvent(kind, flow_id, pointer, status, action, detail, time.time_ns())
         with self._lock:
             self._events.append(event)
+        listener = self._on_event
+        if listener is not None:
+            try:
+                listener(event)
+            except Exception:
+                pass
 
     def snapshot(self) -> tuple[TraceEvent, ...]:
         with self._lock:

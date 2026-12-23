@@ -7,6 +7,17 @@ optional `flowwright-extensions` package are released together from this reposit
 
 ### Added
 
+- Console workbench redesign: four explicit modes (Explore, Run, History, Actions).
+  Explore adds collection discovery (`/api/collections` from declared suites and sibling
+  `suites/*.suite.json` / `*.matrix.json`), counts, tag/collection/runnable/selected
+  filters, namespace/tag/collection TreeView grouping with tri-state selection, search,
+  select-shown/invert/clear, and a selected-Flow preview with top-down graph, steps and
+  raw document. Run separates selection, live and completed phases; live progress shows
+  the active step pointer/action/elapsed time and queued/per-Flow states. History splits
+  Runs, Matrix results and Suite results into tabs. `flowwright run --progress FILE`
+  streams redacted trace events as JSONL so the console tails per-item live progress
+  without importing provider modules. `catalog` graph edges now form a sequential DAG
+  (`next`/`branch`/`finally`/`call_flow`) instead of root-to-every-step fan-out.
 - Hosted instances: `flowwright.hosting` adds a file-backed cross-process `HostManager`
   with `HostDriver`/`HostRecord`/`HostLease`, spec fingerprint matching, lease heartbeat,
   busy-lease waiting, stale/dead host replacement, idle sweep and explicit stop. Adapter

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -764,7 +765,37 @@ def _cmd_run(args: argparse.Namespace) -> int:
         declared_capabilities=declared_capabilities,
     )
     inputs = _parse_inputs(args.inputs)
-    result = runner.run(document, inputs=inputs)
+    progress_stream = None
+    progress_lock = threading.Lock()
+    on_trace = None
+    if args.progress:
+        progress_path = Path(args.progress)
+        progress_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            progress_stream = progress_path.open("w", encoding="utf-8", newline="\n")
+        except OSError as error:
+            raise InputError(f"cannot write progress stream {progress_path}: {error}") from error
+
+        def on_trace(event):
+            payload = redactor.redact(event.as_dict())
+            line = json.dumps(payload, ensure_ascii=False, default=str) + "\n"
+            with progress_lock:
+                if progress_stream is None:
+                    return
+                try:
+                    progress_stream.write(line)
+                    progress_stream.flush()
+                except OSError:
+                    pass
+
+        runner.on_trace = on_trace
+    try:
+        result = runner.run(document, inputs=inputs)
+    finally:
+        if progress_stream is not None:
+            with progress_lock:
+                progress_stream.close()
+                progress_stream = None
     if faults is not None:
         for rule in faults.rules:
             if faults.counts.get(rule.action, 0) < rule.attempt:
@@ -1093,6 +1124,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--record", metavar="FILE", help="Write the Action stream to a recording.")
     run.add_argument("--otel", metavar="FILE", help="Write the run trace as OTLP/JSON.")
+    run.add_argument(
+        "--progress",
+        metavar="FILE",
+        help="Stream redacted trace events as JSON lines while the Flow runs.",
+    )
     run.add_argument(
         "--fault",
         action="append",

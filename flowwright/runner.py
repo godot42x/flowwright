@@ -98,6 +98,7 @@ class FlowRunner:
         redactor: Redactor | None = None,
         max_log_bytes: int | None = None,
         declared_capabilities: Collection[str] = (),
+        on_trace: Callable[[TraceEvent], None] | None = None,
     ) -> None:
         self.actions = actions
         self.providers = providers
@@ -108,6 +109,7 @@ class FlowRunner:
         self.redactor = redactor or Redactor()
         self.max_log_bytes = max_log_bytes
         self.declared_capabilities = frozenset(declared_capabilities)
+        self.on_trace = on_trace
 
     @staticmethod
     def _classify(caught: Exception) -> tuple[str, str, int, str | None]:
@@ -270,7 +272,7 @@ class FlowRunner:
 
     def run(self, flow: Mapping[str, Any], inputs: Mapping[str, Any] | None = None) -> RunResult:
         flow_id = str(flow.get("id", "<flow>"))
-        trace = TraceWriter()
+        trace = TraceWriter(on_event=self.on_trace)
         trace.add("flow.start", flow_id, "")
         provider: Provider | None = None
         session: Any = None

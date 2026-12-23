@@ -118,6 +118,11 @@ class CatalogTests(unittest.TestCase):
         self.assertIn({"from": "/steps/1", "to": "flow:child", "kind": "call_flow"}, graph["edges"])
         self.assertEqual(graph["called_flows"], ["child"])
         self.assertEqual(nodes["/steps/2"]["danger"], "guarded")
+        self.assertIn({"from": "$", "to": "/steps/0", "kind": "next"}, graph["edges"])
+        self.assertIn({"from": "/steps/0", "to": "/steps/1", "kind": "next"}, graph["edges"])
+        self.assertIn({"from": "/steps/1", "to": "/steps/2", "kind": "next"}, graph["edges"])
+        self.assertNotIn({"from": "$", "to": "/steps/1", "kind": "contains"}, graph["edges"])
+        self.assertNotIn({"from": "$", "to": "/steps/1", "kind": "next"}, graph["edges"])
 
     def test_finally_actions_and_nodes_are_in_inventory_and_graph(self):
         write_json(self.root / "flows" / "cleanup.flow.json", {
@@ -142,6 +147,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(nodes["/finally/0"]["action"], "test.write")
         self.assertEqual(nodes["/finally/1"]["kind"], "call_flow")
         self.assertIn({"from": "/finally/1", "to": "flow:child", "kind": "call_flow"}, graph["edges"])
+        self.assertIn({"from": "$", "to": "/finally/0", "kind": "finally"}, graph["edges"])
+        self.assertIn({"from": "/finally/0", "to": "/finally/1", "kind": "next"}, graph["edges"])
 
     def test_inventory_filters_keep_coverage_consistent(self):
         inventory = build_inventory(self.workspace, tags=["smoke"])

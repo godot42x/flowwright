@@ -142,6 +142,41 @@ class CliTests(unittest.TestCase):
             for name in ("manifest.json", "trace.jsonl", "outcome.json"):
                 self.assertTrue((run_dir / name).is_file(), name)
 
+    def test_run_streams_redacted_progress_lines(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            flow = root / "stream.flow.json"
+            flow.write_text(format_text(json.dumps({
+                "schema": "flowwright.flow/v1",
+                "id": "stream.progress",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Echo one redacted value",
+                    "call": "fake.echo",
+                    "args": {"value": "password=hunter2"},
+                }],
+            })), encoding="utf-8")
+            progress = root / "progress.jsonl"
+            code, _out, err = invoke([
+                "run", str(flow),
+                "--artifacts", str(root / "artifacts"),
+                "--progress", str(progress),
+            ])
+            self.assertEqual(code, 0, err)
+            lines = progress.read_text(encoding="utf-8").splitlines()
+            events = [json.loads(line) for line in lines]
+            kinds = [event["kind"] for event in events]
+            for expected in ("flow.start", "provider.open", "step.start", "action", "step.end", "flow.end"):
+                self.assertIn(expected, kinds, kinds)
+            self.assertEqual(kinds[-1], "flow.end")
+            step = next(event for event in events if event["kind"] == "step.start")
+            self.assertEqual(step["pointer"], "/steps/0")
+            action = next(event for event in events if event["kind"] == "action")
+            self.assertEqual(action["action"], "fake.echo")
+            text = progress.read_text(encoding="utf-8")
+            self.assertNotIn("hunter2", text)
+            self.assertIn("[REDACTED]", text)
+
     def test_run_applies_workspace_evidence_and_redaction_policy(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

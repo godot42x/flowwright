@@ -3,29 +3,47 @@
 const state = {
   overview: null,
   flows: [],
+  collections: [],
+  collectionsIndex: { byFlow: new Map() },
   actions: null,
   runs: [],
+  flowDetails: new Map(),
+  flowPromises: new Map(),
   filter: "",
   activeFlow: null,
   activeRun: null,
-  view: "overview",
+  view: "explore",
+  historyTab: "runs",
   executions: null,
   activeExecution: null,
+  completedExecution: null,
   selectedFlows: new Set(),
   tagFilter: new Set(),
+  collectionFilter: null,
+  groupBy: "namespace",
   collapsedTree: new Set(),
+  showSelectedOnly: false,
+  runnableOnly: false,
+  approveDestructive: false,
   runnerTimer: null,
-  runnerSync: null,
-  runnerRenderTree: null,
+  onFilterChanged: null,
 };
 
 const NS = "http://www.w3.org/2000/svg";
+const VIEW_TITLES = {
+  explore: "Explore",
+  run: "Run",
+  history: "History",
+  actions: "Actions",
+};
 
 function h(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
     if (key === "class") node.className = value;
     else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key === "checked") node.checked = Boolean(value);
+    else if (key === "indeterminate") node.indeterminate = Boolean(value);
     else if (key.startsWith("on") && typeof value === "function") {
       node.addEventListener(key.slice(2).toLowerCase(), value);
     } else if (value === true) node.setAttribute(key, "");
@@ -80,6 +98,15 @@ function viewRoot() {
   return $("#view");
 }
 
+function toast(message, tone) {
+  const stack = $("#toast-stack");
+  if (!stack) return;
+  const node = h("div", { class: `toast${tone === "error" ? " error" : ""}` }, message);
+  node.setAttribute("role", tone === "error" ? "alert" : "status");
+  stack.append(node);
+  setTimeout(() => node.remove(), 7000);
+}
+
 function pageHead(title, sub, ...badges) {
   return h(
     "div",
@@ -114,6 +141,15 @@ function durationText(seconds) {
   return `${value.toFixed(2)} s`;
 }
 
+function formatElapsed(seconds) {
+  if (seconds == null) return "—";
+  const value = Number(seconds);
+  if (!Number.isFinite(value)) return "—";
+  if (value < 60) return `${value.toFixed(1)} s`;
+  const minutes = Math.floor(value / 60);
+  return `${minutes}m ${Math.round(value - minutes * 60)}s`;
+}
+
 function totalsText(totals) {
   if (!totals) return "";
   return Object.entries(totals)
@@ -125,7 +161,7 @@ function totalsText(totals) {
 function stat(label, value, note) {
   return h(
     "div",
-    { class: "stat" },
+    { class: "stat compact" },
     h("div", { class: "label" }, label),
     h("div", { class: "value" }, value),
     note ? h("div", { class: "note", title: note }, note) : null
@@ -184,12 +220,21 @@ function isImage(path) {
   return /\.(png|bmp|jpe?g|webp)$/i.test(path);
 }
 
+function truncate(value, length) {
+  const text = String(value);
+  return text.length > length ? `${text.slice(0, length - 1)}…` : text;
+}
+
 function setNav(view) {
   state.view = view;
   if (view !== "run") stopExecutionPolling();
   document.querySelectorAll("#nav button").forEach((button) => {
-    button.classList.toggle("active", button.dataset.view === view);
+    const active = button.dataset.view === view;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   });
+  document.title = `${VIEW_TITLES[view] || "Console"} · Flowwright Console`;
 }
 
 function stopExecutionPolling() {
@@ -201,101 +246,1112 @@ function stopExecutionPolling() {
 
 function startExecutionPolling() {
   stopExecutionPolling();
-  state.runnerTimer = setInterval(refreshRunnerExecutions, 600);
+  state.runnerTimer = setInterval(refreshRunnerExecutions, 400);
 }
 
 function renderWorkspace() {
+  if (!state.overview) return;
   const workspace = state.overview.workspace;
-  $("#workspace").textContent = workspace.root;
-  $("#artifact-root").textContent = workspace.artifact_root
-    ? `evidence · ${workspace.artifact_root}`
-    : "no artifact_root configured";
+  const workspaceNode = $("#workspace");
+  if (workspaceNode) {
+    workspaceNode.textContent = workspace.root;
+    workspaceNode.title = workspace.path || workspace.root;
+  }
+  const artifact = $("#artifact-root");
+  if (artifact) {
+    artifact.textContent = workspace.artifact_root
+      ? `evidence · ${workspace.artifact_root}`
+      : "no artifact_root configured";
+  }
 }
 
-function renderFlowList() {
-  const list = $("#flow-list");
-  list.replaceChildren();
-  const filter = state.filter.trim().toLowerCase();
-  const flows = state.flows.filter((flow) => {
-    if (!filter) return true;
-    const searchable = [
-      flow.id,
-      flow.title || "",
-      flow.path || "",
-      flow.suite || "",
-      ...(flow.tags || []),
-      ...(flow.requirements || []),
-    ].join(" ");
-    return searchable.toLowerCase().includes(filter);
+function buildCollectionIndex(collections) {
+  const byFlow = new Map();
+  for (const collection of collections || []) {
+    for (const flowId of collection.flows || []) {
+      if (!byFlow.has(flowId)) byFlow.set(flowId, []);
+      byFlow.get(flowId).push(collection);
+    }
+  }
+  return { byFlow };
+}
+
+async function loadAllData() {
+  const [overview, flows, collections, actions, runs, executions] = await Promise.all([
+    api("/api/overview"),
+    api("/api/flows"),
+    api("/api/collections"),
+    api("/api/actions"),
+    api("/api/runs"),
+    api("/api/executions"),
+  ]);
+  state.overview = overview;
+  state.flows = flows.flows;
+  state.collections = collections.collections || [];
+  state.collectionsIndex = buildCollectionIndex(state.collections);
+  state.actions = actions;
+  state.runs = runs.runs;
+  state.executions = executions;
+  state.flowDetails.clear();
+  state.flowPromises.clear();
+  if (executions.active) state.activeExecution = executions.active;
+  else state.activeExecution = null;
+}
+
+function flowById(flowId) {
+  return state.flows.find((flow) => flow.id === flowId);
+}
+
+function flowTitle(flowId) {
+  const flow = flowById(flowId);
+  return flow && flow.title ? flow.title : flowId;
+}
+
+function flowDestructiveActions(flow) {
+  const actions = (state.actions && state.actions.actions) || [];
+  const byName = new Map(actions.map((action) => [action.name, action]));
+  return (flow.danger || []).filter((name) => {
+    const action = byName.get(name);
+    return action && action.danger === "destructive";
   });
-  $("#flow-count").textContent = String(flows.length);
-  if (flows.length === 0) {
-    list.append(h("div", { class: "empty" }, "No Flows match."));
-    return;
+}
+
+function selectedRunnerFlows() {
+  return state.flows.filter(
+    (flow) => state.selectedFlows.has(flow.id) && flow.runnable && flow.provider
+  );
+}
+
+function selectedDestructiveActions() {
+  const names = [];
+  for (const flow of selectedRunnerFlows()) {
+    for (const name of flowDestructiveActions(flow)) {
+      if (!names.includes(name)) names.push(name);
+    }
+  }
+  return names;
+}
+
+function runnerFlowSelectable(flow, available) {
+  return Boolean(available && flow.runnable && flow.provider);
+}
+
+function flowVisible(flow) {
+  const filter = state.filter.trim().toLowerCase();
+  const tags = Array.isArray(flow.tags) ? flow.tags : [];
+  for (const tag of state.tagFilter) {
+    if (!tags.includes(tag)) return false;
+  }
+  if (state.runnableOnly && !flow.runnable) return false;
+  if (state.showSelectedOnly && !state.selectedFlows.has(flow.id)) return false;
+  if (state.collectionFilter) {
+    const listed = state.collectionsIndex.byFlow.get(flow.id) || [];
+    if (state.collectionFilter === "unclassified") {
+      if (listed.length > 0) return false;
+    } else if (!listed.some((collection) => collection.key === state.collectionFilter)) {
+      return false;
+    }
+  }
+  if (!filter) return true;
+  const collections = (state.collectionsIndex.byFlow.get(flow.id) || [])
+    .map((collection) => `${collection.kind} ${collection.id}`)
+    .join(" ");
+  const searchable = [
+    flow.id,
+    flow.title || "",
+    flow.path || "",
+    flow.suite || "",
+    flow.provider || "",
+    collections,
+    ...tags,
+    ...(flow.requirements || []),
+  ].join(" ");
+  return searchable.toLowerCase().includes(filter);
+}
+
+function visibleFlows() {
+  return state.flows.filter(flowVisible);
+}
+
+function flowTagCounts() {
+  const counts = new Map();
+  for (const flow of state.flows) {
+    for (const tag of flow.tags || []) {
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+  }
+  return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+function collectionCounts() {
+  const map = new Map();
+  for (const collection of state.collections) map.set(collection.key, collection.flow_count ?? (collection.flows || []).length);
+  let unclassified = 0;
+  for (const flow of state.flows) {
+    if (!(state.collectionsIndex.byFlow.get(flow.id) || []).length) unclassified += 1;
+  }
+  return { map, unclassified };
+}
+
+function buildFlowTree(flows) {
+  const root = {
+    path: "root",
+    label: "All matching flows",
+    children: new Map(),
+    flows: [],
+  };
+  if (state.groupBy === "tag") {
+    for (const flow of flows) {
+      const tags = (flow.tags || []).filter(Boolean);
+      if (!tags.length) {
+        if (!root.children.has("untagged")) {
+          root.children.set("untagged", { path: "tag:__untagged", label: "Untagged", children: new Map(), flows: [] });
+        }
+        root.children.get("untagged").flows.push(flow);
+        continue;
+      }
+      for (const tag of tags) {
+        if (!root.children.has(tag)) {
+          root.children.set(tag, { path: `tag:${tag}`, label: tag, children: new Map(), flows: [] });
+        }
+        root.children.get(tag).flows.push(flow);
+      }
+    }
+    return root;
+  }
+  if (state.groupBy === "collection") {
+    for (const flow of flows) {
+      const collections = state.collectionsIndex.byFlow.get(flow.id) || [];
+      if (!collections.length) {
+        if (!root.children.has("unclassified")) {
+          root.children.set("unclassified", {
+            path: "collection:__unclassified",
+            label: "Unclassified",
+            title: "Flows that belong to no matrix or suite",
+            children: new Map(),
+            flows: [],
+          });
+        }
+        root.children.get("unclassified").flows.push(flow);
+      }
+      for (const collection of collections) {
+        if (!root.children.has(collection.key)) {
+          root.children.set(collection.key, {
+            path: `collection:${collection.key}`,
+            label: `${collection.kind === "matrix" ? "Matrix" : "Suite"} · ${collection.id}`,
+            title: collection.path || collection.id,
+            children: new Map(),
+            flows: [],
+          });
+        }
+        root.children.get(collection.key).flows.push(flow);
+      }
+    }
+    return root;
   }
   for (const flow of flows) {
-    const active = flow.id === state.activeFlow ? " active" : "";
-    list.append(
+    const parts = String(flow.id).split(".").filter(Boolean);
+    let node = root;
+    let prefix = "";
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      const segment = parts[index];
+      prefix = prefix ? `${prefix}.${segment}` : segment;
+      if (!node.children.has(segment)) {
+        node.children.set(segment, {
+          path: `ns:${prefix}`,
+          label: segment,
+          children: new Map(),
+          flows: [],
+        });
+      }
+      node = node.children.get(segment);
+    }
+    node.flows.push(flow);
+  }
+  return root;
+}
+
+function selectableFlowsInNode(node, available, seen = new Set(), output = []) {
+  for (const flow of node.flows) {
+    if (runnerFlowSelectable(flow, available) && !seen.has(flow.id)) {
+      seen.add(flow.id);
+      output.push(flow);
+    }
+  }
+  for (const child of node.children.values()) {
+    selectableFlowsInNode(child, available, seen, output);
+  }
+  return output;
+}
+
+function focusDataKey(key) {
+  if (!key) return;
+  const target = Array.from(document.querySelectorAll("[data-filter-key]"))
+    .find((element) => element.dataset.filterKey === key);
+  if (target) target.focus();
+}
+
+function renderFilterPanel(host, onRedraw) {
+  host.replaceChildren();
+  const change = (key) => {
+    onRedraw(key);
+  };
+  const tagCounts = flowTagCounts();
+  const tagsGroup = h(
+    "div",
+    { class: "filter-group" },
+    h(
+      "div",
+      { class: "filter-label-col" },
+      h("span", { class: "filter-label" }, "Tags"),
+      h("span", { class: "filter-hint" }, state.tagFilter.size ? "all match" : "filter by tag")
+    ),
+    h("div", { class: "filter-chips" },
+      tagCounts.length === 0
+        ? h("span", { class: "faint" }, "No tags declared in this workspace.")
+        : tagCounts.map(([tag, count]) => {
+            const active = state.tagFilter.has(tag);
+            return h(
+              "button",
+              {
+                type: "button",
+                class: `filter-chip${active ? " active" : ""}`,
+                "data-filter-key": `tag:${tag}`,
+                "aria-pressed": active ? "true" : "false",
+                onclick: () => {
+                  if (state.tagFilter.has(tag)) state.tagFilter.delete(tag);
+                  else state.tagFilter.add(tag);
+                  change(`tag:${tag}`);
+                },
+              },
+              h("span", { class: "label" }, tag),
+              h("span", { class: "count" }, String(count))
+            );
+          })
+    )
+  );
+
+  const collectionCountsValue = collectionCounts();
+  const collectionChips = [
+    h(
+      "button",
+      {
+        type: "button",
+        class: `filter-chip${state.collectionFilter === null ? " active" : ""}`,
+        "data-filter-key": "collection:all",
+        "aria-pressed": state.collectionFilter === null ? "true" : "false",
+        onclick: () => {
+          state.collectionFilter = null;
+          change("collection:all");
+        },
+      },
+      h("span", { class: "label" }, "All flows"),
+      h("span", { class: "count" }, String(state.flows.length))
+    ),
+  ];
+  for (const collection of state.collections) {
+    const active = state.collectionFilter === collection.key;
+    collectionChips.push(
       h(
         "button",
         {
-          class: `flow-item${active}`,
           type: "button",
-          title: flow.path || flow.id,
-          onclick: () => selectFlow(flow.id),
+          class: `filter-chip${active ? " active" : ""}`,
+          "data-filter-key": `collection:${collection.key}`,
+          "aria-pressed": active ? "true" : "false",
+          title: collection.path || collection.id,
+          onclick: () => {
+            state.collectionFilter = active ? null : collection.key;
+            change(`collection:${collection.key}`);
+          },
         },
-        h("span", { class: `dot${flow.runnable ? " runnable" : ""}` }),
-        h(
-          "span",
-          { class: "body" },
-          h("span", { class: "title" }, flow.title || flow.id),
-          h("span", { class: "id" }, flow.id, flow.runnable ? "" : " · reusable")
-        )
+        h("span", { class: "kind" }, collection.kind === "matrix" ? "matrix" : "suite"),
+        h("span", { class: "label" }, collection.id),
+        h("span", { class: "count" }, String(collectionCountsValue.map.get(collection.key) ?? 0))
       )
     );
   }
+  collectionChips.push(
+    h(
+      "button",
+      {
+        type: "button",
+        class: `filter-chip${state.collectionFilter === "unclassified" ? " active" : ""}`,
+        "data-filter-key": "collection:unclassified",
+        "aria-pressed": state.collectionFilter === "unclassified" ? "true" : "false",
+        onclick: () => {
+          state.collectionFilter = state.collectionFilter === "unclassified" ? null : "unclassified";
+          change("collection:unclassified");
+        },
+      },
+      h("span", { class: "label" }, "Unclassified"),
+      h("span", { class: "count" }, String(collectionCountsValue.unclassified))
+    )
+  );
+  const collectionsGroup = h(
+    "div",
+    { class: "filter-group" },
+    h("div", { class: "filter-label-col" }, h("span", { class: "filter-label" }, "Collections")),
+    h("div", { class: "filter-chips" }, collectionChips)
+  );
+
+  const groupOptions = [
+    ["namespace", "Namespace"],
+    ["tag", "Tag"],
+    ["collection", "Collection"],
+  ];
+  const groupControl = h(
+    "div",
+    { class: "filter-group" },
+    h("div", { class: "filter-label-col" }, h("span", { class: "filter-label" }, "Tree grouping")),
+    h(
+      "div",
+      { class: "segmented", role: "group", "aria-label": "Group flows in the tree" },
+      groupOptions.map(([value, label]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: state.groupBy === value ? "active" : "",
+            "data-filter-key": `group:${value}`,
+            "aria-pressed": state.groupBy === value ? "true" : "false",
+            onclick: () => {
+              state.groupBy = value;
+              change(`group:${value}`);
+            },
+          },
+          label
+        )
+      )
+    )
+  );
+
+  const options = h(
+    "div",
+    { class: "filter-options" },
+    h(
+      "label",
+      { class: "check-label" },
+      h("input", {
+        type: "checkbox",
+        "data-filter-key": "option:runnable",
+        checked: state.runnableOnly,
+        onchange: (event) => {
+          state.runnableOnly = event.target.checked;
+          change("option:runnable");
+        },
+      }),
+      h("span", {}, "Runnable only")
+    ),
+    h(
+      "label",
+      { class: "check-label" },
+      h("input", {
+        type: "checkbox",
+        "data-filter-key": "option:selected",
+        checked: state.showSelectedOnly,
+        onchange: (event) => {
+          state.showSelectedOnly = event.target.checked;
+          change("option:selected");
+        },
+      }),
+      h("span", {}, "Selected only")
+    )
+  );
+
+  host.append(tagsGroup, collectionsGroup, groupControl, options);
+}
+
+function createTreeRenderer(host, options) {
+  function draw() {
+    const previousFocusKey =
+      document.activeElement && document.activeElement.dataset
+        ? document.activeElement.dataset.focusKey
+        : null;
+    const flows = options.flows();
+    const available =
+      typeof options.available === "function" ? options.available() : options.available;
+    const busy = typeof options.busy === "function" ? options.busy() : options.busy;
+    host.replaceChildren();
+    const tree = buildFlowTree(flows);
+    if (flows.length === 0) {
+      host.append(h("div", { class: "empty" }, "No Flows match the current filters."));
+      options.onSelectionChanged?.();
+      return;
+    }
+
+    function appendLeaf(flow, depth, parentPath) {
+      const enabled = runnerFlowSelectable(flow, available);
+      const focusKey = `flow:${parentPath}:${flow.id}`;
+      const checkbox = h("input", {
+        type: "checkbox",
+        "data-flow-id": flow.id,
+        "data-focus-key": focusKey,
+        "aria-label": `Select ${flow.id}`,
+      });
+      checkbox.checked = state.selectedFlows.has(flow.id);
+      checkbox.disabled = Boolean(busy) || !enabled;
+      checkbox.addEventListener("change", () => {
+        if (checkbox.checked) state.selectedFlows.add(flow.id);
+        else state.selectedFlows.delete(flow.id);
+        draw();
+      });
+      const tags = flow.tags || [];
+      const visibleTags = tags.slice(0, 3);
+      const hiddenTags = tags.length - visibleTags.length;
+      const danger = flowDestructiveActions(flow);
+      const meta = h("div", { class: "tree-meta" });
+      if (!flow.runnable) meta.append(pill("reusable", "purple"));
+      else if (!flow.provider) meta.append(pill("no provider", "yellow"));
+      if (visibleTags.length) {
+        meta.append(
+          h(
+            "div",
+            { class: "chips" },
+            visibleTags.map((tag) => chip(tag)),
+            hiddenTags > 0 ? chip(`+${hiddenTags}`) : null
+          )
+        );
+      }
+      if (danger.length) meta.append(chipList(danger, "danger"));
+      host.append(
+        h(
+          "div",
+          {
+            class: `tree-row leaf${flow.id === state.activeFlow ? " active" : ""}`,
+            "data-flow-id": flow.id,
+            style: `padding-left:${8 + depth * 16}px`,
+          },
+          h("span", { class: "tree-spacer" }),
+          h("label", { class: "tree-check", title: `Select ${flow.id}` }, checkbox),
+          h(
+            "div",
+            { class: "tree-flow" },
+            h(
+              "a",
+              {
+                href: "#",
+                class: "flow-link flow-title",
+                onclick: (event) => {
+                  event.preventDefault();
+                  options.onSelectFlow(flow.id);
+                },
+              },
+              flow.title || flow.id
+            ),
+            h("span", { class: "flow-id" }, flow.id)
+          ),
+          meta
+        )
+      );
+    }
+
+    function appendGroup(node, depth) {
+      const collapsed = state.collapsedTree.has(node.path);
+      const selectable = selectableFlowsInNode(node, available);
+      const total = selectable.length;
+      const selected = selectable.filter((flow) => state.selectedFlows.has(flow.id)).length;
+      const focusKey = `group:${node.path}`;
+      const checkbox = h("input", {
+        type: "checkbox",
+        "data-focus-key": focusKey,
+        "aria-label": node.path === "root" ? "Select all shown Flows" : `Select group ${node.label}`,
+      });
+      checkbox.checked = total > 0 && selected === total;
+      checkbox.indeterminate = selected > 0 && selected < total;
+      checkbox.disabled = Boolean(busy) || total === 0;
+      checkbox.addEventListener("change", () => {
+        for (const flow of selectable) {
+          if (checkbox.checked) state.selectedFlows.add(flow.id);
+          else state.selectedFlows.delete(flow.id);
+        }
+        draw();
+      });
+      const hasChildren = node.children.size > 0 || node.flows.length > 0;
+      const hasNested = node.children.size > 0;
+      const toggle = hasNested
+        ? h(
+            "button",
+            {
+              type: "button",
+              class: "tree-toggle",
+              "data-focus-key": `toggle:${node.path}`,
+              "aria-label": collapsed ? `Expand ${node.label}` : `Collapse ${node.label}`,
+              "aria-expanded": collapsed ? "false" : "true",
+              onclick: () => {
+                if (state.collapsedTree.has(node.path)) state.collapsedTree.delete(node.path);
+                else state.collapsedTree.add(node.path);
+                draw();
+              },
+            },
+            collapsed ? "▸" : "▾"
+          )
+        : h("span", { class: "tree-spacer" });
+      host.append(
+        h(
+          "div",
+          {
+            class: `tree-row group${node.path === "root" ? " root" : ""}`,
+            style: `padding-left:${8 + depth * 16}px`,
+          },
+          toggle,
+          h("label", { class: "tree-check", title: `Select group ${node.label}` }, checkbox),
+          h("span", { class: "tree-label", title: node.title || node.label }, node.label),
+          h("span", { class: "tree-count" }, `${selected}/${total}`)
+        )
+      );
+      if (collapsed || !hasChildren) return;
+      const childNodes = [...node.children.values()].sort((a, b) => a.label.localeCompare(b.label));
+      for (const flow of [...node.flows].sort((a, b) => a.id.localeCompare(b.id))) {
+        appendLeaf(flow, depth + 1, node.path);
+      }
+      for (const child of childNodes) appendGroup(child, depth + 1);
+    }
+
+    appendGroup(tree, 0);
+    options.onSelectionChanged?.();
+    if (previousFocusKey) {
+      const target = Array.from(host.querySelectorAll("[data-focus-key]"))
+        .find((element) => element.dataset.focusKey === previousFocusKey);
+      if (target) target.focus();
+    }
+  }
+  return { draw };
+}
+
+function tableToolbar({ redrawTree, sync, available, busy, showRunButton }) {
+  const selectedCount = h("span", { class: "selected-count" });
+  const selectAll = h(
+    "button",
+    {
+      type: "button",
+      class: "pill",
+      onclick: () => {
+        const flows = visibleFlows().filter((flow) => runnerFlowSelectable(flow, available()));
+        for (const flow of flows) state.selectedFlows.add(flow.id);
+        redrawTree();
+      },
+    },
+    "Select shown"
+  );
+  const invert = h(
+    "button",
+    {
+      type: "button",
+      class: "pill",
+      onclick: () => {
+        const flows = visibleFlows().filter((flow) => runnerFlowSelectable(flow, available()));
+        for (const flow of flows) {
+          if (state.selectedFlows.has(flow.id)) state.selectedFlows.delete(flow.id);
+          else state.selectedFlows.add(flow.id);
+        }
+        redrawTree();
+      },
+    },
+    "Invert shown"
+  );
+  const clear = h(
+    "button",
+    {
+      type: "button",
+      class: "pill",
+      onclick: () => {
+        state.selectedFlows.clear();
+        redrawTree();
+      },
+    },
+    "Clear"
+  );
+  const runButton = showRunButton
+    ? h(
+        "button",
+        {
+          type: "button",
+          class: "pill blue",
+          onclick: () => showRunner(true),
+        },
+        "Review in Run"
+      )
+    : null;
+  const toolbar = h(
+    "div",
+    { class: "toolbar tree-toolbar" },
+    h("div", { class: "toolbar-left" }, selectAll, invert, clear),
+    h("div", { class: "toolbar-left" }, selectedCount, runButton)
+  );
+  function syncToolbar() {
+    const flows = visibleFlows();
+    const selected = selectedRunnerFlows();
+    selectedCount.textContent = `${selected.length} selected · ${flows.length} of ${state.flows.length} shown`;
+    const disabled = Boolean(busy()) || !available();
+    selectAll.disabled = disabled;
+    invert.disabled = disabled;
+    clear.disabled = disabled || state.selectedFlows.size === 0;
+    if (runButton) runButton.disabled = disabled || selected.length === 0;
+  }
+  return { toolbar, syncToolbar };
+}
+
+function loadFlowDetail(flowId) {
+  if (state.flowDetails.has(flowId)) return Promise.resolve(state.flowDetails.get(flowId));
+  if (state.flowPromises.has(flowId)) return state.flowPromises.get(flowId);
+  const promise = api(`/api/flows/${encodeURIComponent(flowId)}`).then(
+    (detail) => {
+      state.flowDetails.set(flowId, detail);
+      state.flowPromises.delete(flowId);
+      return detail;
+    },
+    (error) => {
+      state.flowPromises.delete(flowId);
+      throw error;
+    }
+  );
+  state.flowPromises.set(flowId, promise);
+  return promise;
 }
 
 function selectFlow(flowId) {
   state.activeFlow = flowId;
   state.activeRun = null;
-  setNav("");
-  renderFlowList();
-  const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, `Loading ${flowId}…`));
-  api(`/api/flows/${encodeURIComponent(flowId)}`)
-    .then(showFlow)
-    .catch(renderError);
+  if (state.view !== "explore") {
+    showExplore();
+    return;
+  }
+  if (typeof state.exploreTreeDraw === "function") state.exploreTreeDraw();
+  if (typeof state.exploreSyncControls === "function") state.exploreSyncControls();
+  renderPreviewPane();
 }
 
-function showOverview() {
-  state.activeFlow = null;
+function showExplore() {
   state.activeRun = null;
-  setNav("overview");
-  renderFlowList();
-  const overview = state.overview;
+  setNav("explore");
   const root = viewRoot();
   root.replaceChildren();
+  if (!state.overview) {
+    root.append(h("div", { class: "loading" }, "Loading the workspace…"));
+    return;
+  }
+  const overview = state.overview;
+  const collections = state.collections;
+  const matrices = collections.filter((collection) => collection.kind === "matrix").length;
+  const suites = collections.filter((collection) => collection.kind === "suite").length;
+  const tagCount = flowTagCounts().length;
   root.append(
     pageHead(
-      "Overview",
-      overview.workspace.root,
-      pill(`registry ${overview.workspace.registry_version || "—"}`, "mono"),
-      h("button", { class: "pill blue", type: "button", onclick: refreshAll }, "Refresh")
+      "Explore flows",
+      "See how many Flows exist, group them by namespace, tag, matrix or suite, then preview a Flow's design.",
+      h("button", { class: "pill blue", type: "button", onclick: refreshExplore }, "Refresh")
     )
   );
   root.append(
     h(
       "div",
-      { class: "grid-cards" },
+      { class: "stat-grid" },
       stat("Flows", overview.flows.total, `${overview.flows.runnable} runnable · ${overview.flows.reusable} reusable`),
-      stat("Actions", overview.actions.total, `${overview.actions.required_uncovered.length} required uncovered · ${(overview.actions.waived || []).length} waived`),
-      stat("Suites", (overview.suites || {}).total || 0, ((overview.suites || {}).ids || []).join(", ") || "none"),
-      stat("Runs", overview.runs.total, statusSummary(overview.runs.by_status)),
-      stat("Roots", overview.workspace.roots.length, overview.workspace.artifact_root || "no artifact root")
+      stat(
+        "Collections",
+        collections.length,
+        `${matrices} ${matrices === 1 ? "matrix" : "matrices"} · ${suites} ${suites === 1 ? "suite" : "suites"}`
+      ),
+      stat("Tags", tagCount, "available as tree groups and filters"),
+      stat("Runs", overview.runs.total, statusSummary(overview.runs.by_status))
     )
   );
 
+  const searchInput = h("input", {
+    type: "search",
+    id: "explore-search",
+    "data-flow-search": true,
+    placeholder: "Filter by id, title, tag or path",
+    autocomplete: "off",
+    spellcheck: "false",
+    "aria-label": "Filter flows",
+  });
+  searchInput.value = state.filter;
+  const searchBox = h(
+    "div",
+    { class: "search-box" },
+    searchInput,
+    h("kbd", { "aria-hidden": "true" }, "/")
+  );
+  const filtersHost = h("div", { class: "filter-panel" });
+  const treeHost = h("div", { id: "explore-tree", class: "flow-tree" });
+  const treeScroll = h("div", { class: "tree-scroll" }, treeHost);
+  const available = () => (state.executions ? Boolean(state.executions.available) : true);
+  const busy = () => Boolean(state.executions && state.executions.active);
+  const toolbar = tableToolbar({
+    redrawTree: () => tree.draw(),
+    sync: () => syncControls(),
+    available,
+    busy,
+    showRunButton: true,
+  });
+  const treePane = h(
+    "section",
+    { class: "panel tree-pane" },
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", {}, "Flow tree"),
+      h("span", { class: "hint" }, "Group by namespace, tag or collection")
+    ),
+    h("div", { class: "panel-body" }, searchBox, filtersHost, toolbar.toolbar, treeScroll)
+  );
+  const previewHost = h("div", { id: "flow-preview", class: "preview-pane" });
+  root.append(h("div", { class: "explore-layout" }, treePane, previewHost));
+  appendCoverageDetails(root, overview);
+
+  const tree = createTreeRenderer(treeHost, {
+    flows: () => visibleFlows(),
+    available,
+    busy,
+    onSelectFlow: selectFlow,
+    onSelectionChanged: () => syncControls(),
+  });
+  function drawFilters() {
+    renderFilterPanel(filtersHost, (focusKey) => {
+      drawFilters();
+      tree.draw();
+      focusDataKey(focusKey);
+    });
+  }
+  function syncControls() {
+    toolbar.syncToolbar();
+    if (state.activeFlow) {
+      const previewCheck = $("#preview-select-flow");
+      if (previewCheck) {
+        previewCheck.checked = state.selectedFlows.has(state.activeFlow);
+        previewCheck.disabled =
+          Boolean(busy()) ||
+          !(available()) ||
+          !runnerFlowSelectable(flowById(state.activeFlow) || {}, available());
+      }
+      const runButton = $("#preview-run-flow");
+      if (runButton) {
+        runButton.disabled = Boolean(busy()) || !(available());
+      }
+    }
+  }
+  function applyFilters() {
+    drawFilters();
+    tree.draw();
+  }
+  state.exploreTreeDraw = () => tree.draw();
+  state.exploreSyncControls = syncControls;
+  state.onFilterChanged = () => {
+    searchInput.value = state.filter;
+    tree.draw();
+  };
+  searchInput.addEventListener("input", () => {
+    state.filter = searchInput.value;
+    tree.draw();
+  });
+  drawFilters();
+  tree.draw();
+  syncControls();
+  renderPreviewPane();
+}
+
+function renderPreviewPane() {
+  const host = $("#flow-preview");
+  if (!host) return;
+  if (!state.activeFlow) {
+    host.replaceChildren(
+      h(
+        "section",
+        { class: "panel preview-empty" },
+        h("strong", {}, "Select a Flow to preview"),
+        h("span", {}, "Its graph, steps, tags and collection membership will appear here.")
+      )
+    );
+    return;
+  }
+  const flowId = state.activeFlow;
+  const detail = state.flowDetails.get(flowId);
+  if (!detail) {
+    host.replaceChildren(
+      h(
+        "section",
+        { class: "panel preview-empty" },
+        h("strong", {}, "Loading Flow preview…"),
+        h("span", { class: "mono" }, flowId)
+      )
+    );
+    loadFlowDetail(flowId)
+      .then(() => {
+        if (state.view === "explore" && state.activeFlow === flowId) renderPreviewPane();
+      })
+      .catch((error) => {
+        if (state.view !== "explore" || state.activeFlow !== flowId) return;
+        host.replaceChildren(h("div", { class: "error-box" }, String(error && error.message ? error.message : error)));
+      });
+    return;
+  }
+  renderFlowPreview(host, detail);
+}
+
+function renderFlowPreview(host, detail) {
+  const flow = detail.flow;
+  const inventory = detail.inventory;
+  const run = flow.run || {};
+  const graph = detail.graph;
+  const collections = state.collectionsIndex.byFlow.get(flow.id) || [];
+  const destructive = flowDestructiveActions(flow);
+  const canRun = inventory.runnable && run.provider;
+  const quickCheckbox = h("input", {
+    type: "checkbox",
+    id: "preview-select-flow",
+    checked: state.selectedFlows.has(flow.id),
+  });
+  quickCheckbox.disabled =
+    !canRun ||
+    Boolean(state.executions && state.executions.active) ||
+    (state.executions ? !state.executions.available : false);
+  quickCheckbox.addEventListener("change", () => {
+    if (quickCheckbox.checked) state.selectedFlows.add(flow.id);
+    else state.selectedFlows.delete(flow.id);
+    if (typeof state.exploreTreeDraw === "function") state.exploreTreeDraw();
+    if (typeof state.exploreSyncControls === "function") state.exploreSyncControls();
+  });
+  const runButton = h(
+    "button",
+    {
+      type: "button",
+      class: "pill blue big",
+      id: "preview-run-flow",
+      onclick: () => startFlow(flow.id),
+      disabled:
+        !canRun ||
+        Boolean(state.executions && state.executions.active) ||
+        (state.executions ? !state.executions.available : false),
+    },
+    "Run this Flow"
+  );
+  const badges = h(
+    "div",
+    { class: "preview-badges" },
+    pill(inventory.runnable ? "runnable" : "reusable", inventory.runnable ? "green" : "purple"),
+    run.provider ? pill(`provider ${run.provider}`, "blue") : null,
+    flow.suite ? pill(`suite ${flow.suite}`, "mono") : null,
+    ...(inventory.tags || []).map((tag) => pill(tag, "mono")),
+    ...(collections.length
+      ? collections.map((collection) => pill(`${collection.kind} · ${collection.id}`, "mono"))
+      : [pill("unclassified", "mono")]),
+    ...(destructive.length ? [pill(`destructive: ${destructive.join(", ")}`, "red")] : [])
+  );
+  const hero = h(
+    "section",
+    { class: "panel preview-hero" },
+    h(
+      "div",
+      { class: "preview-title-row" },
+      h("div", {}, h("h2", {}, flow.title || flow.id), h("div", { class: "id" }, flow.id)),
+      h(
+        "div",
+        { class: "preview-actions" },
+        canRun ? runButton : null,
+        canRun
+          ? h("label", { class: "check-label" }, quickCheckbox, h("span", {}, "Selected for batch"))
+          : null
+      )
+    ),
+    flow.description ? h("p", { class: "preview-desc" }, flow.description) : null,
+    badges
+  );
+  const stats = h(
+    "div",
+    { class: "stat-grid" },
+    stat("Steps", graph.nodes.length - 1, `${(graph.actions || []).length} Actions`),
+    stat("Actions", (inventory.actions || []).length, (inventory.actions || []).join(", ") || "none"),
+    stat("Calls", (inventory.calls || []).length, (inventory.calls || []).join(", ") || "none"),
+    stat("Covers", (inventory.covers || []).length, (inventory.covers || []).join(", ") || "none")
+  );
+  const graphPanel = panel("Flow graph", `${graph.nodes.length - 1} step node(s) · top to bottom execution`, graphView(graph));
+  const stepsPanel = panel("Steps", "execution order", stepList(graph), true);
+  const detailsPanel = panel(
+    "Details",
+    null,
+    kv([
+      ["Flow id", h("span", { class: "mono" }, flow.id)],
+      ["Path", h("span", { class: "mono" }, detail.path)],
+      ["Provider", run.provider || "—"],
+      ["Suite", inventory.suite || "—"],
+      ["Tags", chipList(inventory.tags || [])],
+      ["Collections", collections.length ? chipList(collections.map((collection) => `${collection.kind} ${collection.id}`)) : chip("none", "blank")],
+      ["Requirements", chipList(inventory.requirements || [])],
+      ["Covers", chipList(inventory.covers || [])],
+      ["Danger closure", chipList(inventory.danger || [], "danger")],
+    ])
+  );
+  const raw = h("details", { class: "raw" }, h("summary", {}, "Flow document"));
+  raw.append(h("pre", { class: "json" }, JSON.stringify(flow, null, 2)));
+  host.replaceChildren(
+    hero,
+    stats,
+    graphPanel,
+    h("div", { class: "preview-columns" }, stepsPanel, detailsPanel),
+    h("section", { class: "panel" }, raw)
+  );
+}
+
+function graphView(graph) {
+  const nodeIds = new Set(graph.nodes.map((node) => node.id));
+  const depth = new Map([["$", 0]]);
+  for (let pass = 0; pass < graph.nodes.length + 1; pass += 1) {
+    let changed = false;
+    for (const edge of graph.edges) {
+      if (!depth.has(edge.from) || !nodeIds.has(edge.to)) continue;
+      const next = depth.get(edge.from) + 1;
+      if ((depth.get(edge.to) ?? -1) < next && next <= graph.nodes.length) {
+        depth.set(edge.to, next);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  for (const node of graph.nodes) if (!depth.has(node.id)) depth.set(node.id, 0);
+
+  const groups = new Map();
+  for (const node of graph.nodes) {
+    const level = depth.get(node.id);
+    if (!groups.has(level)) groups.set(level, []);
+    groups.get(level).push(node);
+  }
+  const nodeWidth = 238;
+  const nodeHeight = 44;
+  const gapX = 26;
+  const gapY = 34;
+  const pad = 22;
+  let maxCols = 1;
+  let maxLevel = 0;
+  for (const [level, nodes] of groups) {
+    maxCols = Math.max(maxCols, nodes.length);
+    maxLevel = Math.max(maxLevel, level);
+  }
+  const width = Math.max(320, pad * 2 + maxCols * (nodeWidth + gapX) - gapX);
+  const height = Math.max(104, pad * 2 + (maxLevel + 1) * (nodeHeight + gapY) - gapY);
+  const positions = new Map();
+  for (const [level, nodes] of groups) {
+    const rowWidth = nodes.length * (nodeWidth + gapX) - gapX;
+    const startX = (width - rowWidth) / 2;
+    nodes.forEach((node, index) => {
+      positions.set(node.id, {
+        x: startX + index * (nodeWidth + gapX),
+        y: pad + level * (nodeHeight + gapY),
+      });
+    });
+  }
+  const picture = svg("svg", {
+    width,
+    height,
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-label": "Flow graph",
+  });
+  const arrowDefs = svg(
+    "defs",
+    {},
+    ["next", "call_flow", "finally", "branch"].map((kind) => {
+      const id = kind === "next" ? "graph-arrow" : `graph-arrow-${kind}`;
+      const cls = kind === "next" ? "graph-arrow" : `graph-arrow ${kind}`;
+      return svg(
+        "marker",
+        {
+          id,
+          viewBox: "0 0 10 10",
+          refX: 8,
+          refY: 5,
+          markerWidth: 7,
+          markerHeight: 7,
+          orient: "auto-start-reverse",
+        },
+        svg("path", { class: cls, d: "M 0 1 L 9 5 L 0 9 Z" })
+      );
+    })
+  );
+  picture.append(arrowDefs);
+
+  for (const edge of graph.edges) {
+    const from = positions.get(edge.from);
+    const to = positions.get(edge.to);
+    if (!from || !to || edge.from === edge.to) continue;
+    let d;
+    if (to.y > from.y) {
+      const x1 = from.x + nodeWidth / 2;
+      const y1 = from.y + nodeHeight;
+      const x2 = to.x + nodeWidth / 2;
+      const y2 = to.y - 3;
+      const bend = Math.max(18, (y2 - y1) / 2);
+      d = `M ${x1} ${y1} C ${x1} ${y1 + bend}, ${x2} ${y2 - bend}, ${x2} ${y2}`;
+    } else {
+      const x1 = from.x + nodeWidth / 2;
+      const y1 = from.y + nodeHeight / 2;
+      const x2 = to.x + nodeWidth / 2;
+      const y2 = to.y + nodeHeight / 2;
+      d = `M ${x1} ${y1} C ${x1 + 42} ${y1}, ${x2 - 42} ${y2}, ${x2} ${y2}`;
+    }
+    const kind = edge.kind || "next";
+    const marker = kind === "next" ? "graph-arrow" : `graph-arrow-${kind}`;
+    picture.append(
+      svg("path", {
+        class: `graph-edge ${kind}`,
+        d,
+        "marker-end": `url(#${marker})`,
+      })
+    );
+  }
+
+  for (const node of graph.nodes) {
+    const position = positions.get(node.id);
+    const label = node.action || node.flow || (node.kind === "flow" ? "Flow root" : node.kind);
+    const subtitle =
+      node.id === "$"
+        ? "flow start"
+        : node.kind === "flow_ref"
+          ? `flow ref · ${node.flow}`
+          : node.id;
+    const title = `${node.id} · ${node.kind}${node.action ? ` · ${node.action}` : ""}${node.description ? `\n${node.description}` : ""}`;
+    picture.append(
+      svg(
+        "g",
+        { class: `graph-node ${node.kind}` },
+        svg("title", {}, title),
+        svg("rect", { x: position.x, y: position.y, width: nodeWidth, height: nodeHeight, rx: 8 }),
+        svg("text", { class: "label", x: position.x + 11, y: position.y + 17 }, truncate(label, 28)),
+        svg("text", { class: "kind", x: position.x + 11, y: position.y + 33 }, truncate(subtitle, 32))
+      )
+    );
+  }
+  return h("div", { class: "graph-wrap" }, picture);
+}
+
+function stepList(graph) {
+  const list = h("div", { class: "step-list" });
+  for (const node of graph.nodes) {
+    if (node.id === "$") continue;
+    const indent = Math.max(0, node.id.split("/").length - 2);
+    const meta = h("div", { class: "step-meta" });
+    if (node.danger && node.danger !== "none") meta.append(pill(node.danger, "red"));
+    for (const effect of node.effects || []) meta.append(pill(effect, "mono"));
+    list.append(
+      h(
+        "div",
+        { class: "step-row" },
+        h(
+          "div",
+          { class: "step-main", style: `padding-left:${indent * 16}px` },
+          h("span", { class: "step-kind" }, node.kind),
+          h("span", { class: "step-name" }, node.action || node.flow || node.id),
+          node.description ? h("span", { class: "step-desc" }, node.description) : null
+        ),
+        meta
+      )
+    );
+  }
+  return list;
+}
+
+function collectGaps(overview) {
   const gaps = [];
   if (overview.flows.unreachable.length) gaps.push(["Unreachable Flows", overview.flows.unreachable, ""]);
   if (overview.flows.duplicates.length) gaps.push(["Duplicate ids", overview.flows.duplicates, ""]);
@@ -313,7 +1369,12 @@ function showOverview() {
   if ((overview.actions.unmatched_required || []).length) {
     gaps.push(["Required patterns matching no Action", overview.actions.unmatched_required, "danger"]);
   }
-  const gapBody = gaps.length
+  return gaps;
+}
+
+function appendCoverageDetails(root, overview) {
+  const gaps = collectGaps(overview);
+  const body = gaps.length
     ? h(
         "div",
         { class: "kv" },
@@ -322,22 +1383,728 @@ function showOverview() {
           h("dd", {}, chipList(values, className)),
         ])
       )
-    : h("div", { class: "empty" }, "No coverage gaps.");
+    : h("div", { class: "empty" }, "No coverage or declaration gaps detected.");
+  const details = h(
+    "details",
+    { class: "panel coverage-details" },
+    h(
+      "summary",
+      {},
+      gaps.length
+        ? `Coverage and declaration checks · ${gaps.length} item${gaps.length === 1 ? "" : "s"} need attention`
+        : "Coverage and declaration checks · all clear"
+    ),
+    h("div", { class: "panel-body" }, body)
+  );
+  root.append(details);
+}
 
-  root.append(panel("Coverage gaps", "derived from the workspace index", gapBody));
-  const suites = (overview.suites || {}).items || [];
-  if (suites.length) {
-    root.append(panel("Suites", `${suites.length} declared`, suitesTable(suites), true));
+async function refreshExplore() {
+  try {
+    await loadAllData();
+    renderWorkspace();
+    if (state.view === "explore") showExplore();
+  } catch (error) {
+    toast(String(error && error.message ? error.message : error), "error");
   }
-  const matrices = (overview.matrices || {}).items || [];
-  if (matrices.length) {
-    root.append(panel("Matrices", `${overview.matrices.total} result(s)`, matricesTable(matrices), true));
+}
+
+function showRunner(resetCompleted) {
+  stopExecutionPolling();
+  if (resetCompleted) {
+    state.completedExecution = null;
   }
-  const suiteResults = (overview.suite_results || {}).items || [];
-  if (suiteResults.length) {
-    root.append(panel("Suite runs", `${overview.suite_results.total} result(s)`, suiteResultsTable(suiteResults), true));
+  state.activeFlow = null;
+  state.activeRun = null;
+  setNav("run");
+  const root = viewRoot();
+  root.replaceChildren(h("div", { class: "loading" }, "Loading executions…"));
+  api("/api/executions")
+    .then((data) => {
+      if (state.view !== "run") return;
+      state.executions = data;
+      if (data.active) {
+        state.activeExecution = data.active;
+        state.completedExecution = null;
+      } else if (!state.completedExecution) {
+        state.activeExecution = null;
+      }
+      renderRunnerView();
+      if (data.active) startExecutionPolling();
+    })
+    .catch(renderError);
+}
+
+function renderRunnerView() {
+  const root = viewRoot();
+  root.replaceChildren();
+  const data = state.executions || {
+    available: false,
+    active: null,
+    recent: [],
+    reason: "unavailable",
+  };
+  const active = data.active || state.activeExecution;
+  if (active) {
+    renderLiveView(root, active, data);
+    return;
   }
-  root.append(panel("Recent runs", "newest evidence directories", runsTable(overview.runs.recent), true));
+  if (state.completedExecution) {
+    renderCompletedView(root, state.completedExecution, data);
+    return;
+  }
+  renderRunSelectionView(root, data);
+}
+
+function renderRunSelectionView(root, data) {
+  const available = Boolean(data.available);
+  const searchInput = h("input", {
+    type: "search",
+    id: "run-search",
+    "data-flow-search": true,
+    placeholder: "Filter by id, title, tag or path",
+    autocomplete: "off",
+    spellcheck: "false",
+    "aria-label": "Filter flows for the batch",
+  });
+  searchInput.value = state.filter;
+  const searchBox = h(
+    "div",
+    { class: "search-box" },
+    searchInput,
+    h("kbd", { "aria-hidden": "true" }, "/")
+  );
+  const filtersHost = h("div", { class: "filter-panel" });
+  const treeHost = h("div", { id: "runner-tree", class: "flow-tree" });
+  const treeScroll = h("div", { class: "tree-scroll" }, treeHost);
+  const isAvailable = () => available;
+  const isBusy = () => !available;
+  const toolbar = tableToolbar({
+    redrawTree: () => tree.draw(),
+    sync: () => syncSelection(),
+    available: isAvailable,
+    busy: isBusy,
+    showRunButton: false,
+  });
+  const treePane = h(
+    "section",
+    { class: "panel tree-pane" },
+    h(
+      "div",
+      { class: "panel-head" },
+      h("h2", {}, "Select Flows"),
+      h("span", { class: "hint" }, "Group, filter, then check the runnable leaves")
+    ),
+    h("div", { class: "panel-body" }, searchBox, filtersHost, toolbar.toolbar, treeScroll)
+  );
+
+  const queueHost = h("div", { class: "queue-list" });
+  const approvalInput = h("input", { id: "runner-approve", type: "checkbox" });
+  const approvalLabel = h("span", {});
+  const approvalWrap = h("div", { class: "approval-row", hidden: true }, h("label", { class: "check-label" }, approvalInput, approvalLabel));
+  approvalInput.addEventListener("change", () => {
+    state.approveDestructive = approvalInput.checked;
+  });
+  const startButton = h(
+    "button",
+    { type: "button", class: "pill blue big", id: "start-batch", onclick: startSelectedExecution },
+    "Start batch"
+  );
+  const summary = h(
+    "section",
+    { class: "panel run-summary" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Batch queue"), h("span", { class: "hint" }, "serial · one Flow at a time")),
+    h(
+      "div",
+      { class: "panel-body" },
+      queueHost,
+      approvalWrap,
+      h("div", { class: "run-start-row" }, startButton, h("span", { class: "muted" }, "Approved destructive Actions apply to this batch only."))
+    )
+  );
+  const layout = h("div", { class: "run-layout" }, treePane, summary);
+
+  root.append(
+    pageHead(
+      "Run a batch",
+      "Select runnable Flows here; the queue runs them one at a time through the flowwright CLI.",
+      pill(available ? "execution ready" : "execution unavailable", available ? "green" : "yellow"),
+      h("button", { class: "pill", type: "button", onclick: () => showHistory("runs") }, "Open history")
+    )
+  );
+  if (!available) {
+    root.append(h("div", { class: "error-box" }, `Execution unavailable: ${data.reason || "unknown reason"}`));
+  }
+  root.append(layout);
+
+  const tree = createTreeRenderer(treeHost, {
+    flows: () => visibleFlows(),
+    available: isAvailable,
+    busy: isBusy,
+    onSelectFlow: selectFlow,
+    onSelectionChanged: () => syncSelection(),
+  });
+  function drawFilters() {
+    renderFilterPanel(filtersHost, (focusKey) => {
+      drawFilters();
+      tree.draw();
+      focusDataKey(focusKey);
+    });
+  }
+  function syncSelection() {
+    toolbar.syncToolbar();
+    const selected = selectedRunnerFlows();
+    queueHost.replaceChildren();
+    if (selected.length === 0) {
+      queueHost.append(h("div", { class: "queue-empty" }, "No Flows selected yet. Check leaves in the tree to build the batch."));
+    } else {
+      selected.forEach((flow, index) => {
+        queueHost.append(
+          h(
+            "div",
+            { class: "queue-item" },
+            h("span", { class: "order" }, String(index + 1).padStart(2, "0")),
+            h(
+              "div",
+              { class: "body" },
+              h(
+                "a",
+                {
+                  href: "#",
+                  class: "flow-link title",
+                  onclick: (event) => {
+                    event.preventDefault();
+                    selectFlow(flow.id);
+                  },
+                },
+                flow.title || flow.id
+              ),
+              h("span", { class: "id" }, flow.id)
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                class: "pill red",
+                "aria-label": `Remove ${flow.id} from the batch`,
+                onclick: () => {
+                  state.selectedFlows.delete(flow.id);
+                  tree.draw();
+                },
+              },
+              "Remove"
+            )
+          )
+        );
+      });
+    }
+    const destructive = selectedDestructiveActions();
+    if (destructive.length === 0) state.approveDestructive = false;
+    approvalWrap.hidden = destructive.length === 0;
+    approvalInput.checked = destructive.length > 0 && state.approveDestructive;
+    approvalInput.disabled = !available;
+    approvalLabel.textContent = `Approve destructive Actions: ${destructive.join(", ")}`;
+    startButton.disabled = !available || selected.length === 0;
+    startButton.textContent = selected.length ? `Start batch (${selected.length})` : "Start batch";
+  }
+  state.onFilterChanged = () => {
+    searchInput.value = state.filter;
+    tree.draw();
+  };
+  searchInput.addEventListener("input", () => {
+    state.filter = searchInput.value;
+    tree.draw();
+  });
+  drawFilters();
+  tree.draw();
+  syncSelection();
+}
+
+function liveStepBlock(current, progress, extraActive) {
+  const elapsed = Number(current.elapsed_s || 0);
+  const long = elapsed >= 8.0;
+  const event = progress && progress.last_event;
+  const eventText = event
+    ? [event.kind, event.action, event.status].filter(Boolean).join(" ")
+    : null;
+  const note = long
+    ? `This step has been active for ${formatElapsed(elapsed)} — it may be waiting or stuck.`
+    : eventText
+      ? `Last event: ${eventText}`
+      : "Waiting for the step to finish";
+  const others = extraActive || [];
+  return h(
+    "div",
+    { class: `live-step${long ? " long" : ""}` },
+    h(
+      "div",
+      { class: "step-line" },
+      h("span", { class: "step-pointer" }, current.pointer || "—"),
+      current.action ? h("span", { class: "step-action" }, current.action) : null,
+      h("span", { class: "step-time" }, `running ${formatElapsed(elapsed)}`)
+    ),
+    h("div", { class: "step-note" }, note),
+    others.length
+      ? h(
+          "div",
+          { class: "step-parallel" },
+          h("span", { class: "muted" }, `${others.length} other active step${others.length === 1 ? "" : "s"}:`),
+          others.map((entry) =>
+            h(
+              "span",
+              { class: "step-parallel-item" },
+              h("span", { class: "step-pointer" }, entry.pointer || "—"),
+              entry.action ? h("span", { class: "step-action" }, entry.action) : null,
+              h("span", { class: "step-time" }, formatElapsed(entry.elapsed_s || 0))
+            )
+          )
+        )
+      : null
+  );
+}
+
+function renderLiveView(root, job, data) {
+  const totals = job.totals || {};
+  const total = (job.flows || []).length;
+  const finished =
+    (totals.passed || 0) +
+    (totals.failed || 0) +
+    (totals.error || 0) +
+    (totals.cancelled || 0);
+  const failed = (totals.failed || 0) + (totals.error || 0);
+  const percent = total ? Math.round((finished / total) * 100) : 0;
+  const stopButton = h(
+    "button",
+    { type: "button", class: "pill red big", onclick: cancelExecution },
+    "Stop batch"
+  );
+  root.append(
+    pageHead(
+      "Live execution",
+      `Batch ${job.id} · serial queue through the flowwright CLI`,
+      statusPill(job.status),
+      pill(`${finished}/${total} finished`, "mono"),
+      pill(durationText(job.duration_s), "mono"),
+      failed ? pill(`${failed} failed`, "red") : null,
+      (totals.cancelled || 0) ? pill(`${totals.cancelled} cancelled`, "purple") : null,
+      stopButton
+    )
+  );
+  const progressPanel = h(
+    "section",
+    { class: "panel" },
+    h(
+      "div",
+      { class: "panel-body live-summary" },
+      h(
+        "div",
+        { class: "progress-caption" },
+        h("span", {}, `${finished} of ${total} Flows finished`),
+        h("span", { class: "mono" }, `${percent}% · ${durationText(job.duration_s)}`)
+      ),
+      h(
+        "div",
+        {
+          class: "progress-track",
+          role: "progressbar",
+          "aria-label": "Batch progress",
+          "aria-valuemin": "0",
+          "aria-valuemax": String(total || 1),
+          "aria-valuenow": String(finished),
+        },
+        h("div", { class: `progress-fill${job.status === "cancelled" ? " failed" : ""}`, style: `width:${percent}%` })
+      )
+    )
+  );
+  root.append(progressPanel);
+
+  const items = job.items || [];
+  const activeItem = items.find((item) => item.status === "running");
+  const activeCard = h("section", { class: "panel live-active" });
+  if (activeItem) {
+    const progress = activeItem.progress;
+    const current = progress && progress.current;
+    activeCard.append(
+      h("div", { class: "label" }, "Currently running"),
+      h(
+        "div",
+        { class: "flow-line" },
+        h("span", { class: "flow-title" }, flowTitle(activeItem.flow_id)),
+        h("span", { class: "mono muted" }, activeItem.flow_id),
+        statusPill("running")
+      ),
+      current
+        ? liveStepBlock(
+            current,
+            progress,
+            (progress.active || []).filter((entry) => entry.pointer !== current.pointer)
+          )
+        : h("div", { class: "detail muted" }, progress ? `Phase: ${progress.phase}…` : "Starting the Flow process…"),
+      h(
+        "div",
+        { class: "detail muted" },
+        progress
+          ? `Phase: ${progress.phase || "starting"} · ${progress.steps_finished || 0} step(s) finished · ${progress.steps_started || 0} started`
+          : "Waiting for the first progress event."
+      )
+    );
+  } else {
+    activeCard.append(h("div", { class: "label" }, "Current Flow"), h("div", { class: "muted" }, "No Flow is active right now."));
+  }
+  root.append(activeCard);
+
+  const itemsHost = h("div", { class: "live-items" });
+  items.forEach((item, index) => {
+    const right = h(
+      "div",
+      { class: "right" },
+      statusPill(item.status),
+      h("span", { class: "mono faint" }, durationText(item.duration_s)),
+      item.run_name
+        ? h("button", { type: "button", class: "pill blue", onclick: () => showRun(item.run_name) }, "View run")
+        : null
+    );
+    const row = h(
+      "div",
+      { class: `live-item${item.status === "running" ? " running" : ""}` },
+      h(
+        "div",
+        { class: "live-item-head" },
+        h("span", { class: "order" }, String(index + 1).padStart(2, "0")),
+        h(
+          "a",
+          {
+            href: "#",
+            class: "flow-link flow-title",
+            onclick: (event) => {
+              event.preventDefault();
+              selectFlow(item.flow_id);
+            },
+          },
+          flowTitle(item.flow_id)
+        ),
+        h("span", { class: "flow-id" }, item.flow_id),
+        right
+      )
+    );
+    if (item.status === "running") {
+      if (item.progress && item.progress.current) {
+        row.append(liveStepBlock(item.progress.current, item.progress));
+      } else {
+        row.append(h("div", { class: "detail muted" }, item.progress ? `Phase: ${item.progress.phase}…` : "Starting…"));
+      }
+    } else if (item.status === "pending") {
+      row.append(h("div", { class: "detail muted" }, "Queued — waiting for earlier Flows in the batch."));
+    }
+    if (item.error) row.append(h("div", { class: "detail", style: "color: var(--red)" }, item.error));
+    itemsHost.append(row);
+  });
+  const itemsPanel = h(
+    "section",
+    { class: "panel" },
+    h("div", { class: "panel-head" }, h("h2", {}, "Batch items"), h("span", { class: "hint" }, `${items.length} Flow(s) · live state every 0.4s`)),
+    itemsHost
+  );
+  root.append(itemsPanel);
+}
+
+function renderCompletedView(root, job, data) {
+  const totals = job.totals || {};
+  const total = (job.flows || []).length;
+  const finished =
+    (totals.passed || 0) +
+    (totals.failed || 0) +
+    (totals.error || 0) +
+    (totals.cancelled || 0);
+  const failed = (totals.failed || 0) + (totals.error || 0);
+  const cancelled = job.status === "cancelled";
+  root.append(
+    pageHead(
+      cancelled ? "Batch cancelled" : "Batch finished",
+      `Batch ${job.id} · serial queue through the flowwright CLI`,
+      statusPill(job.status),
+      pill(`${finished}/${total} finished`, "mono"),
+      pill(durationText(job.duration_s), "mono"),
+      (totals.failed || 0) ? pill(`${totals.failed} failed`, "red") : null,
+      (totals.error || 0) ? pill(`${totals.error} error`, "yellow") : null
+    )
+  );
+  root.append(
+    h(
+      "div",
+      { class: "completed-actions" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "pill blue big",
+          onclick: () => {
+            state.completedExecution = null;
+            renderRunnerView();
+          },
+        },
+        "Start another batch"
+      ),
+      h("button", { type: "button", class: "pill big", onclick: () => showHistory("runs") }, "Open run history")
+    )
+  );
+  const percent = total ? Math.round((finished / total) * 100) : 0;
+  root.append(
+    h(
+      "section",
+      { class: "panel" },
+      h(
+        "div",
+        { class: "panel-body live-summary" },
+        h(
+          "div",
+          { class: "progress-caption" },
+          h("span", {}, `${finished} of ${total} Flows finished${failed ? ` · ${failed} need attention` : ""}`),
+          h("span", { class: "mono" }, `${percent}%`)
+        ),
+        h(
+          "div",
+          { class: "progress-track", role: "progressbar", "aria-label": "Batch result", "aria-valuemin": "0", "aria-valuemax": String(total || 1), "aria-valuenow": String(finished) },
+          h("div", { class: `progress-fill${cancelled ? " failed" : failed ? " failed" : " done"}`, style: `width:${percent}%` })
+        ),
+        (job.approvals || []).length
+          ? h("div", { class: "muted" }, `Approved destructive Actions: ${job.approvals.join(", ")}`)
+          : h("div", { class: "muted" }, "No destructive Actions were approved for this batch.")
+      )
+    )
+  );
+  const body = h("tbody");
+  (job.items || []).forEach((item, index) => {
+    body.append(
+      h(
+        "tr",
+        {},
+        h("td", { class: "num" }, index + 1),
+        h(
+          "td",
+          {},
+          h(
+            "a",
+            {
+              href: "#",
+              class: "flow-link",
+              onclick: (event) => {
+                event.preventDefault();
+                selectFlow(item.flow_id);
+              },
+            },
+            flowTitle(item.flow_id)
+          ),
+          h("div", { class: "mono faint" }, item.flow_id)
+        ),
+        h("td", {}, statusPill(item.status)),
+        h("td", { class: "num" }, item.exit_code ?? "—"),
+        h("td", { class: "num" }, durationText(item.duration_s)),
+        h("td", {}, item.run_name ? h("button", { type: "button", class: "pill blue", onclick: () => showRun(item.run_name) }, "View run") : "—"),
+        h("td", {}, item.error ? h("span", { class: "muted" }, item.error) : "—")
+      )
+    );
+  });
+  root.append(
+    panel(
+      "Results",
+      `${total} Flow(s)`,
+      h(
+        "table",
+        {},
+        h(
+          "thead",
+          {},
+          h("tr", {}, h("th", {}, "#"), h("th", {}, "Flow"), h("th", {}, "Status"), h("th", {}, "Exit"), h("th", {}, "Time"), h("th", {}, "Evidence"), h("th", {}, "Detail"))
+        ),
+        body
+      ),
+      true
+    )
+  );
+}
+
+async function cancelExecution() {
+  const active = (state.executions && state.executions.active) || state.activeExecution;
+  if (!active) return;
+  try {
+    await postJson(`/api/executions/${encodeURIComponent(active.id)}/cancel`, {});
+    await refreshRunnerExecutions();
+  } catch (error) {
+    toast(String(error.message || error), "error");
+  }
+}
+
+async function refreshRunnerExecutions() {
+  if (state.view !== "run") {
+    stopExecutionPolling();
+    return;
+  }
+  try {
+    const data = await api("/api/executions");
+    if (state.view !== "run") return;
+    const previous = state.activeExecution;
+    state.executions = data;
+    if (data.active) {
+      state.activeExecution = data.active;
+      state.completedExecution = null;
+      renderRunnerView();
+      return;
+    }
+    state.activeExecution = null;
+    if (previous) {
+      const finished = (data.recent || []).find((job) => job.id === previous.id);
+      if (finished) state.completedExecution = finished;
+    }
+    stopExecutionPolling();
+    renderRunnerView();
+    api("/api/runs")
+      .then((runs) => {
+        state.runs = runs.runs;
+      })
+      .catch(() => {});
+  } catch (error) {
+    stopExecutionPolling();
+    toast(String(error.message || error), "error");
+  }
+}
+
+async function submitExecution(flowIds, approvals) {
+  try {
+    const data = await postJson("/api/executions", { flows: flowIds, approvals: approvals || [] });
+    const previous = state.executions || {
+      schema: "flowwright.console.executions/v1",
+      available: true,
+      recent: [],
+      active: null,
+    };
+    const active = data.execution;
+    state.executions = Object.assign({}, previous, { active });
+    state.activeExecution = active;
+    state.completedExecution = null;
+    state.approveDestructive = false;
+    if (state.view === "run") {
+      renderRunnerView();
+      startExecutionPolling();
+      setTimeout(() => {
+        if (state.view === "run") refreshRunnerExecutions();
+      }, 80);
+    }
+    return true;
+  } catch (error) {
+    toast(String(error.message || error), "error");
+    if (state.view === "run") renderRunnerView();
+    return false;
+  }
+}
+
+async function startFlow(flowId) {
+  const flow = flowById(flowId);
+  const destructive = flow ? flowDestructiveActions(flow) : [];
+  if (
+    destructive.length > 0 &&
+    !window.confirm(`Approve destructive Actions: ${destructive.join(", ")}?`)
+  ) {
+    return;
+  }
+  if (state.executions && state.executions.active) {
+    showRunner(false);
+    return;
+  }
+  const ok = await submitExecution([flowId], destructive);
+  if (ok) showRunner(false);
+}
+
+async function startSelectedExecution() {
+  const flows = selectedRunnerFlows().map((flow) => flow.id);
+  if (flows.length === 0) {
+    toast("Select at least one runnable Flow.", "error");
+    return;
+  }
+  const destructive = selectedDestructiveActions();
+  if (destructive.length > 0 && !state.approveDestructive) {
+    toast(`Check "Approve destructive Actions" before starting: ${destructive.join(", ")}`, "error");
+    return;
+  }
+  await submitExecution(flows, destructive.length > 0 ? destructive : []);
+}
+
+const HISTORY_TABS = [
+  { id: "runs", label: "Runs" },
+  { id: "matrices", label: "Matrix results" },
+  { id: "suites", label: "Suite results" },
+];
+
+function historyTabs(active) {
+  return h(
+    "div",
+    { class: "subtabs", role: "tablist", "aria-label": "History sections" },
+    HISTORY_TABS.map((tab) =>
+      h(
+        "button",
+        {
+          type: "button",
+          role: "tab",
+          class: tab.id === active ? "active" : "",
+          "aria-selected": tab.id === active ? "true" : "false",
+          onclick: () => showHistory(tab.id),
+        },
+        tab.label
+      )
+    )
+  );
+}
+
+function showHistory(tab) {
+  const activeTab = tab || "runs";
+  state.activeFlow = null;
+  state.activeRun = null;
+  state.historyTab = activeTab;
+  setNav("history");
+  const root = viewRoot();
+  root.replaceChildren(h("div", { class: "loading" }, "Loading history…"));
+  const source =
+    activeTab === "runs"
+      ? api("/api/runs")
+      : activeTab === "matrices"
+        ? api("/api/matrices")
+        : api("/api/suite-results");
+  source
+    .then((data) => {
+      if (state.view !== "history" || state.historyTab !== activeTab) return;
+      if (activeTab === "runs") state.runs = data.runs;
+      const root = viewRoot();
+      root.replaceChildren();
+      const badges = [];
+      if (activeTab === "runs") badges.push(pill(`${data.runs.length} run(s)`, "blue"));
+      if (activeTab === "matrices") badges.push(pill(`${data.matrices.length} result(s)`, "blue"));
+      if (activeTab === "suites") badges.push(pill(`${data.suites.length} result(s)`, "blue"));
+      root.append(
+        pageHead(
+          "History",
+          "Evidence runs, matrix results and suite summaries under artifact_root.",
+          ...badges,
+          h(
+            "button",
+            { type: "button", class: "pill blue", onclick: () => showHistory(state.historyTab) },
+            "Refresh"
+          )
+        )
+      );
+      root.append(historyTabs(activeTab));
+      if (activeTab === "runs") {
+        root.append(panel("Runs", "newest first", runsTable(data.runs), true));
+        return;
+      }
+      if (activeTab === "matrices") {
+        root.append(panel("Matrix results", "newest first", matricesTable(data.matrices), true));
+        return;
+      }
+      const declared = (state.overview && state.overview.suites && state.overview.suites.items) || [];
+      if (declared.length) root.append(panel("Declared suites", `${declared.length} declared`, suitesTable(declared), true));
+      root.append(panel("Suite results", "newest first", suiteResultsTable(data.suites), true));
+    })
+    .catch(renderError);
 }
 
 function suitesTable(rows) {
@@ -382,9 +2149,7 @@ function statusSummary(byStatus) {
 }
 
 function runsTable(rows) {
-  if (!rows || rows.length === 0) {
-    return h("div", { class: "empty" }, "No runs under artifact_root.");
-  }
+  if (!rows || rows.length === 0) return h("div", { class: "empty" }, "No runs under artifact_root.");
   const body = h("tbody");
   for (const run of rows) {
     body.append(
@@ -406,25 +2171,14 @@ function runsTable(rows) {
     h(
       "thead",
       {},
-      h(
-        "tr",
-        {},
-        h("th", {}, "Status"),
-        h("th", {}, "Flow"),
-        h("th", {}, "Evidence"),
-        h("th", {}, "Exit"),
-        h("th", {}, "Flow hash"),
-        h("th", {}, "Time")
-      )
+      h("tr", {}, h("th", {}, "Status"), h("th", {}, "Flow"), h("th", {}, "Evidence"), h("th", {}, "Exit"), h("th", {}, "Flow hash"), h("th", {}, "Time"))
     ),
     body
   );
 }
 
 function matricesTable(rows) {
-  if (!rows || rows.length === 0) {
-    return h("div", { class: "empty" }, "No matrix summaries under artifact_root.");
-  }
+  if (!rows || rows.length === 0) return h("div", { class: "empty" }, "No matrix summaries under artifact_root.");
   const body = h("tbody");
   for (const row of rows) {
     const shard = row.shard ? `${row.shard.index}/${row.shard.count}` : "all";
@@ -455,9 +2209,7 @@ function matricesTable(rows) {
 }
 
 function suiteResultsTable(rows) {
-  if (!rows || rows.length === 0) {
-    return h("div", { class: "empty" }, "No suite results under artifact_root.");
-  }
+  if (!rows || rows.length === 0) return h("div", { class: "empty" }, "No suite results under artifact_root.");
   const body = h("tbody");
   for (const row of rows) {
     body.append(
@@ -487,183 +2239,17 @@ function suiteResultsTable(rows) {
   );
 }
 
-function showFlow(detail) {
-  const flow = detail.flow;
-  const inventory = detail.inventory;
-  const run = flow.run || {};
-  const root = viewRoot();
-  root.replaceChildren();
-  const title = flow.title || flow.id;
-  root.append(
-    pageHead(
-      title,
-      flow.description || null,
-      pill(inventory.runnable ? "runnable" : "reusable", inventory.runnable ? "green" : "purple"),
-      run.provider ? pill(`provider ${run.provider}`, "blue") : null,
-      inventory.runnable && run.provider
-        ? h("button", { class: "pill blue", type: "button", onclick: () => startFlow(flow.id) }, "Run Flow")
-        : null,
-      flow.suite ? pill(`suite ${flow.suite}`, "mono") : null,
-      ...(inventory.tags || []).map((tag) => pill(`tag ${tag}`, "mono")),
-      ...(inventory.requirements || []).map((name) => pill(`requires ${name}`, "blue"))
-    )
-  );
-  root.append(
-    h(
-      "div",
-      { class: "grid-cards" },
-      stat("Steps", detail.graph.nodes.length - 1, `${detail.graph.actions.length} Actions`),
-      stat("Actions", inventory.actions.length, inventory.actions.join(", ") || "none"),
-      stat("Calls", inventory.calls.length, inventory.calls.join(", ") || "none"),
-      stat("Covers", (inventory.covers || []).length, (inventory.covers || []).join(", ") || "none")
-    )
-  );
-
-  root.append(
-    panel(
-      "Identity",
-      null,
-      kv([
-        ["Flow id", h("span", { class: "mono" }, flow.id)],
-        ["Path", h("span", { class: "mono" }, detail.path)],
-        ["Provider", run.provider || "—"],
-        ["Suite", inventory.suite || "—"],
-        ["Tags", chipList(inventory.tags || [])],
-        ["Requirements", chipList(inventory.requirements || [])],
-        ["Covers", chipList(inventory.covers || [])],
-        ["Danger closure", chipList(inventory.danger || [], "danger")],
-      ])
-    )
-  );
-
-  root.append(panel("Graph", `${detail.graph.nodes.length - 1} step node(s)`, graphView(detail.graph)));
-  root.append(panel("Steps", "pointer order", stepList(detail.graph), true));
-
-  const raw = h("details", { class: "raw" }, h("summary", {}, "Flow document"));
-  raw.append(h("pre", { class: "json" }, JSON.stringify(flow, null, 2)));
-  root.append(h("section", { class: "panel" }, raw));
-}
-
-function graphView(graph) {
-  const depth = new Map([["$", 0]]);
-  for (let pass = 0; pass < graph.nodes.length; pass += 1) {
-    let changed = false;
-    for (const edge of graph.edges) {
-      if (!depth.has(edge.from)) continue;
-      const next = depth.get(edge.from) + 1;
-      if ((depth.get(edge.to) ?? -1) < next) {
-        depth.set(edge.to, next);
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-  for (const node of graph.nodes) if (!depth.has(node.id)) depth.set(node.id, 0);
-
-  const groups = new Map();
-  for (const node of graph.nodes) {
-    const level = depth.get(node.id);
-    if (!groups.has(level)) groups.set(level, []);
-    groups.get(level).push(node);
-  }
-
-  const nodeWidth = 190;
-  const nodeHeight = 32;
-  const gapX = 72;
-  const gapY = 14;
-  const pad = 18;
-  const positions = new Map();
-  let rows = 0;
-  let levels = 0;
-  for (const [level, nodes] of groups) {
-    levels = Math.max(levels, level + 1);
-    rows = Math.max(rows, nodes.length);
-    nodes.forEach((node, index) => {
-      positions.set(node.id, { x: pad + level * (nodeWidth + gapX), y: pad + index * (nodeHeight + gapY) });
-    });
-  }
-  const width = pad * 2 + levels * (nodeWidth + gapX) - gapX;
-  const height = pad * 2 + Math.max(rows, 1) * (nodeHeight + gapY) - gapY;
-  const picture = svg("svg", { width: Math.max(width, 240), height: Math.max(height, 80), viewBox: `0 0 ${Math.max(width, 240)} ${Math.max(height, 80)}` });
-
-  for (const edge of graph.edges) {
-    const from = positions.get(edge.from);
-    const to = positions.get(edge.to);
-    if (!from || !to) continue;
-    const x1 = from.x + nodeWidth;
-    const y1 = from.y + nodeHeight / 2;
-    const x2 = to.x;
-    const y2 = to.y + nodeHeight / 2;
-    const bend = Math.max(24, (x2 - x1) / 2);
-    picture.append(
-      svg("path", {
-        class: `graph-edge ${edge.kind}`,
-        d: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`,
-      })
-    );
-  }
-
-  for (const node of graph.nodes) {
-    const position = positions.get(node.id);
-    const label = node.action || node.flow || (node.kind === "flow" ? node.flow || "flow" : node.kind);
-    const title = `${node.id} · ${node.kind}${node.action ? ` · ${node.action}` : ""}`;
-    const group = svg(
-      "g",
-      { class: `graph-node ${node.kind}` },
-      svg("title", {}, title),
-      svg("rect", { x: position.x, y: position.y, width: nodeWidth, height: nodeHeight, rx: 7 }),
-      svg("text", { class: "label", x: position.x + 10, y: position.y + 13 }, truncate(label, 25)),
-      svg("text", { class: "kind", x: position.x + 10, y: position.y + 26 }, truncate(node.id === "$" ? "flow root" : node.id, 30))
-    );
-    picture.append(group);
-  }
-
-  return h("div", { class: "graph-wrap" }, picture);
-}
-
-function truncate(value, length) {
-  const text = String(value);
-  return text.length > length ? `${text.slice(0, length - 1)}…` : text;
-}
-
-function stepList(graph) {
-  const list = h("div", { class: "step-list" });
-  for (const node of graph.nodes) {
-    if (node.id === "$") continue;
-    const indent = Math.max(0, node.id.split("/").length - 2);
-    const meta = h("div", { class: "step-meta" });
-    if (node.danger && node.danger !== "none") meta.append(pill(node.danger, "red"));
-    for (const effect of node.effects || []) meta.append(pill(effect, "mono"));
-    list.append(
-      h(
-        "div",
-        { class: "step-row" },
-        h(
-          "div",
-          { class: "step-main", style: `padding-left:${indent * 18}px` },
-          h("span", { class: "step-kind" }, node.kind),
-          h("span", { class: "step-name" }, node.action || node.flow || node.id),
-          node.description ? h("span", { class: "step-desc" }, node.description) : null
-        ),
-        meta
-      )
-    );
-  }
-  return list;
-}
-
 function showActions() {
   state.activeFlow = null;
   state.activeRun = null;
   setNav("actions");
-  renderFlowList();
   const actions = (state.actions && state.actions.actions) || [];
   const root = viewRoot();
   root.replaceChildren();
   root.append(
     pageHead(
       "Actions",
-      "the committed manifest snapshot; lint consumes the same surface",
+      "The committed Action manifest snapshot; lint consumes the same registry surface.",
       pill(`${actions.length} registered`, "blue")
     )
   );
@@ -694,49 +2280,18 @@ function showActions() {
     h(
       "thead",
       {},
-      h(
-        "tr",
-        {},
-        h("th", {}, "Action"),
-        h("th", {}, "Effects"),
-        h("th", {}, "Danger"),
-        h("th", {}, "Arguments"),
-        h("th", {}, "Required"),
-        h("th", {}, "Providers")
-      )
+      h("tr", {}, h("th", {}, "Action"), h("th", {}, "Effects"), h("th", {}, "Danger"), h("th", {}, "Arguments"), h("th", {}, "Required"), h("th", {}, "Providers"))
     ),
     body
   );
   root.append(panel("Registry", `version ${state.actions.registry_version || "—"}`, table, true));
 }
 
-function showMatrices() {
-  state.activeFlow = null;
-  state.activeRun = null;
-  setNav("matrices");
-  renderFlowList();
-  api("/api/matrices")
-    .then((data) => {
-      const root = viewRoot();
-      root.replaceChildren();
-      root.append(
-        pageHead(
-          "Matrices",
-          "matrix summaries under artifact_root",
-          pill(`${data.matrices.length} result(s)`, "blue"),
-          h("button", { class: "pill blue", type: "button", onclick: showMatrices }, "Refresh")
-        )
-      );
-      root.append(panel("Matrix results", "newest first", matricesTable(data.matrices), true));
-    })
-    .catch(renderError);
-}
-
 function showMatrix(name) {
   state.activeRun = null;
   state.activeFlow = null;
-  setNav("matrices");
-  renderFlowList();
+  state.historyTab = "matrices";
+  setNav("history");
   const root = viewRoot();
   root.replaceChildren(h("div", { class: "loading" }, `Loading ${name}…`));
   api(`/api/matrices/${encodeURIComponent(name)}`)
@@ -752,14 +2307,14 @@ function showMatrix(name) {
           pill(`exit ${summary.exit_code ?? "—"}`, summary.exit_code === 0 ? "green" : "red"),
           pill(`matrix ${shortHash(summary.matrix_id)}`, "mono"),
           summary.shard ? pill(`shard ${summary.shard.index}/${summary.shard.count}`, "mono") : null,
-          h("button", { class: "pill blue", type: "button", onclick: () => showMatrix(detail.name) }, "Reload"),
-          h("button", { class: "pill", type: "button", onclick: showMatrices }, "Back")
+          h("button", { type: "button", class: "pill blue", onclick: () => showMatrix(detail.name) }, "Reload"),
+          h("button", { type: "button", class: "pill", onclick: () => showHistory("matrices") }, "Back")
         )
       );
       root.append(
         h(
           "div",
-          { class: "grid-cards" },
+          { class: "stat-grid" },
           stat("Cells", cells.length, totalsText(summary.totals)),
           stat("Flows", ((summary.matrix || {}).flows || []).length, ((summary.matrix || {}).flows || []).join(", ") || "none"),
           stat("Flake rate", summary.flake_rate == null ? "—" : `${(summary.flake_rate * 100).toFixed(1)}%`, `budget ${summary.flake_budget ?? 0}`),
@@ -769,9 +2324,7 @@ function showMatrix(name) {
       const body = h("tbody");
       for (const cell of cells) {
         const attempts = cell.attempts || [];
-        const inputs = cell.inputs && Object.keys(cell.inputs).length
-          ? JSON.stringify(cell.inputs)
-          : "";
+        const inputs = cell.inputs && Object.keys(cell.inputs).length ? JSON.stringify(cell.inputs) : "";
         body.append(
           h(
             "tr",
@@ -786,12 +2339,19 @@ function showMatrix(name) {
           )
         );
       }
-      root.append(panel("Cells", `${cells.length} cell(s)`, h(
-        "table",
-        {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Status"), h("th", {}, "Cell"), h("th", {}, "Category"), h("th", {}, "Inputs"), h("th", {}, "Time"), h("th", {}, "Attempts"), h("th", {}, "Detail"))),
-        body
-      ), true));
+      root.append(
+        panel(
+          "Cells",
+          `${cells.length} cell(s)`,
+          h(
+            "table",
+            {},
+            h("thead", {}, h("tr", {}, h("th", {}, "Status"), h("th", {}, "Cell"), h("th", {}, "Category"), h("th", {}, "Inputs"), h("th", {}, "Time"), h("th", {}, "Attempts"), h("th", {}, "Detail"))),
+            body
+          ),
+          true
+        )
+      );
       const raw = h("details", { class: "raw" }, h("summary", {}, "Matrix summary JSON"));
       raw.append(h("pre", { class: "json" }, JSON.stringify(summary, null, 2)));
       root.append(h("section", { class: "panel" }, raw));
@@ -805,33 +2365,11 @@ function PathName(value) {
   return parts.length ? parts[parts.length - 1] : text;
 }
 
-function showSuiteResults() {
-  state.activeFlow = null;
-  state.activeRun = null;
-  setNav("suite-results");
-  renderFlowList();
-  api("/api/suite-results")
-    .then((data) => {
-      const root = viewRoot();
-      root.replaceChildren();
-      root.append(
-        pageHead(
-          "Suite runs",
-          "suite summaries under artifact_root",
-          pill(`${data.suites.length} result(s)`, "blue"),
-          h("button", { class: "pill blue", type: "button", onclick: showSuiteResults }, "Refresh")
-        )
-      );
-      root.append(panel("Suite results", "newest first", suiteResultsTable(data.suites), true));
-    })
-    .catch(renderError);
-}
-
 function showSuiteResult(name) {
   state.activeRun = null;
   state.activeFlow = null;
-  setNav("suite-results");
-  renderFlowList();
+  state.historyTab = "suites";
+  setNav("history");
   const root = viewRoot();
   root.replaceChildren(h("div", { class: "loading" }, `Loading ${name}…`));
   api(`/api/suite-results/${encodeURIComponent(name)}`)
@@ -847,14 +2385,14 @@ function showSuiteResult(name) {
           detail.name,
           pill(`exit ${summary.exit_code ?? "—"}`, summary.exit_code === 0 ? "green" : "red"),
           suite.id ? pill(`suite ${suite.id}`, "mono") : null,
-          h("button", { class: "pill blue", type: "button", onclick: () => showSuiteResult(detail.name) }, "Reload"),
-          h("button", { class: "pill", type: "button", onclick: showSuiteResults }, "Back")
+          h("button", { type: "button", class: "pill blue", onclick: () => showSuiteResult(detail.name) }, "Reload"),
+          h("button", { type: "button", class: "pill", onclick: () => showHistory("suites") }, "Back")
         )
       );
       root.append(
         h(
           "div",
-          { class: "grid-cards" },
+          { class: "stat-grid" },
           stat("Entries", entries.length, totalsText(summary.totals)),
           stat("Flows", (summary.flows || []).length, (summary.flows || []).join(", ") || "none"),
           stat("Setup / Teardown", `${(summary.setup || []).length} / ${(summary.teardown || []).length}`, [...(summary.setup || []), ...(summary.teardown || [])].join(", ") || "none"),
@@ -877,12 +2415,19 @@ function showSuiteResult(name) {
           )
         );
       }
-      root.append(panel("Entries", `${entries.length} entr${entries.length === 1 ? "y" : "ies"}`, h(
-        "table",
-        {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Status"), h("th", {}, "Role"), h("th", {}, "Flow"), h("th", {}, "Category"), h("th", {}, "Modifier"), h("th", {}, "Time"), h("th", {}, "Detail"))),
-        body
-      ), true));
+      root.append(
+        panel(
+          "Entries",
+          `${entries.length} entr${entries.length === 1 ? "y" : "ies"}`,
+          h(
+            "table",
+            {},
+            h("thead", {}, h("tr", {}, h("th", {}, "Status"), h("th", {}, "Role"), h("th", {}, "Flow"), h("th", {}, "Category"), h("th", {}, "Modifier"), h("th", {}, "Time"), h("th", {}, "Detail"))),
+            body
+          ),
+          true
+        )
+      );
       const raw = h("details", { class: "raw" }, h("summary", {}, "Suite summary JSON"));
       raw.append(h("pre", { class: "json" }, JSON.stringify(summary, null, 2)));
       root.append(h("section", { class: "panel" }, raw));
@@ -890,629 +2435,11 @@ function showSuiteResult(name) {
     .catch(renderError);
 }
 
-function flowDestructiveActions(flow) {
-  const actions = (state.actions && state.actions.actions) || [];
-  const byName = new Map(actions.map((action) => [action.name, action]));
-  return (flow.danger || []).filter((name) => {
-    const action = byName.get(name);
-    return action && action.danger === "destructive";
-  });
-}
-
-function runnerVisibleFlows() {
-  const filter = state.filter.trim().toLowerCase();
-  return state.flows.filter((flow) => {
-    const tags = Array.isArray(flow.tags) ? flow.tags : [];
-    for (const tag of state.tagFilter) {
-      if (!tags.includes(tag)) return false;
-    }
-    if (!filter) return true;
-    const searchable = [
-      flow.id,
-      flow.title || "",
-      flow.path || "",
-      flow.suite || "",
-      ...tags,
-      ...(flow.requirements || []),
-    ].join(" ");
-    return searchable.toLowerCase().includes(filter);
-  });
-}
-
-function runnerTagCounts() {
-  const counts = new Map();
-  for (const flow of state.flows) {
-    for (const tag of flow.tags || []) {
-      counts.set(tag, (counts.get(tag) || 0) + 1);
-    }
-  }
-  return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-}
-
-function buildFlowTree(flows) {
-  const root = { name: "all", path: "", children: new Map(), flows: [] };
-  for (const flow of flows) {
-    const parts = String(flow.id).split(".").filter(Boolean);
-    let node = root;
-    for (let index = 0; index < parts.length - 1; index += 1) {
-      const segment = parts[index];
-      const path = node.path ? `${node.path}.${segment}` : segment;
-      if (!node.children.has(segment)) {
-        node.children.set(segment, {
-          name: segment,
-          path,
-          children: new Map(),
-          flows: [],
-        });
-      }
-      node = node.children.get(segment);
-    }
-    node.flows.push(flow);
-  }
-  return root;
-}
-
-function runnerFlowSelectable(flow, available) {
-  return Boolean(available && flow.runnable && flow.provider);
-}
-
-function selectableFlowsInNode(node, available, output = []) {
-  for (const flow of node.flows) {
-    if (runnerFlowSelectable(flow, available)) output.push(flow);
-  }
-  for (const child of node.children.values()) {
-    selectableFlowsInNode(child, available, output);
-  }
-  return output;
-}
-
-function selectedRunnerFlows() {
-  return state.flows.filter(
-    (flow) => state.selectedFlows.has(flow.id) && flow.runnable && flow.provider
-  );
-}
-
-function selectedDestructiveActions() {
-  const names = [];
-  for (const flow of selectedRunnerFlows()) {
-    for (const name of flowDestructiveActions(flow)) {
-      if (!names.includes(name)) names.push(name);
-    }
-  }
-  return names;
-}
-
-function setRunnerMessage(message) {
-  const node = $("#runner-message");
-  if (!node) return;
-  node.textContent = message || "";
-  node.style.display = message ? "block" : "none";
-}
-
-function renderExecutionPanel() {
-  const host = $("#execution-panel");
-  if (!host) return;
-  host.replaceChildren();
-  const data = state.executions || {};
-  const job = data.active || (data.recent && data.recent[0]);
-  if (!job) {
-    host.append(
-      panel(
-        "Execution",
-        "serial queue",
-        h("div", { class: "empty" }, "No execution has been started in this console session.")
-      )
-    );
-    return;
-  }
-  const running = data.active != null;
-  const totals = job.totals || {};
-  const finished =
-    (totals.passed || 0) +
-    (totals.failed || 0) +
-    (totals.error || 0) +
-    (totals.cancelled || 0);
-  const total = (job.flows || []).length;
-  const failed = (totals.failed || 0) + (totals.error || 0);
-  const jobTone = job.status === "completed"
-    ? (failed ? "yellow" : "green")
-    : job.status === "cancelled" ? "purple" : "blue";
-  const badges = h(
-    "div",
-    { class: "badges" },
-    pill(job.status, jobTone),
-    pill(`${finished}/${total} finished`, "mono"),
-    pill(durationText(job.duration_s), "mono"),
-    (totals.failed || 0) ? pill(`${totals.failed} failed`, "red") : null,
-    (totals.error || 0) ? pill(`${totals.error} error`, "yellow") : null,
-    (totals.cancelled || 0) ? pill(`${totals.cancelled} cancelled`, "purple") : null,
-    running ? h("button", { class: "pill red", type: "button", onclick: cancelExecution }, "Stop") : null
-  );
-  const body = h("tbody");
-  (job.items || []).forEach((item, index) => {
-    const evidence = item.run_name
-      ? h("button", { class: "pill blue", type: "button", onclick: () => showRun(item.run_name) }, "View run")
-      : h("span", { class: "faint" }, "—");
-    const detail = item.error
-      ? h("span", { class: "muted", title: item.error }, truncate(item.error, 120))
-      : h("span", { class: "faint" }, "—");
-    body.append(
-      h(
-        "tr",
-        {},
-        h("td", { class: "num" }, index + 1),
-        h(
-          "td",
-          {},
-          h(
-            "a",
-            {
-              href: "#",
-              class: "flow-link",
-              onclick: (event) => {
-                event.preventDefault();
-                selectFlow(item.flow_id);
-              },
-            },
-            item.flow_id
-          )
-        ),
-        h("td", {}, statusPill(item.status)),
-        h("td", { class: "num" }, item.exit_code ?? "—"),
-        h("td", { class: "num" }, durationText(item.duration_s)),
-        h("td", {}, evidence),
-        h("td", {}, detail)
-      )
-    );
-  });
-  const table = h(
-    "table",
-    {},
-    h(
-      "thead",
-      {},
-      h(
-        "tr",
-        {},
-        h("th", {}, "#"),
-        h("th", {}, "Flow"),
-        h("th", {}, "Status"),
-        h("th", {}, "Exit"),
-        h("th", {}, "Time"),
-        h("th", {}, "Evidence"),
-        h("th", {}, "Detail")
-      )
-    ),
-    body
-  );
-  const head = h(
-    "div",
-    { class: "panel-head" },
-    h("h2", {}, "Execution ", h("span", { class: "mono" }, job.id)),
-    badges
-  );
-  const info = h(
-    "div",
-    { class: "panel-body muted" },
-    (job.approvals || []).length
-      ? `serial queue · approved: ${job.approvals.join(", ")}`
-      : "serial queue · no destructive approvals"
-  );
-  host.append(h("section", { class: "panel" }, head, info, h("div", { class: "panel-body flush" }, table)));
-}
-
-async function cancelExecution() {
-  const active = state.executions && state.executions.active;
-  if (!active) return;
-  try {
-    await postJson(`/api/executions/${encodeURIComponent(active.id)}/cancel`, {});
-    await refreshRunnerExecutions();
-  } catch (error) {
-    setRunnerMessage(String(error.message || error));
-  }
-}
-
-async function refreshRunnerExecutions() {
-  if (state.view !== "run") {
-    stopExecutionPolling();
-    return;
-  }
-  try {
-    const data = await api("/api/executions");
-    if (state.view !== "run") return;
-    const hadActive = state.activeExecution != null;
-    state.executions = data;
-    state.activeExecution = data.active;
-    renderExecutionPanel();
-    if (typeof state.runnerRenderTree === "function") state.runnerRenderTree();
-    if (typeof state.runnerSync === "function") state.runnerSync();
-    if (!data.active) {
-      stopExecutionPolling();
-      if (hadActive) {
-        api("/api/runs")
-          .then((runs) => {
-            state.runs = runs.runs;
-          })
-          .catch(() => {});
-      }
-    }
-  } catch (error) {
-    stopExecutionPolling();
-    setRunnerMessage(String(error.message || error));
-  }
-}
-
-async function submitExecution(flowIds, approvals) {
-  try {
-    const data = await postJson("/api/executions", { flows: flowIds, approvals: approvals || [] });
-    const previous = state.executions || { schema: "flowwright.console.executions/v1", recent: [], available: true };
-    state.executions = Object.assign({}, previous, { active: data.execution });
-    state.activeExecution = data.execution;
-    renderExecutionPanel();
-    if (typeof state.runnerRenderTree === "function") state.runnerRenderTree();
-    if (typeof state.runnerSync === "function") state.runnerSync();
-    startExecutionPolling();
-    return true;
-  } catch (error) {
-    setRunnerMessage(String(error.message || error));
-    return false;
-  }
-}
-
-async function startFlow(flowId) {
-  const flow = state.flows.find((item) => item.id === flowId);
-  const destructive = flow ? flowDestructiveActions(flow) : [];
-  if (
-    destructive.length > 0 &&
-    !window.confirm(`Approve destructive Actions: ${destructive.join(", ")}?`)
-  ) {
-    return;
-  }
-  const ok = await submitExecution([flowId], destructive);
-  if (ok) showRunner();
-}
-
-async function startSelectedExecution() {
-  const flows = selectedRunnerFlows().map((flow) => flow.id);
-  if (flows.length === 0) {
-    setRunnerMessage("Select at least one runnable Flow.");
-    return;
-  }
-  const destructive = selectedDestructiveActions();
-  const approve = $("#runner-approve");
-  if (destructive.length > 0 && !(approve && approve.checked)) {
-    setRunnerMessage(
-      `Check "Approve destructive Actions" before running: ${destructive.join(", ")}`
-    );
-    return;
-  }
-  setRunnerMessage("");
-  await submitExecution(flows, destructive.length > 0 ? destructive : []);
-}
-
-function showRunner() {
-  stopExecutionPolling();
-  state.activeFlow = null;
-  state.activeRun = null;
-  setNav("run");
-  renderFlowList();
-  const root = viewRoot();
-  root.replaceChildren(h("div", { class: "loading" }, "Loading executions…"));
-  api("/api/executions")
-    .then((data) => {
-      if (state.view !== "run") return;
-      state.executions = data;
-      state.activeExecution = data.active;
-      renderRunnerView();
-      if (data.active) startExecutionPolling();
-    })
-    .catch(renderError);
-}
-
-function renderRunnerView() {
-  const root = viewRoot();
-  root.replaceChildren();
-  const data = state.executions || { available: false, active: null, recent: [], reason: "unavailable" };
-  const flows = runnerVisibleFlows();
-  const selectable = flows.filter((flow) => flow.runnable && flow.provider);
-  root.append(
-    pageHead(
-      "Run Flows",
-      "preview and filter every Flow by namespace and tag, then run a serial batch by hand",
-      pill(`${state.flows.filter((flow) => flow.runnable).length} runnable`, "green"),
-      h("button", { class: "pill blue", type: "button", onclick: () => showRunner() }, "Refresh")
-    )
-  );
-  if (!data.available) {
-    root.append(
-      h("div", { class: "error-box" }, `Execution unavailable: ${data.reason || "unknown reason"}`)
-    );
-  }
-  root.append(h("div", { id: "runner-message", class: "error-box", style: "display:none" }));
-
-  const tagCounts = runnerTagCounts();
-  const tagRow = h("div", { class: "tag-filter" });
-  if (tagCounts.length === 0) {
-    tagRow.append(h("span", { class: "faint" }, "No Flow tags in this workspace."));
-  } else {
-    tagRow.append(
-      h("span", { class: "faint" }, state.tagFilter.size ? "Tags (all selected):" : "Tags:")
-    );
-    for (const [tag, count] of tagCounts) {
-      const active = state.tagFilter.has(tag);
-      tagRow.append(
-        h(
-          "button",
-          {
-            type: "button",
-            class: `pill mono${active ? " active" : ""}`,
-            "aria-pressed": active ? "true" : "false",
-            onclick: () => {
-              if (state.tagFilter.has(tag)) state.tagFilter.delete(tag);
-              else state.tagFilter.add(tag);
-              renderRunnerView();
-            },
-          },
-          `${tag} (${count})`
-        )
-      );
-    }
-    if (state.tagFilter.size > 0) {
-      tagRow.append(
-        h(
-          "button",
-          {
-            type: "button",
-            class: "pill",
-            onclick: () => {
-              state.tagFilter.clear();
-              renderRunnerView();
-            },
-          },
-          "Clear tags"
-        )
-      );
-    }
-  }
-
-  const approveInput = h("input", { id: "runner-approve", type: "checkbox" });
-  const approveLabel = h("span", {});
-  const approveWrap = h("label", { class: "check-label" }, approveInput, approveLabel);
-  const selectedCount = h("span", { class: "muted" });
-  const runButton = h(
-    "button",
-    { class: "pill blue", type: "button", onclick: startSelectedExecution },
-    "Run selected"
-  );
-  const selectAll = h(
-    "button",
-    {
-      class: "pill",
-      type: "button",
-      onclick: () => {
-        for (const flow of selectable) state.selectedFlows.add(flow.id);
-        renderTree();
-        syncControls();
-      },
-    },
-    "Select all shown"
-  );
-  const clear = h(
-    "button",
-    {
-      class: "pill",
-      type: "button",
-      onclick: () => {
-        state.selectedFlows.clear();
-        renderTree();
-        syncControls();
-      },
-    },
-    "Clear"
-  );
-  const controls = h(
-    "div",
-    { class: "toolbar runner-controls" },
-    selectAll,
-    clear,
-    selectedCount,
-    runButton,
-    approveWrap
-  );
-  root.append(
-    panel(
-      "Batch execution",
-      "serial queue through the flowwright CLI · TreeView selects runnable leaves",
-      h("div", {}, tagRow, controls)
-    )
-  );
-  root.append(h("div", { id: "execution-panel" }));
-  renderExecutionPanel();
-
-  const treeHost = h("div", { id: "runner-tree", class: "flow-tree" });
-
-  function runnerBusy() {
-    const current = state.executions || data;
-    return Boolean(current.active) || !data.available;
-  }
-
-  function renderTree() {
-    treeHost.replaceChildren();
-    const visible = runnerVisibleFlows();
-    const tree = buildFlowTree(visible);
-    if (visible.length === 0) {
-      treeHost.append(h("div", { class: "empty" }, "No Flows match."));
-      state.runnerSync?.();
-      return;
-    }
-    const busy = runnerBusy();
-    const available = data.available;
-
-    function groupCheckbox(node, label) {
-      const selectableInNode = selectableFlowsInNode(node, available);
-      const total = selectableInNode.length;
-      const selected = selectableInNode.filter((flow) => state.selectedFlows.has(flow.id)).length;
-      const input = h("input", { type: "checkbox", "aria-label": label });
-      input.checked = total > 0 && selected === total;
-      input.indeterminate = selected > 0 && selected < total;
-      input.disabled = busy || total === 0;
-      input.addEventListener("change", () => {
-        for (const flow of selectableInNode) {
-          if (input.checked) state.selectedFlows.add(flow.id);
-          else state.selectedFlows.delete(flow.id);
-        }
-        renderTree();
-        syncControls();
-      });
-      return { input, total, selected };
-    }
-
-    function appendFlow(flow, depth) {
-      const enabled = runnerFlowSelectable(flow, available);
-      const checkbox = h("input", {
-        type: "checkbox",
-        "data-flow-id": flow.id,
-        "aria-label": `Select ${flow.id}`,
-      });
-      checkbox.checked = state.selectedFlows.has(flow.id);
-      checkbox.disabled = busy || !enabled;
-      checkbox.addEventListener("change", () => {
-        if (checkbox.checked) state.selectedFlows.add(flow.id);
-        else state.selectedFlows.delete(flow.id);
-        renderTree();
-        syncControls();
-      });
-      const danger = flowDestructiveActions(flow);
-      treeHost.append(
-        h(
-          "div",
-          { class: "tree-row leaf", style: `padding-left:${16 + depth * 20}px` },
-          h("span", { class: "tree-spacer" }),
-          checkbox,
-          h(
-            "div",
-            { class: "tree-flow" },
-            h(
-              "a",
-              {
-                href: "#",
-                class: "flow-link",
-                onclick: (event) => {
-                  event.preventDefault();
-                  selectFlow(flow.id);
-                },
-              },
-              flow.title || flow.id
-            ),
-            h("span", { class: "faint mono" }, flow.id)
-          ),
-          h(
-            "div",
-            { class: "tree-meta" },
-            flow.runnable && flow.provider
-              ? pill(flow.provider, "blue")
-              : pill(flow.runnable ? "no provider" : "reusable", "purple"),
-            ...((flow.tags || []).length ? [chipList(flow.tags, "mono")] : []),
-            ...(danger.length ? [chipList(danger, "danger")] : [])
-          )
-        )
-      );
-    }
-
-    function appendNode(node, depth) {
-      const collapsed = state.collapsedTree.has(node.path);
-      const { input, total, selected } = groupCheckbox(
-        node,
-        node.path === "" ? "Select all matching Flows" : `Select ${node.path}`
-      );
-      const hasChildren = node.children.size > 0;
-      const toggle = hasChildren
-        ? h(
-            "button",
-            {
-              type: "button",
-              class: "tree-toggle",
-              "aria-label": collapsed ? `Expand ${node.path || "all"}` : `Collapse ${node.path || "all"}`,
-              onclick: () => {
-                if (state.collapsedTree.has(node.path)) state.collapsedTree.delete(node.path);
-                else state.collapsedTree.add(node.path);
-                renderTree();
-              },
-            },
-            collapsed ? "▸" : "▾"
-          )
-        : h("span", { class: "tree-spacer" });
-      treeHost.append(
-        h(
-          "div",
-          { class: `tree-row group${node.path === "" ? " root" : ""}`, style: `padding-left:${16 + depth * 20}px` },
-          toggle,
-          input,
-          h("span", { class: "tree-label" }, node.path === "" ? "All matching Flows" : node.name),
-          h("span", { class: "tree-count mono faint" }, `${selected}/${total}`)
-        )
-      );
-      if (collapsed) return;
-      for (const flow of node.flows) appendFlow(flow, depth + 1);
-      for (const child of [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name))) {
-        appendNode(child, depth + 1);
-      }
-    }
-
-    appendNode(tree, 0);
-    state.runnerSync?.();
-  }
-
-  function syncControls() {
-    const selected = selectedRunnerFlows();
-    const busy = runnerBusy();
-    selectedCount.textContent = selected.length ? `${selected.length} selected` : "none selected";
-    runButton.textContent = `Run selected (${selected.length})`;
-    runButton.disabled = busy || selected.length === 0;
-    selectAll.disabled = busy || selectable.length === 0;
-    clear.disabled = busy || state.selectedFlows.size === 0;
-    const destructive = selectedDestructiveActions();
-    approveWrap.style.display = destructive.length ? "" : "none";
-    approveLabel.textContent = `Approve destructive Actions (${destructive.join(", ")})`;
-    approveInput.disabled = busy;
-    if (destructive.length === 0) approveInput.checked = false;
-  }
-
-  state.runnerSync = syncControls;
-  state.runnerRenderTree = renderTree;
-  treeHost.setAttribute("data-flow-count", String(flows.length));
-  root.append(panel("Flows", `${flows.length} of ${state.flows.length}`, treeHost, true));
-  renderTree();
-  syncControls();
-}
-
-function showRuns() {
-  state.activeFlow = null;
-  state.activeRun = null;
-  setNav("runs");
-  renderFlowList();
-  api("/api/runs")
-    .then((data) => {
-      state.runs = data.runs;
-      const root = viewRoot();
-      root.replaceChildren();
-      root.append(
-        pageHead(
-          "Runs",
-          "evidence directories under artifact_root",
-          pill(`${data.runs.length} runs`, "blue"),
-          h("button", { class: "pill blue", type: "button", onclick: showRuns }, "Refresh")
-        )
-      );
-      root.append(panel("Evidence", "newest first", runsTable(data.runs), true));
-    })
-    .catch(renderError);
-}
-
 function showRun(name) {
   state.activeRun = name;
   state.activeFlow = null;
-  renderFlowList();
+  state.historyTab = "runs";
+  setNav("history");
   const root = viewRoot();
   root.replaceChildren(h("div", { class: "loading" }, `Loading ${name}…`));
   api(`/api/runs/${encodeURIComponent(name)}`)
@@ -1537,7 +2464,7 @@ function compareControls(detail) {
       "div",
       { class: "toolbar" },
       select,
-      h("button", { class: "pill blue", type: "button", onclick: () => showCompare(select.value, detail.name) }, "Compare")
+      h("button", { type: "button", class: "pill blue", onclick: () => showCompare(select.value, detail.name) }, "Compare")
     )
   );
 }
@@ -1548,9 +2475,7 @@ function renderRecording(recording) {
   const actions = document.actions || [];
   const body = h("tbody");
   actions.forEach((action, index) => {
-    const payload = action.status === "error"
-      ? `${action.category || "error"}: ${action.error || ""}`
-      : JSON.stringify(action.result);
+    const payload = action.status === "error" ? `${action.category || "error"}: ${action.error || ""}` : JSON.stringify(action.result);
     body.append(
       h(
         "tr",
@@ -1559,26 +2484,12 @@ function renderRecording(recording) {
         h("td", { class: "mono" }, action.action || "—"),
         h("td", { class: "mono" }, action.pointer || "—"),
         h("td", {}, statusPill(action.status)),
-        h(
-          "td",
-          {},
-          h(
-            "details",
-            { class: "trace-detail" },
-            h("summary", {}, truncate(payload, 100)),
-            h("pre", {}, payload.slice(0, 20000))
-          )
-        )
+        h("td", {}, h("details", { class: "trace-detail" }, h("summary", {}, truncate(payload, 100)), h("pre", {}, payload.slice(0, 20000))))
       )
     );
   });
   const table = actions.length
-    ? h(
-        "table",
-        {},
-        h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Action"), h("th", {}, "Pointer"), h("th", {}, "Status"), h("th", {}, "Result / error"))),
-        body
-      )
+    ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Action"), h("th", {}, "Pointer"), h("th", {}, "Status"), h("th", {}, "Result / error"))), body)
     : h("div", { class: "empty" }, "Recording has no Actions.");
   return panel("Recording", `${actions.length} action(s) · ${recording.source}`, table, true);
 }
@@ -1609,19 +2520,9 @@ function renderOtel(otel, runName) {
       : h("span", { class: "pill green" }, "valid OTLP structure")
   );
   const table = spans.length
-    ? h(
-        "table",
-        {},
-        h("thead", {}, h("tr", {}, h("th", {}, "Span"), h("th", {}, "Status"), h("th", {}, "Events"), h("th", {}, "Duration"))),
-        body
-      )
+    ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Span"), h("th", {}, "Status"), h("th", {}, "Events"), h("th", {}, "Duration"))), body)
     : h("div", { class: "empty" }, "This trace has no spans.");
-  return panel(
-    "OTel",
-    `${otel.source} · ${otel.span_count} span(s) · ${otel.event_count} event(s)`,
-    h("div", {}, summary, table),
-    true
-  );
+  return panel("OTel", `${otel.source} · ${otel.span_count} span(s) · ${otel.event_count} event(s)`, h("div", {}, summary, table), true);
 }
 
 function renderRun(detail) {
@@ -1632,24 +2533,42 @@ function renderRun(detail) {
   root.replaceChildren();
   const hasOtel = detail.otel != null;
   const hasRecording = detail.recording != null;
+  const flowId = outcome.flow_id || manifest.flow_id || null;
+  const subtitle = flowId
+    ? h(
+        "span",
+        {},
+        h(
+          "a",
+          {
+            href: "#",
+            class: "flow-link mono",
+            onclick: (event) => {
+              event.preventDefault();
+              selectFlow(flowId);
+            },
+          },
+          flowId
+        )
+      )
+    : null;
   root.append(
     pageHead(
       detail.name,
-      outcome.flow_id || manifest.flow_id || null,
+      subtitle,
       statusPill(status),
       pill(`exit ${outcome.exit_code ?? "—"}`, "mono"),
       hasRecording ? pill("recording", "purple") : null,
       hasOtel ? pill(`otel ${detail.otel.span_count}`, "blue") : null,
-      h("button", { class: "pill blue", type: "button", onclick: () => showRun(detail.name) }, "Reload")
+      h("button", { type: "button", class: "pill blue", onclick: () => showRun(detail.name) }, "Reload"),
+      h("button", { type: "button", class: "pill", onclick: () => showHistory("runs") }, "Back to runs")
     )
   );
-  if (outcome.error) {
-    root.append(h("div", { class: "error-box" }, outcome.error));
-  }
+  if (outcome.error) root.append(h("div", { class: "error-box" }, outcome.error));
   root.append(
     h(
       "div",
-      { class: "grid-cards" },
+      { class: "stat-grid" },
       stat("Flow hash", shortHash(outcome.flow_hash || manifest.flow_hash), "canonical AST + referenced Flows"),
       stat("Registry hash", shortHash(outcome.registry_hash || manifest.registry_hash), `provider ${manifest.provider || "—"}`),
       stat("Events", detail.trace.length, "trace.jsonl"),
@@ -1659,12 +2578,8 @@ function renderRun(detail) {
   const compare = compareControls(detail);
   if (compare) root.append(compare);
   const softFailures = (outcome.soft_failures || []).join(" · ");
-  const cleanup = outcome.cleanup_error
-    ? `${outcome.cleanup_category || "error"}: ${outcome.cleanup_error}`
-    : "—";
-  const capture = outcome.failure_capture
-    ? JSON.stringify(outcome.failure_capture)
-    : "—";
+  const cleanup = outcome.cleanup_error ? `${outcome.cleanup_category || "error"}: ${outcome.cleanup_error}` : "—";
+  const capture = outcome.failure_capture ? JSON.stringify(outcome.failure_capture) : "—";
   root.append(
     panel(
       "Outcome",
@@ -1687,15 +2602,8 @@ function renderRun(detail) {
   if (otel) root.append(otel);
   root.append(panel("Files", `${detail.files.length} artifact(s)`, fileGrid(detail.name, detail.files), true));
   root.append(panel("Trace", `${detail.trace.length} event(s)`, traceTable(detail.trace), true));
-
   const raw = h("details", { class: "raw" }, h("summary", {}, "Manifest and outcome JSON"));
-  raw.append(
-    h(
-      "pre",
-      { class: "json" },
-      JSON.stringify({ manifest: detail.manifest, outcome: detail.outcome }, null, 2)
-    )
-  );
+  raw.append(h("pre", { class: "json" }, JSON.stringify({ manifest: detail.manifest, outcome: detail.outcome }, null, 2)));
   root.append(h("section", { class: "panel" }, raw));
 }
 
@@ -1708,7 +2616,7 @@ function displayValue(value) {
 function showCompare(leftName, rightName) {
   state.activeRun = rightName;
   state.activeFlow = null;
-  renderFlowList();
+  setNav("history");
   const root = viewRoot();
   root.replaceChildren(h("div", { class: "loading" }, "Comparing runs…"));
   api(`/api/runs/compare?left=${encodeURIComponent(leftName)}&right=${encodeURIComponent(rightName)}`)
@@ -1728,8 +2636,9 @@ function renderCompare(data) {
       pill(data.same_flow ? "same flow" : "different flow", data.same_flow ? "green" : "yellow"),
       pill(data.same_flow_hash ? "same flow hash" : "flow hash changed", data.same_flow_hash ? "green" : "yellow"),
       pill(data.same_registry_hash ? "same registry" : "registry changed", data.same_registry_hash ? "green" : "yellow"),
-      h("button", { class: "pill", type: "button", onclick: () => showRun(left.name) }, "Left run"),
-      h("button", { class: "pill", type: "button", onclick: () => showRun(right.name) }, "Right run")
+      h("button", { type: "button", class: "pill", onclick: () => showRun(left.name) }, "Left run"),
+      h("button", { type: "button", class: "pill", onclick: () => showRun(right.name) }, "Right run"),
+      h("button", { type: "button", class: "pill", onclick: () => showHistory("runs") }, "Back to history")
     )
   );
   const cards = h(
@@ -1746,16 +2655,9 @@ function renderCompare(data) {
     )
   );
   root.append(cards);
-
   const verdict = data.verdict || {};
-  const leftValues = Object.assign({}, verdict.left || {}, {
-    flow_hash: left.flow_hash,
-    registry_hash: left.registry_hash,
-  });
-  const rightValues = Object.assign({}, verdict.right || {}, {
-    flow_hash: right.flow_hash,
-    registry_hash: right.registry_hash,
-  });
+  const leftValues = Object.assign({}, verdict.left || {}, { flow_hash: left.flow_hash, registry_hash: left.registry_hash });
+  const rightValues = Object.assign({}, verdict.right || {}, { flow_hash: right.flow_hash, registry_hash: right.registry_hash });
   const labels = {
     status: "Status",
     exit_code: "Exit code",
@@ -1775,13 +2677,7 @@ function renderCompare(data) {
     const rightText = displayValue(rightValues[key]);
     const changed = JSON.stringify(leftValues[key] ?? null) !== JSON.stringify(rightValues[key] ?? null);
     verdictBody.append(
-      h(
-        "tr",
-        { class: changed ? "compare-changed" : "" },
-        h("td", {}, label),
-        h("td", { class: "mono" }, leftText),
-        h("td", { class: "mono" }, rightText)
-      )
+      h("tr", { class: changed ? "compare-changed" : "" }, h("td", {}, label), h("td", { class: "mono" }, leftText), h("td", { class: "mono" }, rightText))
     );
   }
   root.append(
@@ -1792,7 +2688,6 @@ function renderCompare(data) {
       true
     )
   );
-
   const trace = data.trace || {};
   const kindBody = h("tbody");
   for (const row of trace.by_kind || []) {
@@ -1808,12 +2703,7 @@ function renderCompare(data) {
     );
   }
   const traceParts = [
-    h(
-      "table",
-      {},
-      h("thead", {}, h("tr", {}, h("th", {}, "Kind"), h("th", {}, "Left"), h("th", {}, "Right"), h("th", {}, "Delta"))),
-      kindBody
-    ),
+    h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, "Kind"), h("th", {}, "Left"), h("th", {}, "Right"), h("th", {}, "Delta"))), kindBody),
   ];
   if (trace.first_difference) {
     const diff = trace.first_difference;
@@ -1834,26 +2724,17 @@ function renderCompare(data) {
       true
     )
   );
-
   const files = data.files || {};
   const fileRows = [
     ["Only left", files.only_left || []],
     ["Only right", files.only_right || []],
     ["Changed size", files.changed_paths || []],
   ];
-  root.append(
-    panel(
-      "Artifact files",
-      files.changed ? "file set changed" : "file set identical",
-      kv(fileRows.map(([label, values]) => [label, chipList(values, "mono")]))
-    )
-  );
+  root.append(panel("Artifact files", files.changed ? "file set changed" : "file set identical", kv(fileRows.map(([label, values]) => [label, chipList(values, "mono")]))));
 }
 
 function fileGrid(runName, files) {
-  if (!files || files.length === 0) {
-    return h("div", { class: "empty" }, "This run wrote no files.");
-  }
+  if (!files || files.length === 0) return h("div", { class: "empty" }, "This run wrote no files.");
   const grid = h("div", { class: "file-grid" });
   for (const file of files) {
     const url = fileUrl(runName, file.path);
@@ -1873,9 +2754,7 @@ function fileGrid(runName, files) {
 }
 
 function traceTable(events) {
-  if (!events || events.length === 0) {
-    return h("div", { class: "empty" }, "No trace events.");
-  }
+  if (!events || events.length === 0) return h("div", { class: "empty" }, "No trace events.");
   const shown = events.slice(0, 800);
   const body = h("tbody");
   shown.forEach((event, index) => {
@@ -1889,58 +2768,20 @@ function traceTable(events) {
         h("td", { class: "mono" }, event.pointer || "—"),
         h("td", { class: "mono" }, event.action || "—"),
         h("td", {}, event.status ? statusPill(event.status) : ""),
-        h(
-          "td",
-          {},
-          detail
-            ? h(
-                "details",
-                { class: "trace-detail" },
-                h("summary", {}, truncate(detail.replace(/\s+/g, " "), 90)),
-                h("pre", {}, detail.slice(0, 20000))
-              )
-            : ""
-        )
+        h("td", {}, detail ? h("details", { class: "trace-detail" }, h("summary", {}, truncate(detail.replace(/\s+/g, " "), 90)), h("pre", {}, detail.slice(0, 20000))) : "")
       )
     );
   });
   const table = h(
     "table",
     {},
-    h(
-      "thead",
-      {},
-      h(
-        "tr",
-        {},
-        h("th", {}, "#"),
-        h("th", {}, "Kind"),
-        h("th", {}, "Pointer"),
-        h("th", {}, "Action"),
-        h("th", {}, "Status"),
-        h("th", {}, "Detail")
-      )
-    ),
+    h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Kind"), h("th", {}, "Pointer"), h("th", {}, "Action"), h("th", {}, "Status"), h("th", {}, "Detail"))),
     body
   );
   if (events.length > shown.length) {
     return h("div", {}, table, h("div", { class: "panel-body muted" }, `Showing ${shown.length} of ${events.length} events.`));
   }
   return table;
-}
-
-function refreshAll() {
-  Promise.all([api("/api/overview"), api("/api/flows"), api("/api/actions"), api("/api/runs")])
-    .then(([overview, flows, actions, runs]) => {
-      state.overview = overview;
-      state.flows = flows.flows;
-      state.actions = actions;
-      state.runs = runs.runs;
-      renderWorkspace();
-      renderFlowList();
-      showOverview();
-    })
-    .catch(renderError);
 }
 
 function renderError(error) {
@@ -1951,51 +2792,37 @@ function renderError(error) {
 }
 
 function boot() {
-  Promise.all([api("/api/overview"), api("/api/flows"), api("/api/actions"), api("/api/runs")])
-    .then(([overview, flows, actions, runs]) => {
-      state.overview = overview;
-      state.flows = flows.flows;
-      state.actions = actions;
-      state.runs = runs.runs;
+  loadAllData()
+    .then(() => {
       renderWorkspace();
-      renderFlowList();
-      showOverview();
+      showExplore();
     })
     .catch(renderError);
 
   document.querySelectorAll("#nav button").forEach((button) => {
     button.addEventListener("click", () => {
-      if (button.dataset.view === "overview") showOverview();
-      else if (button.dataset.view === "run") showRunner();
-      else if (button.dataset.view === "runs") showRuns();
-      else if (button.dataset.view === "matrices") showMatrices();
-      else if (button.dataset.view === "suite-results") showSuiteResults();
-      else if (button.dataset.view === "actions") showActions();
+      const view = button.dataset.view;
+      if (view === "explore") showExplore();
+      else if (view === "run") showRunner(true);
+      else if (view === "history") showHistory("runs");
+      else if (view === "actions") showActions();
     });
   });
 
-  $("#flow-search").addEventListener("input", (event) => {
-    state.filter = event.target.value;
-    renderFlowList();
-    if (state.view === "run") {
-      if (state.executions) renderRunnerView();
-      else showRunner();
-    }
-  });
-
   document.addEventListener("keydown", (event) => {
-    if (event.key === "/" && document.activeElement !== $("#flow-search")) {
-      event.preventDefault();
-      $("#flow-search").focus();
-    } else if (event.key === "Escape" && document.activeElement === $("#flow-search")) {
-      $("#flow-search").value = "";
-      state.filter = "";
-      renderFlowList();
-      if (state.view === "run") {
-        if (state.executions) renderRunnerView();
-        else showRunner();
+    const active = document.activeElement;
+    const isInput = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA");
+    if (event.key === "/" && !isInput) {
+      const search = document.querySelector("[data-flow-search]");
+      if (search) {
+        event.preventDefault();
+        search.focus();
       }
-      $("#flow-search").blur();
+    } else if (event.key === "Escape" && active && active.matches && active.matches("[data-flow-search]")) {
+      active.value = "";
+      state.filter = "";
+      if (typeof state.onFilterChanged === "function") state.onFilterChanged();
+      active.blur();
     }
   });
 }

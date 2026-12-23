@@ -256,9 +256,11 @@ def build_graph(
     edges: list[dict[str, str]] = []
     called_flows: set[str] = set()
 
-    def walk(steps: Any, pointer: str, parent: str) -> None:
+    def walk(steps: Any, pointer: str, entry: str, entry_kind: str = "next") -> str:
         if not isinstance(steps, list):
-            return
+            return entry
+        previous = entry
+        previous_kind = entry_kind
         for index, step in enumerate(steps):
             if not isinstance(step, Mapping):
                 continue
@@ -266,17 +268,22 @@ def build_graph(
             kinds = [key for key in NODE_KEYS if key in step]
             kind = kinds[0] if len(kinds) == 1 else "invalid"
             _node(nodes, node_id, kind, step, workspace)
-            edges.append({"from": parent, "to": node_id, "kind": "contains"})
+            edges.append({"from": previous, "to": node_id, "kind": previous_kind})
             if isinstance(step.get("then"), list):
-                walk(step["then"], f"{node_id}/then", node_id)
+                walk(step["then"], f"{node_id}/then", node_id, "branch")
             if isinstance(step.get("else"), list):
-                walk(step["else"], f"{node_id}/else", node_id)
+                walk(step["else"], f"{node_id}/else", node_id, "branch")
             if isinstance(step.get("steps"), list):
-                walk(step["steps"], f"{node_id}/steps", node_id)
+                walk(step["steps"], f"{node_id}/steps", node_id, "branch")
             parallel = step.get("parallel")
             if isinstance(parallel, Mapping) and isinstance(parallel.get("branches"), list):
                 for branch_index, branch in enumerate(parallel["branches"]):
-                    walk(branch, f"{node_id}/parallel/branches/{branch_index}", node_id)
+                    walk(
+                        branch,
+                        f"{node_id}/parallel/branches/{branch_index}",
+                        node_id,
+                        "branch",
+                    )
             target = step.get("call_flow")
             if isinstance(target, str):
                 called_flows.add(target)
@@ -284,9 +291,14 @@ def build_graph(
                 if not any(node["id"] == target_id for node in nodes):
                     nodes.append({"id": target_id, "kind": "flow_ref", "flow": target})
                 edges.append({"from": node_id, "to": target_id, "kind": "call_flow"})
+            previous = node_id
+            previous_kind = "next"
+        return previous
 
-    walk(document.get("steps", []), "/steps", "$")
-    walk(document.get("finally", []), "/finally", "$")
+    last = walk(document.get("steps", []), "/steps", "$", "next")
+    finally_steps = document.get("finally", [])
+    if isinstance(finally_steps, list) and any(isinstance(item, Mapping) for item in finally_steps):
+        walk(finally_steps, "/finally", last, "finally")
     return {
         "schema": "flowwright.graph/v1",
         "flow": flow_id,

@@ -153,6 +153,11 @@ class ConsoleTests(unittest.TestCase):
             "tags": ["smoke"],
             "flows": ["console.root"],
         })
+        write_json(self.root / "suites" / "matrix-one.matrix.json", {
+            "schema": "flowwright.matrix/v1",
+            "flows": ["console.root"],
+            "axes": [{"name": "mode", "values": ["a", "b"]}],
+        })
         self.workspace = load_workspace(self.root / "workspace.json")
 
     def test_index_and_assets_are_served(self):
@@ -188,6 +193,17 @@ class ConsoleTests(unittest.TestCase):
             suites = get_json(base + "/api/suites")
             self.assertEqual(suites["schema"], "flowwright.console.suites/v1")
             self.assertEqual(suites["suites"][0]["id"], "console.smoke")
+
+            collections = get_json(base + "/api/collections")
+            self.assertEqual(collections["schema"], "flowwright.console.collections/v1")
+            by_kind = {row["kind"]: row for row in collections["collections"]}
+            self.assertEqual(set(by_kind), {"suite", "matrix"})
+            self.assertEqual(by_kind["suite"]["id"], "console.smoke")
+            self.assertEqual(by_kind["suite"]["flows"], ["console.root"])
+            self.assertEqual(by_kind["matrix"]["id"], "matrix-one")
+            self.assertEqual(by_kind["matrix"]["flows"], ["console.root"])
+            self.assertEqual(by_kind["matrix"]["flow_count"], 1)
+            self.assertEqual(by_kind["matrix"]["axes"], ["mode"])
             self.assertEqual(suites["suites"][0]["flows"], ["console.root"])
 
             actions = get_json(base + "/api/actions")
@@ -589,6 +605,43 @@ class ConsoleExecutionTests(unittest.TestCase):
                 self.assertIn(item["run_name"], runs)
             run_detail = get_json(base + f"/api/runs/{final['items'][0]['run_name']}")
             self.assertEqual(run_detail["outcome"]["status"], "passed")
+
+    def test_execution_reports_live_step_progress(self):
+        self.write_workspace({
+            "run.live": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.live",
+                "run": {"provider": "fake"},
+                "steps": [{
+                    "description": "Sleep long enough to observe the active step",
+                    "call": "fake.sleep",
+                    "args": {"seconds": 1.0},
+                }],
+            },
+        })
+        with running(self.root / "workspace.json") as base:
+            status, payload = post_json(base + "/api/executions", {"flows": ["run.live"]})
+            self.assertEqual(status, 202)
+            job_id = payload["execution"]["id"]
+            observed = None
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                detail = get_json(base + f"/api/executions/{job_id}")
+                item = detail["execution"]["items"][0]
+                progress = item.get("progress")
+                if item["status"] == "running" and progress and progress.get("current"):
+                    observed = progress
+                    break
+                if item["status"] != "running" and item["status"] != "pending":
+                    break
+                time.sleep(0.1)
+            self.assertIsNotNone(observed, "live progress did not expose the active step")
+            self.assertEqual(observed["phase"], "running steps")
+            self.assertEqual(observed["current"]["pointer"], "/steps/0")
+            self.assertEqual(observed["current"]["action"], "fake.sleep")
+            self.assertIsInstance(observed["current"]["elapsed_s"], (int, float))
+            final = wait_for_execution(base)
+            self.assertEqual(final["items"][0]["status"], "passed")
 
     def test_execution_rejects_bad_requests_and_serializes_one_active_batch(self):
         self.write_workspace({

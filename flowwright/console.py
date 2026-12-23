@@ -21,18 +21,18 @@ import threading
 import time
 import uuid
 import webbrowser
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from .catalog import build_graph, build_inventory, load_flow
-from .errors import InputError
-from .matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA
+from .catalog import build_graph, build_inventory, flow_documents, load_flow
+from .errors import FlowwrightError, InputError
+from .matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA, load_matrix
 from .otel import build_document, validate as validate_otel
 from .process_control import new_process_group_kwargs, terminate_process_tree
-from .suite import SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA
+from .suite import SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA, load_suite, resolve_suite
 from .trace import TraceEvent
 from .workspace import Workspace, load_workspace
 
@@ -116,6 +116,172 @@ def _tail(text: str, limit: int = 2000) -> str:
     return stripped[-limit:] if len(stripped) > limit else stripped
 
 
+def _display_relative(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):
+        return path.as_posix()
+
+
+class _ProgressTracker:
+    """Turn streamed trace events into live per-item progress for the console."""
+
+    def __init__(self, started: float | None = None) -> None:
+        self.phase = "starting"
+        self.active: dict[str, dict[str, Any]] = {}
+        self.order = 0
+        self.steps_started = 0
+        self.steps_finished = 0
+        self.events = 0
+        self.last_event: dict[str, Any] | None = None
+        self.last_activity = time.time() if started is None else started
+
+    def consume(self, event: Mapping[str, Any]) -> None:
+        now = time.time()
+        kind = str(event.get("kind") or "")
+        pointer = str(event.get("pointer") or "")
+        action = event.get("action") if isinstance(event.get("action"), str) else None
+        status = event.get("status") if isinstance(event.get("status"), str) else None
+        self.events += 1
+        self.last_activity = now
+        self.last_event = {
+            "kind": kind,
+            "pointer": pointer,
+            "action": action,
+            "status": status,
+            "time": now,
+        }
+        if kind == "flow.start":
+            self.phase = "preparing"
+        elif kind == "requirement":
+            self.phase = "checking requirements"
+        elif kind == "provider.build":
+            self.phase = "building provider"
+        elif kind == "provider.setup":
+            self.phase = "setting up provider"
+        elif kind == "provider.open":
+            self.phase = "opening provider"
+        elif kind == "step.start":
+            self.phase = "cleanup" if pointer.startswith("/finally/") else "running steps"
+            self.order += 1
+            self.active[pointer] = {
+                "pointer": pointer,
+                "action": None,
+                "started": now,
+                "order": self.order,
+                "last_kind": "step.start",
+            }
+            self.steps_started += 1
+        elif kind == "action":
+            entry = self.active.get(pointer)
+            if entry is None:
+                self.order += 1
+                entry = {
+                    "pointer": pointer,
+                    "action": None,
+                    "started": now,
+                    "order": self.order,
+                    "last_kind": "action",
+                }
+                self.active[pointer] = entry
+            if action:
+                entry["action"] = action
+            entry["last_kind"] = "action"
+        elif kind in (
+            "action.result",
+            "if",
+            "select",
+            "foreach.item",
+            "parallel",
+            "call_flow.start",
+            "call_flow.end",
+            "retry.attempt",
+            "retry.success",
+            "retry.timeout",
+        ):
+            entry = self.active.get(pointer)
+            if entry is not None:
+                entry["last_kind"] = kind
+                detail = event.get("detail")
+                if kind == "call_flow.start" and isinstance(detail, Mapping):
+                    target = detail.get("target")
+                    if isinstance(target, str) and entry.get("action") is None:
+                        entry["action"] = f"call_flow {target}"
+                elif kind == "if" and isinstance(detail, Mapping):
+                    branch = detail.get("branch")
+                    if isinstance(branch, str):
+                        entry["last_kind"] = f"if:{branch}"
+        elif kind == "step.end":
+            self.active.pop(pointer, None)
+            self.steps_finished += 1
+        elif kind == "provider.capture_failure":
+            self.phase = "capturing failure"
+        elif kind == "provider.close":
+            self.phase = "closing provider"
+        elif kind == "flow.end":
+            self.phase = "finished"
+            self.active.clear()
+
+    def snapshot(self, now: float | None = None) -> dict[str, Any]:
+        return _present_progress(
+            {
+                "phase": self.phase,
+                "current": self._current(),
+                "active": list(self.active.values()),
+                "steps_started": self.steps_started,
+                "steps_finished": self.steps_finished,
+                "events": self.events,
+                "last_event": self.last_event,
+                "last_activity": self.last_activity,
+            },
+            time.time() if now is None else now,
+        )
+
+    def _current(self) -> dict[str, Any] | None:
+        if not self.active:
+            return None
+        return max(self.active.values(), key=lambda entry: entry.get("order", 0))
+
+
+def _present_progress(progress: Mapping[str, Any], now: float) -> dict[str, Any]:
+    active: list[dict[str, Any]] = []
+    for raw in progress.get("active", []):
+        if not isinstance(raw, Mapping):
+            continue
+        entry = dict(raw)
+        started = entry.get("started")
+        entry["elapsed_s"] = (
+            round(max(0.0, now - float(started)), 3)
+            if isinstance(started, (int, float))
+            else None
+        )
+        active.append(entry)
+    current = progress.get("current")
+    if isinstance(current, Mapping):
+        current = dict(current)
+        started = current.get("started")
+        current["elapsed_s"] = (
+            round(max(0.0, now - float(started)), 3)
+            if isinstance(started, (int, float))
+            else None
+        )
+    last_activity = progress.get("last_activity")
+    return {
+        "phase": progress.get("phase"),
+        "current": current,
+        "active": active,
+        "steps_started": progress.get("steps_started", 0),
+        "steps_finished": progress.get("steps_finished", 0),
+        "events": progress.get("events", 0),
+        "last_event": progress.get("last_event"),
+        "last_activity_s": (
+            round(max(0.0, now - float(last_activity)), 3)
+            if isinstance(last_activity, (int, float))
+            else None
+        ),
+    }
+
+
 class ConsoleExecutor:
     """One serial queue of `flowwright run` child processes for the console."""
 
@@ -158,6 +324,7 @@ class ConsoleExecutor:
             duration_s = None
             if started is not None:
                 duration_s = round(max(0.0, (finished if finished is not None else now) - started), 3)
+            progress = item.get("progress")
             items.append({
                 "flow_id": item["flow_id"],
                 "status": status,
@@ -168,6 +335,11 @@ class ConsoleExecutor:
                 "run_name": item.get("run_name"),
                 "error": item.get("error"),
                 "error_category": item.get("error_category"),
+                "progress": (
+                    _present_progress(progress, now)
+                    if isinstance(progress, Mapping)
+                    else None
+                ),
             })
         started = job.get("started")
         finished = job.get("finished")
@@ -213,6 +385,7 @@ class ConsoleExecutor:
                         "run_name": None,
                         "error": None,
                         "error_category": None,
+                        "progress": None,
                     }
                     for flow_id in flow_ids
                 ],
@@ -252,7 +425,14 @@ class ConsoleExecutor:
                     continue
                 self._update_item(job, index, status="running", started=time.time())
                 try:
-                    outcome = self._run_flow(str(item["flow_id"]), approvals, cancel)
+                    outcome = self._run_flow(
+                        str(item["flow_id"]),
+                        approvals,
+                        cancel,
+                        on_progress=lambda progress, item_index=index: self._update_item(
+                            job, item_index, progress=progress
+                        ),
+                    )
                 except Exception as error:  # one failed Flow must not stop the batch
                     outcome = {
                         "status": "error",
@@ -279,6 +459,7 @@ class ConsoleExecutor:
         flow_id: str,
         approvals: Sequence[str],
         cancel: threading.Event,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         argv = [
             sys.executable,
@@ -293,38 +474,88 @@ class ConsoleExecutor:
         ]
         for action in approvals:
             argv.extend(["--allow-danger", action])
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        progress_path: Path | None = None
+        tracker: _ProgressTracker | None = None
+        progress_pos = 0
+        progress_partial = b""
+        if on_progress is not None:
+            descriptor, raw_path = tempfile.mkstemp(
+                prefix="flowwright-progress-", suffix=".jsonl"
+            )
+            os.close(descriptor)
+            progress_path = Path(raw_path)
+            argv.extend(["--progress", raw_path])
+            tracker = _ProgressTracker(time.time())
+
+        def drain_progress() -> None:
+            nonlocal progress_pos, progress_partial
+            if progress_path is None or tracker is None:
+                return
             try:
-                process = subprocess.Popen(
-                    argv,
-                    stdin=subprocess.DEVNULL,
-                    stdout=stdout_file,
-                    stderr=stderr_file,
-                    env=_execution_environment(),
-                    **new_process_group_kwargs(),
-                )
-            except OSError as error:
-                return {
-                    "status": "error",
-                    "exit_code": None,
-                    "run_name": None,
-                    "error": f"cannot start flowwright run: {error}",
-                    "error_category": "infrastructure",
-                }
-            cancelled = False
-            while process.poll() is None:
-                if cancel.wait(0.1):
-                    cancelled = True
+                data = progress_path.read_bytes()
+            except OSError:
+                return
+            if len(data) <= progress_pos:
+                return
+            chunk = data[progress_pos:]
+            progress_pos = len(data)
+            pending = progress_partial + chunk
+            lines = pending.split(b"\n")
+            progress_partial = lines.pop()
+            for raw in lines:
+                if not raw.strip():
+                    continue
+                try:
+                    event = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+                if isinstance(event, Mapping):
+                    tracker.consume(event)
+                    if on_progress is not None:
+                        on_progress(tracker.snapshot())
+
+        try:
+            with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+                try:
+                    process = subprocess.Popen(
+                        argv,
+                        stdin=subprocess.DEVNULL,
+                        stdout=stdout_file,
+                        stderr=stderr_file,
+                        env=_execution_environment(),
+                        **new_process_group_kwargs(),
+                    )
+                except OSError as error:
+                    return {
+                        "status": "error",
+                        "exit_code": None,
+                        "run_name": None,
+                        "error": f"cannot start flowwright run: {error}",
+                        "error_category": "infrastructure",
+                    }
+                cancelled = False
+                while process.poll() is None:
+                    drain_progress()
+                    if cancel.wait(0.1):
+                        cancelled = True
+                        terminate_process_tree(process, 2.0)
+                        break
+                drain_progress()
+                try:
+                    process.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
                     terminate_process_tree(process, 2.0)
-                    break
-            try:
-                process.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                terminate_process_tree(process, 2.0)
-            stdout_file.seek(0)
-            stderr_file.seek(0)
-            stdout = stdout_file.read().decode("utf-8", errors="replace")
-            stderr = stderr_file.read().decode("utf-8", errors="replace")
+                drain_progress()
+                stdout_file.seek(0)
+                stderr_file.seek(0)
+                stdout = stdout_file.read().decode("utf-8", errors="replace")
+                stderr = stderr_file.read().decode("utf-8", errors="replace")
+        finally:
+            if progress_path is not None:
+                try:
+                    progress_path.unlink()
+                except OSError:
+                    pass
         if cancelled:
             return {
                 "status": "cancelled",
@@ -436,6 +667,7 @@ class ConsoleState:
         self.redactor = workspace.redactor
         self.inventory = build_inventory(workspace)
         self._flows = {row["id"]: row for row in self.inventory["flows"]}
+        self._collection_cache: list[dict[str, Any]] | None = None
         self._executor: ConsoleExecutor | None = None
         if workspace.path is not None and workspace.artifact_root is not None:
             self._executor = ConsoleExecutor(workspace, self._flows)
@@ -460,6 +692,8 @@ class ConsoleState:
         if path == "/api/suites":
             return self._respond_json({"schema": "flowwright.console.suites/v1",
                                        "suites": self.inventory["suites"]})
+        if path == "/api/collections":
+            return self._respond_json(self.collections())
         if path.startswith("/api/flows/"):
             return self._respond_json(self.flow_detail(unquote(path[len("/api/flows/"):])))
         if path == "/api/actions":
@@ -669,6 +903,113 @@ class ConsoleState:
                 "items": suite_results[:8],
             },
         }
+
+    def collections(self) -> dict[str, Any]:
+        if self._collection_cache is None:
+            self._collection_cache = self._collection_rows()
+        return {
+            "schema": "flowwright.console.collections/v1",
+            "collections": self._collection_cache,
+        }
+
+    def _collection_dirs(self) -> list[Path]:
+        seen: set[Path] = set()
+        directories: list[Path] = []
+        candidates: list[Path] = []
+        if self.workspace.path is not None:
+            candidates.append(self.workspace.path.parent / "suites")
+        for root in self.workspace.roots:
+            candidates.append(root)
+            candidates.append(root.parent / "suites")
+        for candidate in candidates:
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                resolved = candidate
+            if resolved in seen or not resolved.is_dir():
+                continue
+            seen.add(resolved)
+            directories.append(resolved)
+        return directories
+
+    def _collection_rows(self) -> list[dict[str, Any]]:
+        known = set(self._flows)
+        rows: list[dict[str, Any]] = []
+        suite_ids: set[str] = set()
+        for suite in self.inventory.get("suites", []):
+            if not isinstance(suite, Mapping):
+                continue
+            suite_id = str(suite.get("id") or "")
+            suite_ids.add(suite_id)
+            flows = [flow_id for flow_id in suite.get("flows", []) if flow_id in known]
+            rows.append({
+                "kind": "suite",
+                "id": suite_id,
+                "key": f"suite:{suite.get('path') or suite_id}",
+                "title": suite_id,
+                "path": suite.get("path"),
+                "tags": list(suite.get("tags", [])),
+                "flows": flows,
+                "flow_count": len(flows),
+            })
+        directories = self._collection_dirs()
+        documents: dict[str, dict[str, Any]] | None = None
+        for directory in directories:
+            for path in sorted(directory.glob("*.suite.json")):
+                try:
+                    suite = load_suite(path)
+                except FlowwrightError:
+                    continue
+                if suite.id in suite_ids:
+                    continue
+                suite_ids.add(suite.id)
+                if documents is None:
+                    documents = flow_documents(self.workspace)
+                try:
+                    plan = resolve_suite(suite, documents)
+                    flows = [flow_id for flow_id in plan.flows if flow_id in known]
+                except FlowwrightError:
+                    flows = []
+                relative = _display_relative(path, self.workspace.root)
+                rows.append({
+                    "kind": "suite",
+                    "id": suite.id,
+                    "key": f"suite:{relative}",
+                    "title": suite.id,
+                    "path": relative,
+                    "tags": list(suite.tags),
+                    "flows": flows,
+                    "flow_count": len(flows),
+                })
+        for directory in directories:
+            for path in sorted(directory.glob("*.matrix.json")):
+                try:
+                    document = load_matrix(path)
+                except FlowwrightError:
+                    continue
+                relative = _display_relative(path, self.workspace.root)
+                matrix_id = path.name[: -len(".matrix.json")]
+                flows = [
+                    flow_id for flow_id in document.get("flows", [])
+                    if isinstance(flow_id, str) and flow_id in known
+                ]
+                axes = [
+                    str(axis.get("name"))
+                    for axis in document.get("axes", [])
+                    if isinstance(axis, Mapping) and isinstance(axis.get("name"), str)
+                ]
+                rows.append({
+                    "kind": "matrix",
+                    "id": matrix_id,
+                    "key": f"matrix:{relative}",
+                    "title": matrix_id,
+                    "path": relative,
+                    "axes": axes,
+                    "flows": flows,
+                    "flow_count": len(flows),
+                })
+        rows.sort(key=lambda row: (0 if row.get("kind") == "matrix" else 1, str(row.get("id")), str(row.get("key"))))
+        return rows
 
     def flow_detail(self, flow_id: str) -> dict[str, Any]:
         row = self._flows.get(flow_id)
@@ -1172,7 +1513,7 @@ class ConsoleState:
 
 
 class ConsoleHandler(BaseHTTPRequestHandler):
-    server_version = "FlowwrightConsole/1.1"
+    server_version = "FlowwrightConsole/1.2"
 
     def _send(self, response: Response) -> None:
         self.send_response(response.status)

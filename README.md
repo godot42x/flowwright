@@ -711,23 +711,37 @@ human-triggered execution view. It binds loopback by default and refuses paths o
 run directory. No Node or CDN is involved; the console server itself uses only the
 standard library (Flow YAML decoding uses PyYAML).
 
-The Run view previews every Flow as a TreeView keyed by the dot-separated Flow id
-namespace, with tag chips (multiple selected tags intersect) and the global text filter.
-Every tree level has a tri-state checkbox: checking a group selects all selectable
-descendant Flows, checking a descendant marks its ancestors indeterminate, and reusable
-Flows stay disabled. A person can select runnable Flows, explicitly approve destructive
-Actions, and start a serial batch. `POST /api/executions` with
-`Content-Type: application/json` and `{"flows": [...], "approvals": [...]}` validates the
-request against the workspace inventory and enqueues one batch; only one batch runs at a
-time. The console process never imports project provider modules: each Flow runs through
-the `flowwright run` CLI child process (the stable JSON/CLI seam), writes normal evidence
-under `artifact_root`, and reports progress through `GET /api/executions` and
-`GET /api/executions/<id>` (`pending`/`running`/`passed`/`failed`/`error`/`cancelled`
-items, timings, run names and errors). `POST /api/executions/<id>/cancel` stops the
-running child and cancels pending items. Mutating endpoints require a loopback client,
-an `application/json` content type, bounded JSON bodies, and explicit approvals for every
-destructive Action used by the selected Flows; execution is unavailable when the
-workspace has no `artifact_root`. There is still no Flow editing.
+The workbench is split into four top-level modes: Explore (preview Flows, groups and
+graphs), Run (select and monitor a batch), History (runs, matrix results and suite
+results) and Actions (the Action registry snapshot). Explore shows total Flow,
+collection, tag and run counts, then a filterable TreeView beside the selected Flow's
+preview. Collections come from workspace-declared suites plus `suites/` directories
+under the workspace roots and path, discovered as `*.suite.json` and `*.matrix.json`
+(`/api/collections`); tags, collections/membership, runnable-only, selected-only and
+text filters combine, and the tree can group by dot-separated Flow id namespace, tag or
+collection. Group checkboxes are tri-state (selecting all selectable descendants,
+indeterminate ancestors), reusable Flows stay disabled, groups collapse, and toolbar
+actions select shown, invert shown or clear. The preview shows a Flow's top-down graph,
+steps, details, raw document, quick batch selection and a single-Flow Run button. The
+graph layout consumes sequential `next`, `branch`, `finally` and `call_flow` edges
+instead of a root fan-out.
+
+The Run mode has explicit selection, live and completed phases. A person selects
+runnable Flows in the same filtered tree, reviews the serial queue, explicitly approves
+destructive Actions when needed, and starts one batch. While running, the live view
+shows the current Flow, active step pointer/action/elapsed time (with a long-step
+warning and parallel active steps), per-Flow state and a Stop control. Each Flow runs
+through the `flowwright run` CLI child process with `--progress FILE`, which streams
+redacted trace events to JSONL; the console tails that file and exposes per-item
+`progress` through `GET /api/executions` / `GET /api/executions/<id>`. The console
+process never imports project provider modules; it writes normal evidence under
+`artifact_root`. `POST /api/executions` (JSON body `flows` plus optional `approvals`)
+validates against the workspace inventory and allows only one active batch;
+`POST /api/executions/<id>/cancel` stops the running child and cancels pending items.
+Mutating endpoints require a loopback client, `Content-Type: application/json`, bounded
+JSON bodies and explicit destructive approvals; execution is unavailable without an
+`artifact_root`. History presents Runs, Matrix results and Suite results in separate
+tabs with detail and compare pages. There is still no Flow editing.
 
 A run detail also exposes a recording when one is stored in the run directory or named by
 the manifest inside the workspace, and OTel spans either from an OTel JSON artifact or
@@ -741,8 +755,9 @@ normalized event difference (timestamps ignored) and artifact file-set/size chan
 All console JSON and text/JSON/JSONL file reads pass through the workspace redactor.
 
 `flowwright catalog` derives coverage, reachability and danger closures from the same
-workspace roots; `flowwright graph` emits step pointers that match the runner's trace
-(`/steps/0`, `/steps/3/then/0`, `/steps/4/parallel/branches/0/0`).
+workspace roots; `flowwright graph` emits sequential execution edges (`next`, `branch`,
+`finally`, `call_flow`) and step pointers that match the runner's trace (`/steps/0`,
+`/steps/3/then/0`, `/steps/4/parallel/branches/0/0`).
 
 ## Expressions, assertions, retry and schema subsets
 
