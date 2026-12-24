@@ -14,7 +14,7 @@ from .errors import Diagnostic, ExecutionError, InputError
 from .fmt import format_text
 from .workspace import ActionCatalog
 
-NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow")
+NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow", "wait")
 STEP_ALLOWED = {
     "call": frozenset({"description", "timeout_s", "call", "context", "args", "bind", "assert", "retry"}),
     "select": frozenset({"description", "timeout_s", "select", "bind", "assert", "retry"}),
@@ -22,6 +22,7 @@ STEP_ALLOWED = {
     "foreach": frozenset({"description", "timeout_s", "foreach", "as", "max_iterations", "steps"}),
     "parallel": frozenset({"description", "timeout_s", "parallel"}),
     "call_flow": frozenset({"description", "timeout_s", "call_flow", "inputs", "outputs", "assert"}),
+    "wait": frozenset({"description", "timeout_s", "context", "wait"}),
 }
 RESERVED_BINDS = frozenset({"inputs", "item", "true", "false", "null", "in", "and", "or", "not"})
 BIND_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -487,6 +488,8 @@ class Linter:
             self._lint_parallel(step, scope, pointer)
         elif kind == "call_flow":
             self._lint_call_flow(step, scope, pointer)
+        elif kind == "wait":
+            self._lint_wait(step, scope, pointer)
 
     def _lint_call(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
         action_name = step.get("call")
@@ -496,47 +499,7 @@ class Linter:
                 self._diag("FLOW-020", f"unknown Action {action_name!r}", f"{pointer}/call")
             elif self.catalog is not None:
                 action = self.catalog.get(action_name)
-        context_value = step.get("context")
-        provider_metadata_known = (
-            self._named_contexts
-            and (self.provider_capabilities is not None or self.provider_targets is not None)
-        )
-        if isinstance(context_value, str) and self._flow_contexts is not None:
-            if context_value not in self._flow_contexts:
-                self._diag(
-                    "FLOW-039",
-                    f"unknown context {context_value!r}",
-                    f"{pointer}/context",
-                )
-            elif action is not None and provider_metadata_known:
-                provider_id = self._flow_contexts[context_value]
-                providers = action.get("providers")
-                if (
-                    isinstance(providers, list)
-                    and providers
-                    and provider_id not in providers
-                ):
-                    self._diag(
-                        "FLOW-039",
-                        f"Action {action_name!r} is not available for context "
-                        f"{context_value!r} (provider {provider_id!r})",
-                        f"{pointer}/context",
-                    )
-        elif (
-            action is not None
-            and self._flow_contexts is not None
-            and provider_metadata_known
-            and self._default_context in self._flow_contexts
-        ):
-            provider_id = self._flow_contexts[self._default_context]
-            providers = action.get("providers")
-            if isinstance(providers, list) and providers and provider_id not in providers:
-                self._diag(
-                    "FLOW-039",
-                    f"Action {action_name!r} is not available for context "
-                    f"{self._default_context!r} (provider {provider_id!r})",
-                    pointer,
-                )
+        self._lint_action_provider(action_name, action, step.get("context"), pointer)
         args = step.get("args")
         if isinstance(args, dict):
             self._check_value(args, scope, f"{pointer}/args")
@@ -664,6 +627,14 @@ class Linter:
         retry = step.get("retry")
         if not isinstance(retry, dict):
             return
+        action_name = step.get("call")
+        if isinstance(action_name, str) and self.catalog is not None:
+            self._lint_repeat_safety(
+                action_name,
+                self.catalog.get(action_name),
+                f"{pointer}/retry",
+                "retry",
+            )
         when = retry.get("when")
         if not isinstance(when, str):
             return
@@ -680,6 +651,134 @@ class Linter:
         self._check_whole_expression(when, inner, f"{pointer}/retry/when", "retry.when")
         self._check_expression_type(
             when, inner, f"{pointer}/retry/when", "retry.when", {"type": "boolean"}
+        )
+
+    def _lint_action_provider(
+        self,
+        action_name: str,
+        action: dict[str, Any] | None,
+        context_value: Any,
+        pointer: str,
+    ) -> None:
+        provider_metadata_known = (
+            self._named_contexts
+            and (self.provider_capabilities is not None or self.provider_targets is not None)
+        )
+        if isinstance(context_value, str) and self._flow_contexts is not None:
+            if context_value not in self._flow_contexts:
+                self._diag(
+                    "FLOW-039",
+                    f"unknown context {context_value!r}",
+                    f"{pointer}/context",
+                )
+            elif action is not None and provider_metadata_known:
+                provider_id = self._flow_contexts[context_value]
+                providers = action.get("providers")
+                if (
+                    isinstance(providers, list)
+                    and providers
+                    and provider_id not in providers
+                ):
+                    self._diag(
+                        "FLOW-039",
+                        f"Action {action_name!r} is not available for context "
+                        f"{context_value!r} (provider {provider_id!r})",
+                        f"{pointer}/context",
+                    )
+        elif (
+            action is not None
+            and self._flow_contexts is not None
+            and provider_metadata_known
+            and self._default_context in self._flow_contexts
+        ):
+            provider_id = self._flow_contexts[self._default_context]
+            providers = action.get("providers")
+            if isinstance(providers, list) and providers and provider_id not in providers:
+                self._diag(
+                    "FLOW-039",
+                    f"Action {action_name!r} is not available for context "
+                    f"{self._default_context!r} (provider {provider_id!r})",
+                    pointer,
+                )
+
+    def _lint_repeat_safety(
+        self,
+        action_name: str,
+        action: dict[str, Any] | None,
+        pointer: str,
+        operation: str,
+    ) -> None:
+        if action is None:
+            return
+        effects = action.get("effects")
+        if not isinstance(effects, list):
+            return
+        if (
+            any(effect in ("mutate", "destructive") for effect in effects)
+            and action.get("idempotent") is not True
+        ):
+            self._diag(
+                "FLOW-040",
+                f"{operation} repeats Action {action_name!r} which declares side effects; "
+                "mark it idempotent or use a read-only Action",
+                pointer,
+            )
+
+    def _lint_wait(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
+        wait = step.get("wait")
+        if not isinstance(wait, dict):
+            return
+        action_name = wait.get("call")
+        action = None
+        if isinstance(action_name, str):
+            if self.catalog is not None and not self.catalog.has(action_name):
+                self._diag("FLOW-020", f"unknown Action {action_name!r}", f"{pointer}/wait/call")
+            elif self.catalog is not None:
+                action = self.catalog.get(action_name)
+        self._lint_action_provider(action_name, action, step.get("context"), pointer)
+        args = wait.get("args")
+        if isinstance(args, dict):
+            self._check_value(args, scope, f"{pointer}/wait/args")
+            if action is not None:
+                self._check_args_against_action(
+                    args, action, f"{pointer}/wait/args", scope
+                )
+        bind = wait.get("bind")
+        if isinstance(bind, str):
+            self._add_bind(bind, scope, f"{pointer}/wait/bind")
+            if action is not None and isinstance(action.get("result"), dict):
+                scope.types[bind] = action["result"]
+        until = wait.get("until")
+        if isinstance(until, str):
+            self._check_whole_expression(
+                until, scope, f"{pointer}/wait/until", "wait.until"
+            )
+            self._check_expression_type(
+                until,
+                scope,
+                f"{pointer}/wait/until",
+                "wait.until",
+                {"type": "boolean"},
+            )
+        poll_ms = wait.get("poll_ms")
+        max_backoff_ms = wait.get("max_backoff_ms")
+        if (
+            isinstance(poll_ms, int)
+            and not isinstance(poll_ms, bool)
+            and isinstance(max_backoff_ms, int)
+            and not isinstance(max_backoff_ms, bool)
+            and max_backoff_ms < poll_ms
+        ):
+            self._diag(
+                "FLOW-010",
+                "wait.max_backoff_ms must be greater than or equal to wait.poll_ms",
+                f"{pointer}/wait/max_backoff_ms",
+            )
+        self._lint_repeat_safety(
+            action_name if isinstance(action_name, str) else "",
+            action,
+            f"{pointer}/wait",
+            "wait",
         )
 
     def _lint_assert(self, assertion: Any, scope: Scope, step: dict[str, Any], pointer: str) -> None:

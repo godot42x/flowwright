@@ -22,6 +22,7 @@ STEP_ORDER = (
     "foreach",
     "parallel",
     "call_flow",
+    "wait",
     "args",
     "as",
     "max_iterations",
@@ -38,6 +39,18 @@ SELECT_ORDER = ("from", "expand", "where", "limit")
 ASSERT_ORDER = ("value", "eq", "ne", "lt", "le", "gt", "ge", "contains", "regex", "in_range", "one_of", "message", "soft")
 RETRY_ORDER = ("attempts", "timeout_s", "backoff_ms", "on", "when")
 PARALLEL_ORDER = ("branches", "max_concurrency")
+WAIT_ORDER = (
+    "call",
+    "args",
+    "bind",
+    "until",
+    "timeout_s",
+    "poll_ms",
+    "max_backoff_ms",
+    "jitter",
+    "clock",
+    "message",
+)
 CONTEXT_ORDER = ("provider", "target", "requirements")
 
 ORDER = {
@@ -49,6 +62,7 @@ ORDER = {
     "assert": ASSERT_ORDER,
     "retry": RETRY_ORDER,
     "parallel": PARALLEL_ORDER,
+    "wait": WAIT_ORDER,
     "free": (),
 }
 
@@ -77,6 +91,8 @@ def _child_context(context: str, key: str, value: Any) -> str:
             return "retry"
         if key == "parallel":
             return "parallel"
+        if key == "wait":
+            return "wait"
         if key in ("then", "else", "steps"):
             return "step-list"
     elif context == "select":
@@ -89,6 +105,10 @@ def _child_context(context: str, key: str, value: Any) -> str:
     elif context == "parallel":
         if key == "branches":
             return "branch-list"
+        return "free"
+    elif context == "wait":
+        if key == "args":
+            return "free"
         return "free"
     elif context == "context":
         if key == "target":

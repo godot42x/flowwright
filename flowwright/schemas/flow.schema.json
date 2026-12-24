@@ -111,7 +111,8 @@
         {"required": ["if"]},
         {"required": ["foreach"]},
         {"required": ["parallel"]},
-        {"required": ["call_flow"]}
+        {"required": ["call_flow"]},
+        {"required": ["wait"]}
       ],
       "properties": {
         "description": {"type": "string"},
@@ -136,6 +137,7 @@
         "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
         "parallel": {"$ref": "#/$defs/parallel"},
         "call_flow": {"type": "string", "minLength": 1},
+        "wait": {"$ref": "#/$defs/wait"},
         "inputs": {"type": "object"},
         "outputs": {"type": "object"}
       },
@@ -175,6 +177,23 @@
           }
         },
         "max_concurrency": {"type": "integer", "minimum": 1}
+      }
+    },
+    "wait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "bind", "until", "timeout_s"],
+      "properties": {
+        "call": {"type": "string", "minLength": 1},
+        "args": {"type": "object"},
+        "bind": {"$ref": "#/$defs/bindName"},
+        "until": {"type": "string", "minLength": 1},
+        "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+        "poll_ms": {"type": "integer", "minimum": 1, "maximum": 60000},
+        "max_backoff_ms": {"type": "integer", "minimum": 1, "maximum": 60000},
+        "jitter": {"type": "number", "minimum": 0, "maximum": 1},
+        "clock": {"enum": ["wall", "provider"]},
+        "message": {"type": "string"}
       }
     },
     "assertion": {

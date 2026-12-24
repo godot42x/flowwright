@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Final
 
-API_VERSION: Final = "4"
+API_VERSION: Final = "5"
 
 _VERSION_PATTERN = __import__("re").compile(r"^[0-9]+(?:\.[0-9]+)*$")
 

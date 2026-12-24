@@ -15,7 +15,7 @@ from .lint import FlowIndex
 from .suite import load_suite, matches_flow_filters, modifier_for, resolve_suite
 from .workspace import Workspace
 
-NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow")
+NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow", "wait")
 
 
 def iter_steps(steps: Any, pointer: str = "/steps") -> Iterator[tuple[str, Mapping[str, Any]]]:
@@ -46,11 +46,14 @@ def _flow_step_nodes(document: Mapping[str, Any]):
 
 
 def flow_actions(document: Mapping[str, Any]) -> set[str]:
-    return {
-        step["call"]
-        for _pointer, step in _flow_step_nodes(document)
-        if isinstance(step.get("call"), str)
-    }
+    actions: set[str] = set()
+    for _pointer, step in _flow_step_nodes(document):
+        if isinstance(step.get("call"), str):
+            actions.add(step["call"])
+        wait = step.get("wait")
+        if isinstance(wait, Mapping) and isinstance(wait.get("call"), str):
+            actions.add(wait["call"])
+    return actions
 
 
 def flow_covers(document: Mapping[str, Any]) -> set[str]:
@@ -278,6 +281,15 @@ def _node(
         if isinstance(bind, str):
             row["bind"] = bind
         action = step.get("call")
+        wait = step.get("wait")
+        if isinstance(wait, Mapping):
+            action = wait.get("call")
+            if isinstance(wait.get("args"), Mapping):
+                row["args"] = dict(wait["args"])
+            if isinstance(wait.get("bind"), str):
+                row["bind"] = wait["bind"]
+            if isinstance(wait.get("until"), str):
+                row["until"] = wait["until"]
         if isinstance(action, str):
             row["action"] = action
             if workspace is not None:

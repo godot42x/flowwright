@@ -4,7 +4,8 @@
   "title": "Playwright browser bridge",
   "description": "Optional external bridge exposing the Playwright browser provider and deterministic browser.* Flow Actions.",
   "root": "../..",
-  "api_version": "4",
+  "api_version": "5",
+  "min_api_version": "4",
   "providers": [
     {
       "id": "browser",

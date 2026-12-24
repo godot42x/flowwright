@@ -33,6 +33,7 @@
           "uniqueItems": true
         },
         "danger": {"enum": ["none", "guarded", "destructive"]},
+        "idempotent": {"type": "boolean"},
         "scope": {"type": "string"},
         "providers": {
           "type": "array",

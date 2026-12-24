@@ -7,6 +7,7 @@ no screen, no real evidence backend; the trace is the in-memory observation surf
 from __future__ import annotations
 
 import dataclasses
+import random
 import re
 import threading
 import time
@@ -37,7 +38,7 @@ from .provider import CloseOutcome, FailureContext, Provider
 from .redaction import Redactor
 from .trace import TraceEvent, TraceWriter
 
-NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow")
+NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow", "wait")
 PREDICATES = ("eq", "ne", "lt", "le", "gt", "ge", "contains", "regex", "in_range", "one_of")
 CLEANUP_TIMEOUT_S = 30.0
 REQUIREMENT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._:-]*$")
@@ -112,7 +113,7 @@ class _ContextSessions:
             return {}
         if isinstance(step.get("context"), str) and step["context"]:
             return {"context": step["context"]}
-        if "call" in step:
+        if "call" in step or "wait" in step:
             return {"context": self._default}
         return {}
 
@@ -723,6 +724,7 @@ class FlowRunner:
                     trace,
                     flow_id,
                     step_control,
+                    environment,
                 )
             else:
                 self._execute_node(
@@ -795,6 +797,10 @@ class FlowRunner:
         elif kind == "call_flow":
             self._execute_call_flow(
                 step, environment, flow_id, pointer, trace, session, stack, control
+            )
+        elif kind == "wait":
+            self._execute_wait(
+                step, environment, flow_id, pointer, trace, session, control
             )
 
     def _execute_call(
@@ -933,6 +939,224 @@ class FlowRunner:
             step.get("assert"), environment, flow_id, f"{pointer}/assert", trace,
             control.soft_failures,
         )
+
+    def _provider_clock(
+        self,
+        provider: Provider,
+        session: Any,
+        pointer: str,
+    ) -> float:
+        hook = getattr(provider, "clock", None)
+        if not callable(hook):
+            raise ActionError(
+                "environment",
+                f"{pointer}/wait: provider does not implement the clock() hook "
+                "required by wait.clock='provider'",
+            )
+        value = hook(session)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ActionError(
+                "environment",
+                f"{pointer}/wait: provider clock() must return a monotonic number "
+                f"of seconds, got {value!r}",
+            )
+        return float(value)
+
+    def _execute_wait(
+        self,
+        step: Mapping[str, Any],
+        environment: dict[str, Any],
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+        session: Any,
+        control: _RunControl,
+    ) -> None:
+        wait = step.get("wait")
+        if not isinstance(wait, Mapping):
+            raise ExecutionError(f"{pointer}/wait: must be an object")
+        action_name = wait.get("call")
+        if not isinstance(action_name, str) or not action_name:
+            raise ExecutionError(f"{pointer}/wait/call: must be a non-empty string")
+        args = evaluate_value(wait.get("args", {}), environment)
+        if not isinstance(args, Mapping):
+            raise ExecutionError(f"{pointer}/wait/args: must produce an object")
+        bind_name = wait.get("bind")
+        if not isinstance(bind_name, str) or not bind_name:
+            raise ExecutionError(f"{pointer}/wait/bind: must be a non-empty string")
+        until_expr = wait.get("until")
+        if not isinstance(until_expr, str) or expr.expression_body(until_expr) is None:
+            raise ExecutionError(
+                f"{pointer}/wait/until: must be a single ${{...}} expression"
+            )
+        timeout_s = wait.get("timeout_s")
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or timeout_s <= 0
+        ):
+            raise ExecutionError(f"{pointer}/wait/timeout_s: must be positive")
+        timeout_s = float(timeout_s)
+        poll_ms = wait.get("poll_ms", 100)
+        if (
+            isinstance(poll_ms, bool)
+            or not isinstance(poll_ms, int)
+            or poll_ms < 1
+            or poll_ms > 60000
+        ):
+            raise ExecutionError(
+                f"{pointer}/wait/poll_ms: must be an integer between 1 and 60000"
+            )
+        max_backoff_value = wait.get("max_backoff_ms")
+        if max_backoff_value is None:
+            max_backoff_ms = poll_ms
+        else:
+            if (
+                isinstance(max_backoff_value, bool)
+                or not isinstance(max_backoff_value, int)
+                or max_backoff_value < poll_ms
+                or max_backoff_value > 60000
+            ):
+                raise ExecutionError(
+                    f"{pointer}/wait/max_backoff_ms: must be an integer between "
+                    f"poll_ms ({poll_ms}) and 60000"
+                )
+            max_backoff_ms = max_backoff_value
+        jitter = wait.get("jitter", 0.0)
+        if (
+            isinstance(jitter, bool)
+            or not isinstance(jitter, (int, float))
+            or jitter < 0
+            or jitter > 1
+        ):
+            raise ExecutionError(f"{pointer}/wait/jitter: must be between 0 and 1")
+        clock_mode = wait.get("clock", "wall")
+        if clock_mode not in ("wall", "provider"):
+            raise ExecutionError(
+                f"{pointer}/wait/clock: must be 'wall' or 'provider'"
+            )
+        timeout_message = wait.get("message")
+        if timeout_message is not None and not isinstance(timeout_message, str):
+            raise ExecutionError(f"{pointer}/wait/message: must be a string")
+
+        opened = session.resolve(step, pointer)
+        context_name = opened.context.name
+        provider_id = opened.context.provider
+        legacy = getattr(session, "legacy", True)
+        recorded_context = None if legacy else context_name
+        spec = self.actions.get(action_name)
+        if (
+            not legacy
+            and spec is not None
+            and spec.providers
+            and provider_id not in spec.providers
+        ):
+            raise ExecutionError(
+                f"{pointer}/wait: Action {action_name!r} is not available for context "
+                f"{context_name!r} (provider {provider_id!r})"
+            )
+
+        trace.add(
+            "wait.start",
+            flow_id,
+            pointer,
+            detail={
+                "action": action_name,
+                "clock": clock_mode,
+                "poll_ms": poll_ms,
+                "timeout_s": timeout_s,
+                **_context_detail(context_name, legacy),
+            },
+        )
+        started_wall = time.monotonic()
+        started_clock = (
+            self._provider_clock(opened.provider, opened.session, pointer)
+            if clock_mode == "provider"
+            else started_wall
+        )
+        attempts = 0
+        delay_ms = poll_ms
+        attempt_step: dict[str, Any] = {
+            "call": action_name,
+            "args": dict(args),
+            "bind": bind_name,
+        }
+        if "context" in step:
+            attempt_step["context"] = step["context"]
+
+        while True:
+            self._check_deadline(control, pointer, trace, flow_id)
+            attempts += 1
+            self._execute_call(
+                attempt_step,
+                environment,
+                flow_id,
+                f"{pointer}/wait",
+                trace,
+                session,
+                control,
+            )
+            if bind_name not in environment:
+                raise ExecutionError(
+                    f"{pointer}/wait: Action {action_name!r} did not bind {bind_name!r}"
+                )
+            condition = self._expression(until_expr, environment)
+            if not isinstance(condition, bool):
+                raise ExecutionError(
+                    f"{pointer}/wait/until: expression must evaluate to a boolean"
+                )
+            elapsed_wall = time.monotonic() - started_wall
+            elapsed = elapsed_wall
+            if clock_mode == "provider":
+                now_clock = self._provider_clock(opened.provider, opened.session, pointer)
+                elapsed = max(0.0, now_clock - started_clock)
+            if condition:
+                trace.add(
+                    "wait.success",
+                    flow_id,
+                    pointer,
+                    detail={
+                        "attempts": attempts,
+                        "elapsed_s": round(elapsed, 6),
+                        "elapsed_wall_s": round(elapsed_wall, 6),
+                        **_context_detail(context_name, legacy),
+                    },
+                )
+                return
+            if elapsed >= timeout_s:
+                trace.add(
+                    "wait.timeout",
+                    flow_id,
+                    pointer,
+                    status="failed",
+                    detail={
+                        "attempts": attempts,
+                        "elapsed_s": round(elapsed, 6),
+                        "elapsed_wall_s": round(elapsed_wall, 6),
+                        "clock": clock_mode,
+                        **_context_detail(context_name, legacy),
+                    },
+                )
+                reason = timeout_message or (
+                    f"condition was not satisfied within {timeout_s:g}s"
+                )
+                raise AssertionFailure(
+                    f"{pointer}/wait: {reason} "
+                    f"(after {attempts} attempt(s), clock={clock_mode}, "
+                    f"elapsed={elapsed:.3f}s)"
+                )
+
+            delay_s = delay_ms / 1000.0
+            if jitter:
+                delay_s *= random.uniform(1.0 - float(jitter), 1.0 + float(jitter))
+            if clock_mode == "wall":
+                remaining = max(0.0, timeout_s - elapsed_wall)
+                delay_s = min(delay_s, remaining)
+            if delay_s > 0.0:
+                if control.cancel.wait(delay_s):
+                    self._check_deadline(control, pointer, trace, flow_id)
+            if max_backoff_ms > poll_ms:
+                delay_ms = min(max_backoff_ms, max(poll_ms, delay_ms * 2))
 
     def _execute_select(
         self,
@@ -1286,6 +1510,7 @@ class FlowRunner:
         trace: TraceWriter,
         flow_id: str,
         control: _RunControl,
+        environment: Mapping[str, Any] | None = None,
     ) -> Any:
         attempts = retry.get("attempts")
         timeout_s = retry.get("timeout_s")
@@ -1396,6 +1621,7 @@ class FlowRunner:
                     allowed = evaluate_expression(
                         str(body),
                         {
+                            **(dict(environment) if environment is not None else {}),
                             "error": {"category": caught.category, "message": str(caught)},
                             "attempt": attempt,
                         },

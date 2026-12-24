@@ -241,6 +241,7 @@ class ReplayActionRegistry:
             effects=tuple(row.get("effects", ())),
             danger=str(row.get("danger", "none")),
             providers=tuple(row.get("providers", ())),
+            idempotent=row.get("idempotent"),
         )
 
     def invoke(self, context: ActionContext, name: str, args: Mapping[str, Any]) -> Any:

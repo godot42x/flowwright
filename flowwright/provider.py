@@ -3,7 +3,9 @@
 A runner never starts a session itself: it asks the provider selected by the Flow's
 `run.provider` to build, set up, open and close. Providers may also implement the optional
 `capture_failure` hook to write evidence while the failed session is still open, and the
-optional `abort` hook to stop a timed-out or cancelled session before close.
+optional `abort` hook to stop a timed-out or cancelled session before close. Providers
+that drive real-time systems may implement the optional `clock` hook to expose a
+monotonic provider/game clock for `wait` timeouts.
 """
 
 from __future__ import annotations
@@ -70,6 +72,10 @@ class BaseProvider:
 
     def abort(self, session: Any, reason: str) -> None:
         """Optional hook to stop a timed-out session before close; no-op by default."""
+
+    def clock(self, session: Any) -> float | None:
+        """Optional monotonic provider/game clock in seconds; None means unsupported."""
+        return None
 
     def check_requirement(
         self, requirement: str, run: Mapping[str, Any]

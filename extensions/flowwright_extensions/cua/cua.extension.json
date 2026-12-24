@@ -4,7 +4,8 @@
   "title": "cua-driver desktop bridge",
   "description": "Optional external bridge exposing the cua-driver desktop provider and deterministic cua.* Flow Actions.",
   "root": "../..",
-  "api_version": "4",
+  "api_version": "5",
+  "min_api_version": "4",
   "providers": [
     {
       "id": "cua",

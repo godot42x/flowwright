@@ -59,6 +59,7 @@ class ActionSpec:
     effects: tuple[str, ...] = ()
     danger: str = "none"
     providers: tuple[str, ...] = ()
+    idempotent: bool | None = None
 
 
 class ActionRegistry:
@@ -76,16 +77,28 @@ class ActionRegistry:
         effects: tuple[str, ...] = (),
         danger: str = "none",
         providers: tuple[str, ...] = (),
+        idempotent: bool | None = None,
     ) -> None:
         if name in self._actions:
             raise ExecutionError(f"duplicate Action {name!r}")
+        if idempotent is not None and not isinstance(idempotent, bool):
+            raise ConfigurationError(f"Action {name!r} idempotent must be a boolean")
         for label, value in (("args", args_schema), ("result", result_schema)):
             if value is None:
                 continue
             reason = schema.validate_subschema(value)
             if reason:
                 raise ConfigurationError(f"Action {name!r} {label} schema: {reason}")
-        self._actions[name] = ActionSpec(name, fn, args_schema, result_schema, effects, danger, providers)
+        self._actions[name] = ActionSpec(
+            name,
+            fn,
+            args_schema,
+            result_schema,
+            effects,
+            danger,
+            providers,
+            idempotent,
+        )
 
     def merge(self, other: "ActionRegistry") -> None:
         for name, spec in other._actions.items():
@@ -109,6 +122,8 @@ class ActionRegistry:
                 row["result"] = spec.result_schema
             if spec.providers:
                 row["providers"] = list(spec.providers)
+            if spec.idempotent is not None:
+                row["idempotent"] = spec.idempotent
             actions.append(row)
         return {
             "schema": "flowwright.actions/v1",
