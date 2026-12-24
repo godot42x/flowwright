@@ -7,6 +7,7 @@
   "steps": [
     {
       "description": "Echo 1 and assert the bound result to cover the minimal fake-provider round trip.",
+      "kind": "call",
       "call": "fake.echo",
       "args": {
         "value": 1

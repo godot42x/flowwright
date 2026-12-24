@@ -7,6 +7,7 @@ no screen, no real evidence backend; the trace is the in-memory observation surf
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import random
 import re
@@ -17,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from . import expr, schema
+from . import expr, ir, schema
 from .actions import ActionContext, ActionRegistry
 from .artifacts import truncate_text
 from .contexts import (
@@ -36,11 +37,11 @@ from .errors import (
     RetryError,
 )
 from .eval import evaluate_expression, evaluate_value
-from .provider import CloseOutcome, FailureContext, Provider
+from .provider import CloseOutcome, EventRequest, EvidenceRequest, FailureContext, Provider
 from .redaction import Redactor
 from .trace import TraceEvent, TraceWriter
 
-NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow", "wait")
+NODE_KEYS = ir.NODE_KINDS
 PREDICATES = ("eq", "ne", "lt", "le", "gt", "ge", "contains", "regex", "in_range", "one_of")
 CLEANUP_TIMEOUT_S = 30.0
 DEFAULT_FAILURE_VALUE_BYTES = 8192
@@ -80,6 +81,7 @@ class RunResult:
     failure_capture: dict[str, Any] | None = None
     soft_failures: tuple[str, ...] = ()
     contexts: tuple[ContextOutcome, ...] = ()
+    continued_failures: tuple[dict[str, Any], ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -112,13 +114,14 @@ class _ContextSessions:
         return item
 
     def step_detail(self, step: Mapping[str, Any]) -> dict[str, Any]:
+        detail: dict[str, Any] = {}
         if self.legacy:
-            return {}
+            return detail
         if isinstance(step.get("context"), str) and step["context"]:
-            return {"context": step["context"]}
-        if "call" in step or "wait" in step:
-            return {"context": self._default}
-        return {}
+            detail["context"] = step["context"]
+        elif "call" in step or "wait" in step or "await" in step:
+            detail["context"] = self._default
+        return detail
 
 
 def _context_detail(name: str, legacy: bool) -> dict[str, Any]:
@@ -133,6 +136,7 @@ class _RunControl:
     interruptible: bool = False
     timeout_traced: list[bool] = dataclasses.field(default_factory=lambda: [False])
     soft_failures: list[str] = dataclasses.field(default_factory=list)
+    continued_failures: list[dict[str, Any]] = dataclasses.field(default_factory=list)
 
     def clone(
         self, deadline: float | None, *, interruptible: bool | None = None
@@ -144,6 +148,7 @@ class _RunControl:
             interruptible=self.interruptible if interruptible is None else interruptible,
             timeout_traced=self.timeout_traced,
             soft_failures=self.soft_failures,
+            continued_failures=self.continued_failures,
         )
 
 
@@ -332,7 +337,7 @@ class FlowRunner:
                 Path(artifacts).mkdir(parents=True, exist_ok=True)
             except OSError:
                 pass
-        pointer, action, args, last_result = self._failure_action_context(trace)
+        pointer, action, args, last_result, step_id = self._failure_action_context(trace)
         failure = FailureContext(
             flow_id=flow_id,
             error=error,
@@ -346,6 +351,7 @@ class FlowRunner:
             action=action,
             args=self._bounded_failure_value(args),
             last_result=self._bounded_failure_value(last_result),
+            step_id=step_id,
         )
 
         try:
@@ -386,8 +392,8 @@ class FlowRunner:
 
     def _failure_action_context(
         self, trace: TraceWriter
-    ) -> tuple[str, str | None, Any, Any]:
-        """Return (pointer, action, args, last_result) for the last Action/step."""
+    ) -> tuple[str, str | None, Any, Any, str | None]:
+        """Return (pointer, action, args, last_result, step_id) for the last Action/step."""
         last_action: TraceEvent | None = None
         last_result_event: TraceEvent | None = None
         last_step: TraceEvent | None = None
@@ -407,10 +413,24 @@ class FlowRunner:
                 if last_result_event is not None
                 else None
             )
-            return last_action.pointer, last_action.action, args, last_result
+            step_id = detail.get("step_id")
+            return (
+                last_action.pointer,
+                last_action.action,
+                args,
+                last_result,
+                step_id if isinstance(step_id, str) else None,
+            )
         if last_step is not None:
-            return last_step.pointer, None, None, None
-        return "", None, None, None
+            step_id = (last_step.detail or {}).get("step_id")
+            return (
+                last_step.pointer,
+                None,
+                None,
+                None,
+                step_id if isinstance(step_id, str) else None,
+            )
+        return "", None, None, None, None
 
     def _bounded_failure_value(self, value: Any) -> Any:
         if value is None:
@@ -630,6 +650,32 @@ class FlowRunner:
                             cleanup_category,
                         )
 
+            flow_evidence = flow.get("evidence")
+            if flow_evidence is not None and opened:
+                evidence_event = "success" if error_message is None else "failure"
+                try:
+                    self._capture_evidence(
+                        flow_evidence,
+                        evidence_event,
+                        environment,
+                        flow_id,
+                        "",
+                        trace,
+                        sessions,
+                        control,
+                    )
+                except Exception as caught:
+                    if error_message is None:
+                        error_message, status, exit_code, category = self._classify(caught)
+                    else:
+                        trace.add(
+                            "evidence.error",
+                            flow_id,
+                            "",
+                            status="error",
+                            detail={"error": str(caught)},
+                        )
+
             if error_message is not None and not failure_hook_done and opened:
                 self._capture_failures(
                     opened, flow_id, error_message, category, exit_code, trace, legacy
@@ -692,6 +738,23 @@ class FlowRunner:
                         exit_code = 2
                         category = "environment"
                         error_message = f"provider close failed: {caught}"
+        if error_message is None and control.continued_failures:
+            categories = {item.get("category") for item in control.continued_failures}
+            non_assertion = sorted(
+                category for category in categories if category and category != "assertion"
+            )
+            summary = "continued step failure(s): " + "; ".join(
+                f"{item.get('pointer')}: {item.get('error')}" for item in control.continued_failures
+            )
+            error_message = summary
+            if non_assertion:
+                status = "error"
+                exit_code = 2
+                category = non_assertion[0]
+            else:
+                status = "failed"
+                exit_code = 1
+                category = "assertion"
         if error_message is None and control.soft_failures:
             error_message = "soft assertion failure(s): " + "; ".join(control.soft_failures)
             status = "failed"
@@ -733,6 +796,7 @@ class FlowRunner:
             failure_capture=None if default_outcome is None else default_outcome.failure_capture,
             soft_failures=tuple(control.soft_failures),
             contexts=context_outcomes,
+            continued_failures=tuple(dict(item) for item in control.continued_failures),
         )
 
     def _execute_sequence(
@@ -766,11 +830,15 @@ class FlowRunner:
         stack: list[str],
         control: _RunControl,
     ) -> None:
-        step_detail = (
+        base_detail = (
             session.step_detail(step)
             if isinstance(session, _ContextSessions)
             else {}
         )
+        step_detail = dict(base_detail)
+        node_id = ir.step_id(step)
+        if node_id is not None:
+            step_detail["step_id"] = node_id
         trace.add(
             "step.start",
             flow_id,
@@ -780,43 +848,172 @@ class FlowRunner:
         try:
             step_control = self._step_control(control, step, pointer, trace, flow_id)
             soft_before = len(step_control.soft_failures)
-            retry = step.get("retry")
-            if isinstance(retry, Mapping):
-                self._with_retry(
-                    lambda: self._execute_node(
-                        step, environment, flow_id, pointer, trace, session, stack, step_control
-                    ),
-                    dict(retry),
-                    pointer,
-                    trace,
-                    flow_id,
-                    step_control,
-                    environment,
-                )
-            else:
+
+            def run_node() -> None:
                 self._execute_node(
                     step, environment, flow_id, pointer, trace, session, stack, step_control
                 )
-        except ActionError as caught:
-            status = "failed" if caught.category == "assertion" else "error"
-            trace.add(
-                "step.end",
-                flow_id,
-                pointer,
-                status=status,
-                detail={"error": str(caught), **step_detail},
-            )
-            raise
-        except (EvaluationError, ExecutionError) as caught:
-            trace.add(
-                "step.end",
-                flow_id,
-                pointer,
-                status="error",
-                detail={"error": str(caught), **step_detail},
-            )
-            raise
-        else:
+                self._apply_assert(
+                    step.get("assert"),
+                    environment,
+                    flow_id,
+                    f"{pointer}/assert",
+                    trace,
+                    step_control.soft_failures,
+                )
+
+            def run_core() -> None:
+                retry = step.get("retry")
+                if isinstance(retry, Mapping):
+                    self._with_retry(
+                        run_node,
+                        dict(retry),
+                        pointer,
+                        trace,
+                        flow_id,
+                        step_control,
+                        environment,
+                    )
+                else:
+                    run_node()
+
+            def run_step_finally() -> Exception | None:
+                if "finally" not in step:
+                    return None
+                steps_finally = step.get("finally")
+                if not isinstance(steps_finally, list):
+                    return ExecutionError(f"{pointer}/finally: must be a list of steps")
+                cleanup_control = _RunControl(
+                    deadline=(
+                        time.monotonic() + CLEANUP_TIMEOUT_S
+                        if step_control.deadline is not None or step_control.cancel.is_set()
+                        else None
+                    ),
+                    abort=step_control.abort,
+                    soft_failures=step_control.soft_failures,
+                    continued_failures=step_control.continued_failures,
+                )
+                try:
+                    self._execute_sequence(
+                        steps_finally,
+                        environment,
+                        flow_id,
+                        f"{pointer}/finally",
+                        trace,
+                        session,
+                        stack,
+                        cleanup_control,
+                    )
+                except Exception as caught:
+                    trace.add(
+                        "step.finally",
+                        flow_id,
+                        pointer,
+                        status="error",
+                        detail={"error": str(caught), **step_detail},
+                    )
+                    return caught
+                trace.add("step.finally", flow_id, pointer, detail=step_detail or None)
+                return None
+
+            try:
+                run_core()
+            except Exception as caught:
+                cleanup_error = run_step_finally()
+                try:
+                    self._capture_evidence(
+                        step.get("evidence"),
+                        "failure",
+                        environment,
+                        flow_id,
+                        pointer,
+                        trace,
+                        session,
+                        step_control,
+                        context_override=step.get("context"),
+                        step_id=node_id,
+                    )
+                except Exception as evidence_error:
+                    trace.add(
+                        "evidence.error",
+                        flow_id,
+                        pointer,
+                        status="error",
+                        detail={"error": str(evidence_error), **step_detail},
+                    )
+                error_text, status_value, _exit, category = self._classify(caught)
+                if (
+                    step.get("continue_on_failure") is True
+                    and not isinstance(caught, ActionTimeout)
+                    and category != "timeout"
+                ):
+                    entry: dict[str, Any] = {
+                        "pointer": pointer,
+                        "category": category,
+                        "error": error_text,
+                    }
+                    if node_id is not None:
+                        entry["step_id"] = node_id
+                    step_control.continued_failures.append(entry)
+                    trace.add(
+                        "step.end",
+                        flow_id,
+                        pointer,
+                        status=status_value,
+                        detail={"error": error_text, "continued": True, **step_detail},
+                    )
+                    return
+                if cleanup_error is not None:
+                    trace.add(
+                        "step.cleanup_error",
+                        flow_id,
+                        pointer,
+                        status="error",
+                        detail={"error": str(cleanup_error), **step_detail},
+                    )
+                trace.add(
+                    "step.end",
+                    flow_id,
+                    pointer,
+                    status=status_value,
+                    detail={"error": error_text, **step_detail},
+                )
+                raise
+            else:
+                cleanup_error = run_step_finally()
+                if cleanup_error is not None:
+                    error_text, status_value, _exit, _category = self._classify(cleanup_error)
+                    trace.add(
+                        "step.end",
+                        flow_id,
+                        pointer,
+                        status=status_value,
+                        detail={"error": error_text, **step_detail},
+                    )
+                    raise cleanup_error
+                try:
+                    self._capture_evidence(
+                        step.get("evidence"),
+                        "success",
+                        environment,
+                        flow_id,
+                        pointer,
+                        trace,
+                        session,
+                        step_control,
+                        context_override=step.get("context"),
+                        step_id=node_id,
+                    )
+                except Exception as evidence_error:
+                    error_text, status_value, _exit, _category = self._classify(evidence_error)
+                    trace.add(
+                        "step.end",
+                        flow_id,
+                        pointer,
+                        status=status_value,
+                        detail={"error": error_text, **step_detail},
+                    )
+                    raise
             added = step_control.soft_failures[soft_before:]
             if added:
                 trace.add(
@@ -834,6 +1031,8 @@ class FlowRunner:
                     status="ok",
                     detail=step_detail or None,
                 )
+        except Exception:
+            raise
 
     def _execute_node(
         self,
@@ -847,10 +1046,10 @@ class FlowRunner:
         control: _RunControl,
     ) -> None:
         self._check_deadline(control, pointer, trace, flow_id)
-        kinds = [key for key in NODE_KEYS if key in step]
-        if len(kinds) != 1:
-            raise ExecutionError(f"{pointer}: expected exactly one step kind, found {kinds or 'none'}")
-        kind = kinds[0]
+        problem = ir.kind_problem(step)
+        if problem is not None:
+            raise ExecutionError(f"{pointer}: {problem}")
+        kind = ir.step_kind(step)
         if kind == "call":
             self._execute_call(step, environment, flow_id, pointer, trace, session, control)
         elif kind == "select":
@@ -869,6 +1068,461 @@ class FlowRunner:
             self._execute_wait(
                 step, environment, flow_id, pointer, trace, session, control
             )
+        elif kind == "let":
+            self._execute_let(step, environment, flow_id, pointer, trace)
+        elif kind == "expect":
+            self._apply_assert(
+                step.get("expect"),
+                environment,
+                flow_id,
+                f"{pointer}/expect",
+                trace,
+                control.soft_failures,
+            )
+        elif kind == "await":
+            self._execute_await(step, environment, flow_id, pointer, trace, session, control)
+
+    def _execute_await(
+        self,
+        step: Mapping[str, Any],
+        environment: dict[str, Any],
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+        session: Any,
+        control: _RunControl,
+    ) -> None:
+        spec = step.get("await")
+        if not isinstance(spec, Mapping):
+            raise ExecutionError(f"{pointer}/await: must be an object")
+        event_name = spec.get("event")
+        if not isinstance(event_name, str) or not event_name:
+            raise ExecutionError(f"{pointer}/await/event: must be a non-empty string")
+        bind_name = spec.get("bind")
+        if not isinstance(bind_name, str) or not bind_name:
+            raise ExecutionError(f"{pointer}/await/bind: must be a non-empty string")
+        timeout_s = spec.get("timeout_s")
+        if (
+            isinstance(timeout_s, bool)
+            or not isinstance(timeout_s, (int, float))
+            or timeout_s <= 0
+        ):
+            raise ExecutionError(f"{pointer}/await/timeout_s: must be positive")
+        timeout_s = float(timeout_s)
+        filter_value = evaluate_value(spec.get("filter", {}), environment)
+        if not isinstance(filter_value, Mapping):
+            raise ExecutionError(f"{pointer}/await/filter: must evaluate to an object")
+        message = spec.get("message")
+        if message is not None and not isinstance(message, str):
+            raise ExecutionError(f"{pointer}/await/message: must be a string")
+        opened_context = session.resolve(step, pointer)
+        context_name = opened_context.context.name
+        provider_id = opened_context.context.provider
+        legacy = getattr(session, "legacy", True)
+        node_id = ir.step_id(step)
+        provider = opened_context.provider
+        fallback = spec.get("fallback")
+
+        if getattr(provider, "supports_events", False) is True:
+            hook = getattr(provider, "await_event", None)
+            if not callable(hook):
+                raise ExecutionError(
+                    f"{pointer}/await: provider {provider_id!r} declares events but has no "
+                    "await_event hook"
+                )
+            trace.add(
+                "await.start",
+                flow_id,
+                pointer,
+                detail={
+                    "event": event_name,
+                    "mode": "provider",
+                    "timeout_s": timeout_s,
+                    **_context_detail(context_name, legacy),
+                },
+            )
+            started = time.monotonic()
+            timeout_deadline = started + timeout_s
+            effective_deadline = (
+                timeout_deadline
+                if control.deadline is None
+                else min(timeout_deadline, control.deadline)
+            )
+            self._check_deadline(control, pointer, trace, flow_id)
+            request = EventRequest(
+                event=event_name,
+                filter=dict(filter_value),
+                timeout_s=timeout_s,
+                deadline=effective_deadline,
+                cancel=control.cancel,
+                flow_id=flow_id,
+                pointer=pointer,
+                step_id=node_id,
+            )
+            try:
+                payload = hook(opened_context.session, request)
+            except AssertionFailure:
+                self._await_timeout(
+                    event_name,
+                    timeout_s,
+                    message,
+                    pointer,
+                    flow_id,
+                    trace,
+                    context_name,
+                    legacy,
+                )
+                raise
+            except ActionTimeout:
+                raise
+            except ActionError:
+                raise
+            except Exception as caught:
+                raise ExecutionError(
+                    f"{pointer}/await: provider {provider_id!r} event hook failed: {caught}"
+                ) from caught
+            self._check_deadline(control, pointer, trace, flow_id)
+            if payload is None or time.monotonic() >= timeout_deadline:
+                self._await_timeout(
+                    event_name,
+                    timeout_s,
+                    message,
+                    pointer,
+                    flow_id,
+                    trace,
+                    context_name,
+                    legacy,
+                )
+            trace.add(
+                "await.success",
+                flow_id,
+                pointer,
+                detail={
+                    "event": event_name,
+                    "mode": "provider",
+                    "elapsed_s": round(time.monotonic() - started, 6),
+                    **_context_detail(context_name, legacy),
+                },
+            )
+            environment[bind_name] = payload
+            return
+
+        if isinstance(fallback, Mapping):
+            trace.add(
+                "await.start",
+                flow_id,
+                pointer,
+                detail={
+                    "event": event_name,
+                    "mode": "poll",
+                    "timeout_s": timeout_s,
+                    **_context_detail(context_name, legacy),
+                },
+            )
+            wait_spec: dict[str, Any] = {
+                "call": fallback.get("call"),
+                "args": fallback.get("args", {}),
+                "bind": bind_name,
+                "until": fallback.get("until"),
+                "timeout_s": timeout_s,
+                "message": message,
+            }
+            for key in ("poll_ms", "max_backoff_ms", "jitter", "clock"):
+                if key in fallback:
+                    wait_spec[key] = fallback[key]
+            synthetic: dict[str, Any] = {"wait": wait_spec}
+            if "context" in step:
+                synthetic["context"] = step["context"]
+            trace.add(
+                "await.fallback",
+                flow_id,
+                pointer,
+                detail={"event": event_name, "action": fallback.get("call")},
+            )
+            try:
+                self._execute_wait(
+                    synthetic, environment, flow_id, pointer, trace, session, control
+                )
+            except AssertionFailure:
+                self._await_timeout(
+                    event_name,
+                    timeout_s,
+                    message,
+                    pointer,
+                    flow_id,
+                    trace,
+                    context_name,
+                    legacy,
+                )
+                raise
+            trace.add(
+                "await.success",
+                flow_id,
+                pointer,
+                detail={
+                    "event": event_name,
+                    "mode": "poll",
+                    **_context_detail(context_name, legacy),
+                },
+            )
+            return
+
+        raise ActionError(
+            "environment",
+            f"{pointer}/await: provider {provider_id!r} does not support events and no "
+            "fallback is configured; add an await.fallback polling step or declare "
+            "provider events support",
+        )
+
+    def _await_timeout(
+        self,
+        event_name: str,
+        timeout_s: float,
+        message: str | None,
+        pointer: str,
+        flow_id: str,
+        trace: TraceWriter,
+        context_name: str,
+        legacy: bool,
+    ) -> None:
+        trace.add(
+            "await.timeout",
+            flow_id,
+            pointer,
+            status="failed",
+            detail={
+                "event": event_name,
+                "timeout_s": timeout_s,
+                **_context_detail(context_name, legacy),
+            },
+        )
+        reason = message or f"event {event_name!r} was not observed within {timeout_s:g}s"
+        raise AssertionFailure(f"{pointer}/await: {reason}")
+
+    def _execute_let(
+        self,
+        step: Mapping[str, Any],
+        environment: dict[str, Any],
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+    ) -> None:
+        name = step.get("let")
+        if not isinstance(name, str) or not name:
+            raise ExecutionError(f"{pointer}/let: must be a non-empty binding name")
+        value = evaluate_value(step.get("value"), environment)
+        environment[name] = value
+        trace.add("let", flow_id, pointer, detail={"name": name})
+
+    def _capture_evidence(
+        self,
+        value: Any,
+        event: str,
+        environment: dict[str, Any],
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+        session: Any,
+        control: _RunControl,
+        *,
+        context_override: str | None = None,
+        step_id: str | None = None,
+    ) -> None:
+        if value is None:
+            return
+        specs = value if isinstance(value, list) else [value]
+        for index, spec in enumerate(specs):
+            if not isinstance(spec, Mapping):
+                raise ExecutionError(f"{pointer}/evidence: must be an object or list of objects")
+            spec_pointer = (
+                f"{pointer}/evidence/{index}" if isinstance(value, list) else f"{pointer}/evidence"
+            )
+            when = spec.get("when", "success")
+            if when not in ("success", "failure", "always"):
+                raise ExecutionError(
+                    f"{spec_pointer}/when: must be 'success', 'failure' or 'always'"
+                )
+            if when != "always" and when != event:
+                continue
+            self._capture_one_evidence(
+                spec,
+                spec_pointer,
+                event,
+                environment,
+                flow_id,
+                pointer,
+                trace,
+                session,
+                control,
+                context_override=context_override,
+                step_id=step_id,
+            )
+
+    def _capture_one_evidence(
+        self,
+        spec: Mapping[str, Any],
+        spec_pointer: str,
+        event: str,
+        environment: dict[str, Any],
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+        session: Any,
+        control: _RunControl,
+        *,
+        context_override: str | None,
+        step_id: str | None,
+    ) -> None:
+        name = spec.get("name")
+        if not isinstance(name, str) or not ir.STEP_ID_PATTERN.fullmatch(name):
+            raise ExecutionError(f"{spec_pointer}/name: invalid evidence name {name!r}")
+        label = spec.get("label", name)
+        if not isinstance(label, str):
+            raise ExecutionError(f"{spec_pointer}/label: must be a string")
+        role = spec.get("role", "evidence")
+        if not isinstance(role, str) or not role:
+            raise ExecutionError(f"{spec_pointer}/role: must be a non-empty string")
+        bind_name = spec.get("bind")
+        if bind_name is not None and (not isinstance(bind_name, str) or not bind_name):
+            raise ExecutionError(f"{spec_pointer}/bind: must be a non-empty binding name")
+        if self.artifacts is None:
+            raise ActionError(
+                "environment", f"{spec_pointer}: evidence capture requires a run artifacts directory"
+            )
+        opened = None
+        if isinstance(session, _ContextSessions):
+            selector = {"context": context_override} if context_override else {}
+            opened = session.resolve(selector, pointer)
+        context_name = opened.context.name if opened is not None else "default"
+        provider = opened.provider if opened is not None else None
+        provider_session = opened.session if opened is not None else None
+        state_value = spec.get("state", {})
+        state = evaluate_value(state_value, environment)
+        if not isinstance(state, Mapping):
+            raise ExecutionError(f"{spec_pointer}/state: must evaluate to an object")
+        state = dict(state)
+
+        provider_result: Mapping[str, Any] | None = None
+        if spec.get("provider") is True:
+            if (
+                provider is None
+                or getattr(provider, "supports_evidence", False) is not True
+                or not callable(getattr(provider, "capture_evidence", None))
+            ):
+                raise ActionError(
+                    "environment",
+                    f"{spec_pointer}: provider does not support evidence capture "
+                    "(supports_evidence)",
+                )
+            request = EvidenceRequest(
+                name=name,
+                label=label,
+                role=role,
+                status=event,
+                flow_id=flow_id,
+                pointer=spec_pointer,
+                context=context_name,
+                step_id=step_id,
+                state=dict(state),
+                artifacts=self.artifacts,
+            )
+            result = provider.capture_evidence(provider_session, request)
+            if result is not None:
+                if not isinstance(result, Mapping):
+                    raise ActionError(
+                        "infrastructure",
+                        f"{spec_pointer}: capture_evidence must return a mapping or None",
+                    )
+                provider_result = dict(result)
+
+        capture = spec.get("capture")
+        if capture is not None:
+            if not isinstance(capture, Mapping):
+                raise ExecutionError(f"{spec_pointer}/capture: must be an object")
+            action_name = capture.get("call")
+            if not isinstance(action_name, str) or not action_name:
+                raise ExecutionError(f"{spec_pointer}/capture/call: must be a non-empty string")
+            raw_args = capture.get("args", {})
+            if not isinstance(raw_args, Mapping):
+                raise ExecutionError(f"{spec_pointer}/capture/args: must be an object")
+            synthetic: dict[str, Any] = {
+                "call": action_name,
+                "args": dict(raw_args),
+            }
+            if context_override:
+                synthetic["context"] = context_override
+            if bind_name is not None:
+                synthetic["bind"] = bind_name
+            self._execute_call(
+                synthetic,
+                environment,
+                flow_id,
+                f"{spec_pointer}/capture",
+                trace,
+                session,
+                control,
+            )
+
+        document: dict[str, Any] = {
+            "schema": "flowwright.evidence/v1",
+            "flow_id": flow_id,
+            "pointer": pointer,
+            "context": context_name,
+            "name": name,
+            "role": role,
+            "label": label,
+            "status": event,
+            "state": state,
+        }
+        if step_id is not None:
+            document["step_id"] = step_id
+        if provider_result is not None:
+            document["provider"] = provider_result
+        if bind_name is not None and capture is None:
+            environment[bind_name] = dict(document)
+        root = Path(self.artifacts).resolve()
+        legacy = getattr(session, "legacy", True)
+        default_name = getattr(session, "_default", "default")
+        target_dir = root
+        if not legacy and context_name != default_name:
+            target_dir = root / context_artifacts_path(context_name)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{name}.flowwright-state.json"
+        redacted = self.redactor.redact(document)
+        target.write_text(
+            json.dumps(redacted, ensure_ascii=False, indent=2, default=str) + "\n",
+            encoding="utf-8",
+        )
+        digest = hashlib.sha256()
+        with target.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        relative = target.relative_to(root).as_posix()
+        entry: dict[str, Any] = {
+            "name": f"{name}.flowwright-state",
+            "path": relative,
+            "media_type": "application/json",
+            "role": role,
+            "label": label,
+            "context": context_name or "default",
+            "pointer": spec_pointer,
+            "size": target.stat().st_size,
+            "sha256": digest.hexdigest(),
+        }
+        if step_id is not None:
+            entry["step_id"] = step_id
+        trace.add("artifact", flow_id, spec_pointer, detail=dict(entry))
+        trace.add(
+            "evidence",
+            flow_id,
+            spec_pointer,
+            detail={
+                "name": name,
+                "when": spec.get("when", "success"),
+                "outcome": event,
+                "path": relative,
+            },
+        )
 
     def _execute_call(
         self,
@@ -914,12 +1568,14 @@ class FlowRunner:
                 )
             raise error
         self._check_deadline(control, pointer, trace, flow_id)
+        node_id = ir.step_id(step)
+        id_detail: dict[str, Any] = {"step_id": node_id} if node_id is not None else {}
         trace.add(
             "action",
             flow_id,
             pointer,
             action=action_name,
-            detail={"args": dict(args), **_context_detail(context_name, legacy)},
+            detail={"args": dict(args), **_context_detail(context_name, legacy), **id_detail},
         )
         context = ActionContext(
             session=opened_context.session,
@@ -931,6 +1587,7 @@ class FlowRunner:
             deadline=control.deadline,
             cancel=control.cancel,
             redactor=self.redactor,
+            step_id=node_id,
         )
         try:
             if control.deadline is None and not control.interruptible:
@@ -999,13 +1656,9 @@ class FlowRunner:
             flow_id,
             pointer,
             action=action_name,
-            detail={"result": result, **_context_detail(context_name, legacy)},
+            detail={"result": result, **_context_detail(context_name, legacy), **id_detail},
         )
         self._bind(step, environment, result)
-        self._apply_assert(
-            step.get("assert"), environment, flow_id, f"{pointer}/assert", trace,
-            control.soft_failures,
-        )
 
     def _provider_clock(
         self,
@@ -1150,6 +1803,9 @@ class FlowRunner:
         }
         if "context" in step:
             attempt_step["context"] = step["context"]
+        wait_step_id = ir.step_id(step)
+        if wait_step_id is not None:
+            attempt_step["id"] = wait_step_id
 
         while True:
             self._check_deadline(control, pointer, trace, flow_id)
@@ -1270,10 +1926,6 @@ class FlowRunner:
             items = items[:limit]
         trace.add("select", flow_id, pointer, detail={"count": len(items)})
         self._bind(step, environment, items)
-        self._apply_assert(
-            step.get("assert"), environment, flow_id, f"{pointer}/assert", trace,
-            control.soft_failures,
-        )
 
     def _execute_if(
         self,
@@ -1343,45 +1995,82 @@ class FlowRunner:
         parallel = step.get("parallel")
         if not isinstance(parallel, Mapping):
             raise ExecutionError(f"{pointer}/parallel: must be an object")
-        branches = parallel.get("branches")
-        if not isinstance(branches, list) or not branches:
+        raw_branches = parallel.get("branches")
+        if not isinstance(raw_branches, list) or not raw_branches:
             raise ExecutionError(f"{pointer}/parallel/branches: must be a non-empty list")
-        for index, branch in enumerate(branches):
-            if not isinstance(branch, list):
-                raise ExecutionError(f"{pointer}/parallel/branches/{index}: must be a list")
+        branches: list[tuple[list[Any], list[tuple[str, str]], str]] = []
+        for index, branch in enumerate(raw_branches):
+            branch_pointer = f"{pointer}/parallel/branches/{index}"
+            if isinstance(branch, list):
+                branches.append((branch, [], branch_pointer))
+                continue
+            if not isinstance(branch, Mapping):
+                raise ExecutionError(f"{branch_pointer}: must be a step list or branch object")
+            steps = branch.get("steps")
+            if not isinstance(steps, list):
+                raise ExecutionError(f"{branch_pointer}/steps: must be a list")
+            try:
+                outputs = ir.output_pairs(branch.get("outputs"), f"{branch_pointer}/outputs")
+            except ValueError as error:
+                raise ExecutionError(str(error)) from error
+            branches.append((steps, outputs, f"{branch_pointer}/steps"))
         maximum = parallel.get("max_concurrency", len(branches))
         if not isinstance(maximum, int) or isinstance(maximum, bool) or maximum < 1:
             raise ExecutionError(f"{pointer}/parallel/max_concurrency: must be a positive integer")
         workers = min(maximum, len(branches))
 
-        def run_branch(index: int, branch: list[Any]) -> None:
+        def run_branch(index: int, steps: list[Any], branch_pointer: str) -> dict[str, Any]:
             branch_control = control.clone(control.deadline, interruptible=True)
+            branch_environment = dict(environment)
             self._execute_sequence(
-                branch,
-                dict(environment),
+                steps,
+                branch_environment,
                 flow_id,
-                f"{pointer}/parallel/branches/{index}",
+                branch_pointer,
                 trace,
                 session,
                 stack,
                 branch_control,
             )
+            return branch_environment
 
         failures: list[tuple[int, Exception]] = []
+        branch_environments: dict[int, dict[str, Any]] = {}
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {
-                pool.submit(run_branch, index, branch): index
-                for index, branch in enumerate(branches)
+                pool.submit(run_branch, index, steps, branch_pointer): index
+                for index, (steps, _outputs, branch_pointer) in enumerate(branches)
             }
             for future in as_completed(futures):
+                index = futures[future]
                 try:
-                    future.result()
+                    branch_environments[index] = future.result()
                 except Exception as caught:
-                    failures.append((futures[future], caught))
+                    failures.append((index, caught))
         if failures:
             failures.sort(key=lambda item: item[0])
             raise failures[0][1]
-        trace.add("parallel", flow_id, pointer, detail={"branches": len(branches)})
+        published: list[dict[str, str]] = []
+        claimed: set[str] = set()
+        for index, (_steps, outputs, branch_pointer) in enumerate(branches):
+            branch_env = branch_environments[index]
+            for from_name, to_name in outputs:
+                if from_name not in branch_env:
+                    raise ExecutionError(
+                        f"{branch_pointer}/outputs: branch did not bind {from_name!r}"
+                    )
+                if to_name in claimed or to_name in environment:
+                    raise ExecutionError(
+                        f"{branch_pointer}/outputs: binding {to_name!r} collides with a "
+                        "parent or sibling branch output"
+                    )
+                claimed.add(to_name)
+                environment[to_name] = branch_env[from_name]
+                published.append({"from": from_name, "to": to_name})
+        detail: dict[str, Any] = {"branches": len(branches)}
+        if published:
+            detail["outputs"] = published
+        trace.add("parallel", flow_id, pointer, detail=detail)
 
     def _execute_call_flow(
         self,
@@ -1415,16 +2104,51 @@ class FlowRunner:
                 raise ExecutionError(f"{pointer}/inputs: {findings[0]}")
         target_environment: dict[str, Any] = {"inputs": dict(inputs)}
         trace.add("call_flow.start", flow_id, pointer, detail={"target": target_id})
-        self._execute_sequence(
-            target.get("steps", []),
-            target_environment,
-            target_id,
-            f"/flows/{target_id}/steps",
-            trace,
-            session,
-            [*stack, target_id],
-            control,
-        )
+
+        def run_target_finally() -> Exception | None:
+            steps_finally = target.get("finally")
+            if not isinstance(steps_finally, list):
+                return None
+            cleanup_control = control.clone(control.deadline)
+            try:
+                self._execute_sequence(
+                    steps_finally,
+                    target_environment,
+                    target_id,
+                    f"/flows/{target_id}/finally",
+                    trace,
+                    session,
+                    [*stack, target_id],
+                    cleanup_control,
+                )
+            except Exception as caught:
+                trace.add(
+                    "call_flow.cleanup",
+                    flow_id,
+                    pointer,
+                    status="error",
+                    detail={"target": target_id, "error": str(caught)},
+                )
+                return caught
+            return None
+
+        try:
+            self._execute_sequence(
+                target.get("steps", []),
+                target_environment,
+                target_id,
+                f"/flows/{target_id}/steps",
+                trace,
+                session,
+                [*stack, target_id],
+                control,
+            )
+        except Exception:
+            run_target_finally()
+            raise
+        cleanup_error = run_target_finally()
+        if cleanup_error is not None:
+            raise cleanup_error
         outputs: dict[str, Any] = {}
         declared = target.get("outputs")
         if isinstance(declared, Mapping):
@@ -1440,20 +2164,18 @@ class FlowRunner:
         mapping = step.get("outputs")
         if mapping is None:
             environment.update(outputs)
-        elif isinstance(mapping, Mapping):
-            for name, local in mapping.items():
-                if name not in outputs:
-                    raise ExecutionError(f"{pointer}/outputs: {target_id!r} has no output {name!r}")
-                if not isinstance(local, str):
-                    raise ExecutionError(f"{pointer}/outputs/{name}: local binding must be a string")
-                environment[local] = outputs[name]
         else:
-            raise ExecutionError(f"{pointer}/outputs: must be an object")
+            try:
+                pairs = ir.output_pairs(mapping, f"{pointer}/outputs")
+            except ValueError as error:
+                raise ExecutionError(str(error)) from error
+            for from_name, local in pairs:
+                if from_name not in outputs:
+                    raise ExecutionError(
+                        f"{pointer}/outputs: {target_id!r} has no output {from_name!r}"
+                    )
+                environment[local] = outputs[from_name]
         trace.add("call_flow.end", flow_id, pointer, detail={"target": target_id})
-        self._apply_assert(
-            step.get("assert"), environment, flow_id, f"{pointer}/assert", trace,
-            control.soft_failures,
-        )
 
     @staticmethod
     def _bind(step: Mapping[str, Any], environment: dict[str, Any], value: Any) -> None:
@@ -1486,24 +2208,80 @@ class FlowRunner:
             return
         if not isinstance(assertion, Mapping):
             raise ExecutionError(f"{pointer}: assert must be an object")
-        soft = assertion.get("soft", False)
-        if not isinstance(soft, bool):
+        default_soft = assertion.get("soft", False)
+        if not isinstance(default_soft, bool):
             raise ExecutionError(f"{pointer}: assert.soft must be a boolean")
-        actual = self._expression(assertion.get("value"), environment)
-        predicates = [name for name in PREDICATES if name in assertion]
+        checks = assertion.get("checks")
+        if checks is not None:
+            mixed = [key for key in ("value", *PREDICATES) if key in assertion]
+            if mixed:
+                raise ExecutionError(
+                    f"{pointer}: assert cannot combine checks with {mixed[0]!r}"
+                )
+            if not isinstance(checks, list) or not checks:
+                raise ExecutionError(f"{pointer}: assert.checks must be a non-empty list")
+            total = len(checks)
+            for index, check in enumerate(checks):
+                self._evaluate_check(
+                    check,
+                    environment,
+                    flow_id,
+                    f"{pointer}/checks/{index}",
+                    trace,
+                    soft_failures,
+                    default_soft,
+                    index,
+                    total,
+                )
+            return
+        self._evaluate_check(
+            assertion,
+            environment,
+            flow_id,
+            pointer,
+            trace,
+            soft_failures,
+            default_soft,
+            None,
+            1,
+        )
+
+    def _evaluate_check(
+        self,
+        check: Any,
+        environment: dict[str, Any],
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+        soft_failures: list[str],
+        default_soft: bool,
+        index: int | None,
+        total: int,
+    ) -> None:
+        if not isinstance(check, Mapping):
+            raise ExecutionError(f"{pointer}: assertion check must be an object")
+        soft = check.get("soft", default_soft)
+        if not isinstance(soft, bool):
+            raise ExecutionError(f"{pointer}: soft must be a boolean")
+        actual = self._expression(check.get("value"), environment)
+        predicates = [name for name in PREDICATES if name in check]
         if len(predicates) != 1:
             raise ExecutionError(f"{pointer}: assert needs exactly one predicate")
         name = predicates[0]
-        expected = evaluate_value(assertion[name], environment)
+        expected = evaluate_value(check[name], environment)
         ok = self._compare(name, actual, expected, pointer)
         message = None
         if not ok:
-            message = str(
-                assertion.get("message") or f"assert {name} failed: {actual!r} vs {expected!r}"
+            raw = str(
+                check.get("message") or f"assert {name} failed: {actual!r} vs {expected!r}"
             )
+            message = f"check {index + 1}/{total}: {raw}" if index is not None else raw
         detail: dict[str, Any] = {
             "predicate": name, "actual": actual, "expected": expected,
         }
+        if index is not None:
+            detail["check"] = index
+            detail["checks"] = total
         if soft:
             detail["soft"] = True
         if message is not None:

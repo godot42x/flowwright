@@ -3,6 +3,69 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
+## [0.4.0] - 2026-12-24
+
+### Added
+
+- Canonical Step IR (`flowwright/ir.py`): explicit `kind` on every node, optional
+  document-unique `id` anchored in trace events, failure context, evidence artifacts and
+  graph rows, and runner-level modifier blocks (`assert`, `retry`, `timeout_s`,
+  `continue_on_failure`, `finally`) available on any node without provider changes.
+  Legacy Flows without `kind` remain readable and `fmt` writes the canonical form.
+- First-class assertion and computation nodes: `expect` nodes, multi-check
+  `assert.checks` / `expect.checks` with per-check messages and `soft`, and `let` nodes
+  that bind evaluated expressions or literals.
+- `parallel` branch objects with `id`, `steps` and `outputs` (`from`/`to`) joined into
+  the parent environment after all branches succeed; legacy list branches remain valid.
+- Reusable Flow contract: canonical outputs mapping (`[{from, to}]`) with legacy object
+  map compatibility, field-level member-access lint against declared output schemas,
+  and reusable Flow-local `finally` cleanup that runs on return or failure.
+- Error-handling granularity: node-level `finally` cleanup and explicit
+  `continue_on_failure` with `continued_failures` recorded in results, outcomes,
+  failure bundles and recordings (timeouts are never continued).
+- Event primitive `await`: optional provider event source (`supports_events`,
+  `await_event`, `EventRequest`) with explicit polling `fallback` (`call`/`args`/`until`)
+  for providers without events; lint reports `FLOW-043` when no fallback is configured
+  and the provider does not declare `events`.
+- Declarative `evidence` annotations on steps and Flows (`name`, `label`, `role`,
+  `when`, `state`, `capture`, `bind`, `provider`): runner writes
+  `<name>.flowwright-state.json` documents, records `<name>.flowwright-state` artifacts
+  in the manifest index with `step_id`, supports optional provider `capture_evidence`
+  hook (`supports_evidence`, `EvidenceRequest`), can invoke a capture Action and bind
+  its result into the Flow environment while keeping runner-level state capture
+  provider-independent.
+- Suite orchestration: explicit `cases` parameter rows, `axis_mode: "zip"`, deterministic
+  `sample: {size, seed}`, and `groups` with per-group setup/teardown, variables and
+  environment; summary/entries expose group and case inputs.
+- Action metadata (`ActionSpec.metadata` / snapshot `metadata`) with lint rules:
+  `FLOW-044` enforces `dynamic_args`, `optional_dynamic_args` and `paired_args`;
+  `FLOW-045` enforces `forbidden` Actions and `forbidden_arg_substrings`.
+- Console editor prototype: `/editor` page plus `/api/editor/schema`,
+  `GET/POST /api/flows/<id>/document`; forms are driven by Flow/actions schemas, saves
+  are canonicalized with `fmt`, lint-gated before writing, loopback-only and limited to
+  `*.flow.json` inside workspace roots.
+- `docs/api-version-policy.md`: API version and configuration-surface policy; additive
+  changes keep `API_VERSION` (`5`), breaking changes bump it.
+
+### Changed
+
+- `flowwright.API_VERSION` stays `"5"` (additive release under the new policy);
+  `flowwright` and `flowwright-extensions` are released as `0.4.0`.
+- `assert` accepts either the legacy single-check shape or `checks`; mixing both is
+  rejected by schema, lint and the runner.
+- `RunResult.continued_failures`, `FailureContext.step_id`, `ActionContext.step_id` and
+  `EventRequest`/`EvidenceRequest` are additive public fields/symbols.
+- `FLOW-036` no longer rejects reusable Flow `finally`; reusable cleanup is now supported.
+
+### Verification
+
+- `python scripts/check_release.py --dist dist`: boundary/portability self-tests, core
+  tests, extension tests (2 optional live tests skipped), both `0.4.0` wheel install
+  checks and the wheel-only external project gate passed.
+- GhostTown adapter: `snapshot --check`, `lint flows`, 68 adapter tests and canonical
+  `fmt` passed against the `0.4.0` editable source (GUI live suite still requires an
+  authorized editor run).
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

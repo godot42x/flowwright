@@ -444,6 +444,56 @@ def infer_schema(text: str, types: dict[str, Any]) -> dict[str, Any] | None:
     return _infer_schema(node, types)
 
 
+def _member_problems(node: Any, types: dict[str, Any], problems: list[str]) -> None:
+    kind = node[0]
+    if kind in ("literal", "var"):
+        return
+    if kind == "member":
+        base = _infer_schema(node[1], types)
+        name = node[2]
+        if isinstance(base, dict):
+            properties = base.get("properties")
+            if isinstance(properties, dict) and name not in properties:
+                additional = base.get("additionalProperties")
+                if additional is False:
+                    problems.append(f"unknown field {name!r} for declared object schema")
+            elif properties is None:
+                declared_type = base.get("type")
+                scalar_types = {"string", "number", "integer", "boolean", "array", "null"}
+                if isinstance(declared_type, str) and declared_type in scalar_types:
+                    problems.append(
+                        f"cannot access field {name!r} on declared {declared_type} schema"
+                    )
+        _member_problems(node[1], types, problems)
+        return
+    if kind == "index":
+        _member_problems(node[1], types, problems)
+        _member_problems(node[2], types, problems)
+        return
+    if kind == "call":
+        _member_problems(node[1], types, problems)
+        for argument in node[2]:
+            _member_problems(argument, types, problems)
+        return
+    if kind == "unary":
+        _member_problems(node[2], types, problems)
+        return
+    if kind == "binary":
+        _member_problems(node[2], types, problems)
+        _member_problems(node[3], types, problems)
+
+
+def member_access_problems(text: str, types: dict[str, Any]) -> list[str]:
+    """Report member accesses to fields absent from a closed declared schema."""
+    try:
+        node = _Parser(_tokenize(text)).parse()
+    except EvaluationError:
+        return []
+    problems: list[str] = []
+    _member_problems(node, types, problems)
+    return problems
+
+
 def evaluate_expression(text: str, environment: dict[str, Any]) -> Any:
     """Evaluate one CEL-subset expression (the body inside `${...}`)."""
     try:

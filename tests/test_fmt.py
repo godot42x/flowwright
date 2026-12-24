@@ -128,9 +128,10 @@ class FormatTests(unittest.TestCase):
         self.assertLess(formatted.index('"provider"'), formatted.index('"target"'))
         self.assertLess(formatted.index('"target"'), formatted.index('"timeout_s": 30'))
         self.assertLess(formatted.index('"timeout_s": 30'), formatted.index('"covers"'))
-        self.assertLess(formatted.index('"description"'), formatted.index('"timeout_s": 5'))
-        self.assertLess(formatted.index('"timeout_s": 5'), formatted.index('"call"'))
-        self.assertLess(formatted.index('"call"'), formatted.index('"args"'))
+        self.assertLess(formatted.index('"description"'), formatted.index('"kind": "call"'))
+        self.assertLess(formatted.index('"kind": "call"'), formatted.index('"timeout_s": 5'))
+        self.assertLess(formatted.index('"timeout_s": 5'), formatted.index('"call":'))
+        self.assertLess(formatted.index('"call":'), formatted.index('"args"'))
         self.assertLess(formatted.index('"args"'), formatted.index('"retry"'))
 
     def test_free_form_keys_are_sorted(self):
@@ -169,9 +170,14 @@ class FormatTests(unittest.TestCase):
 
         ordered = serialize_document(document, "yaml")
         self.assertLess(ordered.index("schema:"), ordered.index("id:"))
-        self.assertLess(ordered.index("- call:"), ordered.index("    args:"))
+        self.assertLess(ordered.index("- kind: call"), ordered.index("call:"))
+        self.assertLess(ordered.index("call:"), ordered.index("    args:"))
         self.assertLess(ordered.index("      a: 2"), ordered.index("      z: 1"))
-        self.assertEqual(source.parse_flow_text(ordered, "yaml"), document)
+        expected = {
+            **document,
+            "steps": [{**document["steps"][0], "kind": "call"}],
+        }
+        self.assertEqual(source.parse_flow_text(ordered, "yaml"), expected)
         self.assertEqual(format_text(ordered, "yaml"), ordered)
 
     def test_yaml_format_quotes_ambiguous_strings_and_roundtrips(self):

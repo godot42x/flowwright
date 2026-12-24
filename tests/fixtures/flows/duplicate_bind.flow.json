@@ -3,10 +3,12 @@
   "id": "bad.duplicate_bind",
   "steps": [
     {
+      "kind": "call",
       "call": "demo.scene.get_active",
       "bind": "x"
     },
     {
+      "kind": "call",
       "call": "demo.scene.get_active",
       "bind": "x"
     }

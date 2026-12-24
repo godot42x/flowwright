@@ -8,6 +8,7 @@ run:
   provider: fake
 steps:
   - description: Echo a nested mapping and assert its count to prove YAML becomes Action args.
+    kind: call
     call: fake.echo
     args:
       value:
@@ -19,6 +20,7 @@ steps:
       eq: 2
       message: nested YAML mapping reaches the Action args
   - description: Add two integers and assert 5 to cover scalar typing and bindings.
+    kind: call
     call: fake.add
     args:
       a: 2
@@ -28,6 +30,7 @@ steps:
       value: ${total}
       eq: 5
   - description: Return a list so the next step has a collection to project.
+    kind: call
     call: fake.list
     args:
       items:
@@ -36,6 +39,7 @@ steps:
         - gamma
     bind: items
   - description: Keep the first two items and assert beta survived the projection.
+    kind: select
     select:
       from: ${items}
       limit: 2

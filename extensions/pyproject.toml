@@ -1,6 +1,6 @@
 [project]
 name = "flowwright-extensions"
-version = "0.3.0"
+version = "0.4.0"
 description = "Optional external driver bridges for Flowwright workspaces."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

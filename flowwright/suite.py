@@ -16,6 +16,7 @@ import fnmatch
 import itertools
 import json
 import os
+import random
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
@@ -46,6 +47,10 @@ class Suite:
     skip: tuple[str, ...]
     xfail: tuple[str, ...]
     quarantine: tuple[str, ...]
+    cases: tuple[dict[str, Any], ...] = ()
+    axis_mode: str = "cartesian"
+    sample: dict[str, Any] | None = None
+    groups: tuple[dict[str, Any], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -61,6 +66,9 @@ class SuiteCase:
     id: str
     flow_id: str
     axis_values: dict[str, Any]
+    variables: dict[str, Any] = dataclasses.field(default_factory=dict)
+    inputs: dict[str, Any] = dataclasses.field(default_factory=dict)
+    group: str | None = None
 
 
 def _strings(value: Any) -> tuple[str, ...]:
@@ -93,6 +101,49 @@ def load_suite(path: Path) -> Suite:
     names = [axis.get("name") for axis in axes]
     if len(names) != len(set(names)):
         raise ConfigurationError(f"{path}: suite axis names must be unique: {names}")
+    raw_cases = document.get("cases", [])
+    cases: list[dict[str, Any]] = []
+    if isinstance(raw_cases, list):
+        seen_case_ids: set[str] = set()
+        for entry in raw_cases:
+            if not isinstance(entry, Mapping):
+                raise ConfigurationError(f"{path}: suite cases must be objects")
+            case_entry = copy.deepcopy(dict(entry))
+            explicit_id = case_entry.get("id")
+            if explicit_id is not None:
+                if not isinstance(explicit_id, str) or not explicit_id:
+                    raise ConfigurationError(f"{path}: suite case id must be a non-empty string")
+                if explicit_id in seen_case_ids:
+                    raise ConfigurationError(f"{path}: duplicate suite case id {explicit_id!r}")
+                seen_case_ids.add(explicit_id)
+            cases.append(case_entry)
+    axis_mode = document.get("axis_mode", "cartesian")
+    if axis_mode not in ("cartesian", "zip"):
+        raise ConfigurationError(f"{path}: suite axis_mode must be 'cartesian' or 'zip'")
+    sample_raw = document.get("sample")
+    sample: dict[str, Any] | None = None
+    if isinstance(sample_raw, Mapping):
+        size = sample_raw.get("size")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+            raise ConfigurationError(f"{path}: suite sample.size must be a positive integer")
+        seed = sample_raw.get("seed", 0)
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise ConfigurationError(f"{path}: suite sample.seed must be an integer")
+        sample = {"size": size, "seed": seed}
+    raw_groups = document.get("groups", [])
+    groups: list[dict[str, Any]] = []
+    if isinstance(raw_groups, list):
+        seen_groups: set[str] = set()
+        for entry in raw_groups:
+            if not isinstance(entry, Mapping):
+                raise ConfigurationError(f"{path}: suite groups must be objects")
+            group_id = entry.get("id")
+            if not isinstance(group_id, str) or not group_id:
+                raise ConfigurationError(f"{path}: suite group id must be a non-empty string")
+            if group_id in seen_groups:
+                raise ConfigurationError(f"{path}: duplicate suite group id {group_id!r}")
+            seen_groups.add(group_id)
+            groups.append(copy.deepcopy(dict(entry)))
     return Suite(
         path=path,
         document=document,
@@ -111,6 +162,10 @@ def load_suite(path: Path) -> Suite:
         skip=_strings(document.get("skip")),
         xfail=_strings(document.get("xfail")),
         quarantine=_strings(document.get("quarantine")),
+        cases=tuple(cases),
+        axis_mode=axis_mode,
+        sample=sample,
+        groups=tuple(groups),
     )
 
 
@@ -214,6 +269,59 @@ def resolve_suite(suite: Suite, flows: Mapping[str, Mapping[str, Any]]) -> Suite
     return SuitePlan(tuple(selected), tuple(setup), tuple(teardown))
 
 
+def _axis_combinations(suite: Suite) -> list[dict[str, Any]]:
+    axes = list(suite.axes)
+    names = [str(axis.get("name", "")) for axis in axes]
+    if not axes:
+        combinations: list[dict[str, Any]] = [{}]
+    elif suite.axis_mode == "zip":
+        lengths = {len(axis.get("values", [])) for axis in axes}
+        if len(lengths) != 1:
+            raise ConfigurationError(
+                "suite axis_mode 'zip' requires all axes to have the same number of values"
+            )
+        count = next(iter(lengths))
+        combinations = [
+            {name: copy.deepcopy(axis.get("values", [])[index]) for name, axis in zip(names, axes)}
+            for index in range(count)
+        ]
+    else:
+        combinations = [
+            {name: copy.deepcopy(value) for name, value in zip(names, combo)}
+            for combo in itertools.product(*(axis.get("values", []) for axis in axes))
+        ]
+    if suite.sample is not None and suite.sample["size"] < len(combinations):
+        rng = random.Random(int(suite.sample.get("seed", 0)))
+        chosen = sorted(rng.sample(range(len(combinations)), int(suite.sample["size"])))
+        combinations = [combinations[index] for index in chosen]
+    return combinations
+
+
+def _explicit_cases_by_flow(
+    suite: Suite, selected: Sequence[str]
+) -> dict[str, list[tuple[int, dict[str, Any]]]]:
+    grouped: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    selected_set = set(selected)
+    for position, entry in enumerate(suite.cases):
+        flow_id = entry.get("flow")
+        if not isinstance(flow_id, str) or not flow_id:
+            raise ConfigurationError("suite cases entries require a Flow id in 'flow'")
+        if flow_id not in selected_set:
+            raise ConfigurationError(
+                f"suite case {entry.get('id')!r} refers to Flow {flow_id!r} that is not selected by the suite"
+            )
+        grouped.setdefault(flow_id, []).append((position, entry))
+    return grouped
+
+
+def _group_for(suite: Suite, flow_id: str, case_id: str) -> dict[str, Any] | None:
+    for group in suite.groups:
+        targets = _strings(group.get("flows"))
+        if _matches_any(targets, (flow_id, case_id)):
+            return group
+    return None
+
+
 def expand(
     suite: Suite,
     flows: Mapping[str, Mapping[str, Any]],
@@ -221,26 +329,56 @@ def expand(
     flow_ids: Sequence[str] | None = None,
 ) -> list[SuiteCase]:
     selected = list(select_flows(suite, flows)) if flow_ids is None else list(flow_ids)
-    axes = list(suite.axes)
-    names = [str(axis.get("name", "")) for axis in axes]
-    combinations = (
-        list(itertools.product(*(axis.get("values", []) for axis in axes)))
-        if axes
-        else [()]
-    )
+    explicit = _explicit_cases_by_flow(suite, selected)
+    combinations = _axis_combinations(suite)
+    expand_axes = bool(suite.axes)
     cases: list[SuiteCase] = []
     for flow_id in selected:
+        entries = explicit.get(flow_id)
+        if entries:
+            for position, entry in entries:
+                variables = entry.get("variables")
+                inputs = entry.get("inputs")
+                index = len(cases)
+                case_id = entry.get("id")
+                if not isinstance(case_id, str) or not case_id:
+                    case_id = f"{flow_id}#case-{position}"
+                cases.append(
+                    SuiteCase(
+                        index=index,
+                        id=case_id,
+                        flow_id=flow_id,
+                        axis_values={},
+                        variables=copy.deepcopy(variables) if isinstance(variables, Mapping) else {},
+                        inputs=copy.deepcopy(inputs) if isinstance(inputs, Mapping) else {},
+                    )
+                )
+            continue
         for combination in combinations:
             index = len(cases)
-            case_id = f"{flow_id}#{index}" if axes else flow_id
+            case_id = f"{flow_id}#{index}" if expand_axes else flow_id
             cases.append(
                 SuiteCase(
                     index=index,
                     id=case_id,
                     flow_id=flow_id,
-                    axis_values=copy.deepcopy(dict(zip(names, combination))),
+                    axis_values=copy.deepcopy(combination),
                 )
             )
+    if suite.groups:
+        assigned: list[SuiteCase] = []
+        for case in cases:
+            group = _group_for(suite, case.flow_id, case.id)
+            if group is None:
+                assigned.append(case)
+                continue
+            group_vars = group.get("variables")
+            merged_vars: dict[str, Any] = {}
+            if isinstance(group_vars, Mapping):
+                merged_vars.update(copy.deepcopy(dict(group_vars)))
+            merged_vars.update(copy.deepcopy(case.variables))
+            assigned.append(dataclasses.replace(case, group=str(group.get("id")), variables=merged_vars))
+        cases = assigned
     return cases
 
 
@@ -261,8 +399,15 @@ def modifier_for(
     return None
 
 
-def merge_inputs(suite: Suite, inputs: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def merge_inputs(
+    suite: Suite,
+    inputs: Mapping[str, Any] | None = None,
+    *,
+    group_variables: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     merged = copy.deepcopy(suite.variables)
+    if group_variables:
+        merged.update(copy.deepcopy(dict(group_variables)))
     if inputs:
         merged.update(copy.deepcopy(dict(inputs)))
     return merged

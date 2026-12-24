@@ -92,6 +92,7 @@ class Recorder:
                 "cleanup_category": result.cleanup_category,
                 "failure_capture": result.failure_capture,
                 "soft_failures": list(result.soft_failures),
+                "continued_failures": [dict(item) for item in result.continued_failures],
             },
             "close": None
             if result.close is None
@@ -335,6 +336,7 @@ def check_outcome(
         result.cleanup_category,
         result.failure_capture,
         tuple(result.soft_failures),
+        tuple(result.continued_failures),
     )
     expected = (
         recorded.get("status"),
@@ -344,6 +346,7 @@ def check_outcome(
         recorded.get("cleanup_category"),
         recorded.get("failure_capture"),
         tuple(recorded.get("soft_failures") or []),
+        tuple(recorded.get("continued_failures") or []),
     )
     if redactor.redact(actual) != redactor.redact(expected):
         return replay_failure(

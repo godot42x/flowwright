@@ -358,19 +358,18 @@ class LintTests(unittest.TestCase):
             })),
         )
 
-    def test_reusable_flow_cannot_declare_finally(self):
+    def test_reusable_flow_can_declare_local_finally(self):
         findings = self.lint_document({
             "schema": "flowwright.flow/v1",
             "id": "finally.reusable",
             "steps": [],
             "finally": [{
-                "description": "Cleanup is only valid on runnable Flows",
+                "description": "Local cleanup runs when the reusable Flow returns or fails",
                 "call": "demo.wait.frames",
                 "args": {"frames": 1},
             }],
         })
-        self.assertIn("FLOW-036", codes(findings))
-        self.assertIn("/finally", [finding.pointer for finding in findings if finding.code == "FLOW-036"])
+        self.assertEqual(findings, [])
 
     def test_step_description_lint_uses_supplied_text(self):
         document = {

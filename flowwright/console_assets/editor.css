@@ -1,0 +1,56 @@
+:root {
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel-2: #1f2430;
+  --border: #2c3340;
+  --text: #e6e9ef;
+  --muted: #9aa4b2;
+  --accent: #5b9dff;
+  --danger: #ff6b6b;
+  --ok: #5dd39e;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; }
+a { color: var(--accent); }
+.ed-topbar {
+  display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 2;
+}
+.ed-brand span { color: var(--muted); margin-left: 6px; }
+.ed-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ed-controls select, .ed-controls button, input, select, textarea {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 8px; font: inherit;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--accent); }
+#editor-root { padding: 16px; max-width: 1100px; margin: 0 auto; }
+.ed-status { color: var(--muted); margin-bottom: 10px; }
+.ed-status.error { color: var(--danger); }
+.ed-status.ok { color: var(--ok); }
+.ed-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; margin-bottom: 10px;
+}
+.ed-card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.ed-card-head .ed-index { color: var(--muted); min-width: 28px; }
+.ed-card-head input[data-path="description"] { flex: 1 1 240px; }
+.ed-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.ed-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; }
+.ed-field label { color: var(--muted); font-size: 12px; }
+.ed-field textarea { min-height: 48px; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.ed-field.invalid textarea { border-color: var(--danger); }
+.ed-field.invalid label::after { content: " (invalid JSON)"; color: var(--danger); }
+.ed-modifiers { margin-top: 6px; }
+.ed-modifiers summary { color: var(--muted); cursor: pointer; }
+.ed-add { display: flex; gap: 8px; align-items: center; margin: 14px 0; }
+.ed-diagnostics { padding: 0 16px 24px; max-width: 1100px; margin: 0 auto; }
+.ed-diagnostic {
+  background: #2a1e1e; border: 1px solid #5a2f2f; border-radius: 6px; padding: 6px 10px; margin-bottom: 6px;
+}
+.ed-diagnostic code { color: #ffb4b4; margin-right: 8px; }
+.ed-step-list { border-left: 2px solid var(--border); padding-left: 10px; margin-top: 6px; }
+.ed-inline { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ed-inline input { max-width: 150px; }

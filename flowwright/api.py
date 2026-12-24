@@ -146,7 +146,10 @@ PUBLIC_SYMBOLS: Final = {
         "new_process_group_kwargs", "signal_process_tree", "terminate_process_tree",
         "terminate_process_id",
     ),
-    "flowwright.provider": ("Provider", "BaseProvider", "CloseOutcome", "FailureContext"),
+    "flowwright.provider": (
+        "Provider", "BaseProvider", "CloseOutcome", "FailureContext", "EventRequest",
+        "EvidenceRequest",
+    ),
     "flowwright.redaction": ("Redactor", "DEFAULT_KEYS", "DEFAULT_PATTERNS", "DEFAULT_REPLACEMENT"),
     "flowwright.runner": ("FlowRunner", "RunResult"),
     "flowwright.schema": ("validate", "validate_subschema", "load_schema", "SCHEMA_NAMES"),

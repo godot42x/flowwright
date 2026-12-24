@@ -23,11 +23,33 @@ class FakeSession:
 class FakeProvider(BaseProvider):
     capabilities = frozenset({"fake"})
 
-    def __init__(self, close_clean: bool = True) -> None:
+    def __init__(
+        self,
+        close_clean: bool = True,
+        *,
+        supports_events: bool = False,
+        events: list[Any] | None = None,
+        supports_evidence: bool = False,
+    ) -> None:
         self.close_clean = close_clean
+        self.supports_events = supports_events
+        self.supports_evidence = supports_evidence
+        self.events: list[Any] = list(events or [])
+        self.event_requests: list[Any] = []
+        self.evidence_requests: list[Any] = []
         self.calls: list[str] = []
         self.session: FakeSession | None = None
         self._next_session = 1
+
+    def await_event(self, session: Any, request: Any) -> Any:
+        self.event_requests.append(request)
+        if not self.events:
+            return None
+        return self.events.pop(0)
+
+    def capture_evidence(self, session: Any, request: Any) -> Any:
+        self.evidence_requests.append(request)
+        return {"fake_provider": request.name}
 
     def build(self, run: Mapping[str, Any]) -> None:
         self.calls.append("build")

@@ -3,6 +3,7 @@
   "id": "call.bad_target",
   "steps": [
     {
+      "kind": "call_flow",
       "call_flow": "missing.flow"
     }
   ]

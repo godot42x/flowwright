@@ -6,6 +6,7 @@
   },
   "steps": [
     {
+      "kind": "call",
       "call": "demo.wait.frames",
       "args": {
         "frames": 1

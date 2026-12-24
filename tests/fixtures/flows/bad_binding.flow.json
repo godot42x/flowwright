@@ -3,6 +3,7 @@
   "id": "bad.binding",
   "steps": [
     {
+      "kind": "call",
       "call": "demo.wait.frames",
       "args": {
         "frames": "${missing}"

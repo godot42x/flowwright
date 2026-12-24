@@ -40,7 +40,7 @@ class PackagingTests(unittest.TestCase):
         for name in schema.SCHEMA_NAMES:
             self.assertTrue(root.joinpath("schemas", f"{name}.schema.json").is_file(), name)
             self.assertIsInstance(schema.load_schema(name), dict)
-        for asset in ("index.html", "app.js", "app.css"):
+        for asset in ("index.html", "app.js", "app.css", "editor.html", "editor.js", "editor.css"):
             self.assertTrue(root.joinpath("console_assets", asset).is_file(), asset)
         self.assertTrue(root.joinpath("contrib", "process.provider.json").is_file())
         self.assertFalse(root.joinpath("contrib", "browser.provider.json").exists())
@@ -55,6 +55,8 @@ class PackagingTests(unittest.TestCase):
             "docs/agent-quickstart.md",
             "docs/release-notes-0.2.0.md",
             "docs/release-notes-0.3.0.md",
+            "docs/release-notes-0.4.0.md",
+            "docs/api-version-policy.md",
             "docs/ghosttown-handoff.md",
             "README.md",
         ):

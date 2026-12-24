@@ -11,10 +11,48 @@ monotonic provider/game clock for `wait` timeouts.
 from __future__ import annotations
 
 import dataclasses
+import threading
 from pathlib import Path
 from typing import Any, Mapping, Protocol
 
 from .redaction import Redactor
+
+
+@dataclasses.dataclass(frozen=True)
+class EventRequest:
+    """One ``await`` request passed to a provider that opts into event sources.
+
+    Providers that set ``supports_events = True`` implement ``await_event`` and return
+    the matching event payload (any JSON value). Returning ``None`` or raising
+    ``AssertionFailure`` signals timeout. ``filter`` is already interpolated from the
+    Flow expression environment; providers may use it to select events or the runner
+    may rely on the provider matching the next matching event.
+    """
+
+    event: str
+    filter: Mapping[str, Any] | None = None
+    timeout_s: float = 0.0
+    deadline: float | None = None
+    cancel: threading.Event | None = None
+    flow_id: str = ""
+    pointer: str = ""
+    step_id: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class EvidenceRequest:
+    """One declarative ``evidence`` capture handed to an optional provider hook."""
+
+    name: str
+    label: str
+    role: str
+    status: str
+    flow_id: str
+    pointer: str
+    context: str | None = None
+    step_id: str | None = None
+    state: Mapping[str, Any] = dataclasses.field(default_factory=dict)
+    artifacts: Path | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -45,6 +83,7 @@ class FailureContext:
     action: str | None = None
     args: Mapping[str, Any] | None = None
     last_result: Any = None
+    step_id: str | None = None
 
 
 class Provider(Protocol):
@@ -61,6 +100,8 @@ class BaseProvider:
     """No-op defaults for tests and providers that do not need a phase."""
 
     capabilities: frozenset[str] = frozenset()
+    supports_events: bool = False
+    supports_evidence: bool = False
 
     def build(self, run: Mapping[str, Any]) -> None:
         pass
@@ -86,6 +127,28 @@ class BaseProvider:
     def clock(self, session: Any) -> float | None:
         """Optional monotonic provider/game clock in seconds; None means unsupported."""
         return None
+
+    def await_event(self, session: Any, request: EventRequest) -> Any:
+        """Optional event-source hook used by ``await`` nodes.
+
+        Providers opt in by setting ``supports_events = True`` and overriding this
+        method. Providers without event sources remain valid; Flows can configure a
+        polling ``fallback`` instead.
+        """
+        raise AssertionError("await_event must be overridden when supports_events is True")
+
+    def capture_evidence(
+        self, session: Any, request: EvidenceRequest
+    ) -> Mapping[str, Any] | None:
+        """Optional hook for ``evidence`` entries that set ``provider: true``.
+
+        Providers opt in by setting ``supports_evidence = True`` and overriding this
+        method. The returned mapping is recorded under ``provider`` in the state
+        document; providers that only need runner-level state capture remain valid.
+        """
+        raise AssertionError(
+            "capture_evidence must be overridden when supports_evidence is True"
+        )
 
     def check_requirement(
         self, requirement: str, run: Mapping[str, Any]

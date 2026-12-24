@@ -384,6 +384,10 @@ def write_evidence(
         "registry_hash": rhash,
         "close": close_payload(result.close),
     }
+    if result.continued_failures:
+        outcome["continued_failures"] = [
+            dict(item) for item in result.continued_failures
+        ]
     manifest_path = directory / "manifest.json"
     trace_path = directory / "trace.jsonl"
     outcome_path = directory / "outcome.json"
@@ -417,6 +421,10 @@ def write_evidence(
             "trace_values": trace_values,
             "files": _files_listing(directory),
         }
+        if result.continued_failures:
+            bundle["continued_failures"] = [
+                dict(item) for item in result.continued_failures
+            ]
         bundle_path.write_text(
             json.dumps(redactor.redact(bundle), indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",

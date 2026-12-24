@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit Flow · Flowwright Console</title>
+<link rel="stylesheet" href="/editor.css">
+</head>
+<body>
+<header class="ed-topbar">
+  <div class="ed-brand"><strong>Flowwright</strong> <span>Flow editor (prototype)</span></div>
+  <div class="ed-controls">
+    <label for="flow-select">Flow</label>
+    <select id="flow-select"></select>
+    <button type="button" id="reload-btn">Reload</button>
+    <button type="button" id="save-btn">Save</button>
+    <a href="/">Back to console</a>
+  </div>
+</header>
+<main id="editor-root">
+  <div class="ed-status" id="status">Loading…</div>
+</main>
+<div id="diagnostics" class="ed-diagnostics"></div>
+<script src="/editor.js"></script>
+</body>
+</html>

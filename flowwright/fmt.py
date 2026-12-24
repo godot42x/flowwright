@@ -8,12 +8,14 @@ from typing import Any
 
 import yaml
 
-from . import source
+from . import ir, source
 
-ROOT_ORDER = ("schema", "id", "title", "description", "suite", "tags", "run", "inputs", "outputs", "steps", "finally")
+ROOT_ORDER = ("schema", "id", "title", "description", "suite", "tags", "run", "inputs", "outputs", "evidence", "steps", "finally")
 RUN_ORDER = ("provider", "target", "contexts", "default_context", "timeout_s", "covers", "requirements")
 STEP_ORDER = (
+    "id",
     "description",
+    "kind",
     "timeout_s",
     "call",
     "context",
@@ -23,6 +25,9 @@ STEP_ORDER = (
     "parallel",
     "call_flow",
     "wait",
+    "let",
+    "expect",
+    "await",
     "args",
     "as",
     "max_iterations",
@@ -32,13 +37,21 @@ STEP_ORDER = (
     "inputs",
     "outputs",
     "bind",
+    "value",
+    "checks",
+    "until",
+    "message",
     "assert",
     "retry",
+    "evidence",
+    "continue_on_failure",
+    "finally",
 )
 SELECT_ORDER = ("from", "expand", "where", "limit")
-ASSERT_ORDER = ("value", "eq", "ne", "lt", "le", "gt", "ge", "contains", "regex", "in_range", "one_of", "message", "soft")
+ASSERT_ORDER = ("value", "checks", "eq", "ne", "lt", "le", "gt", "ge", "contains", "regex", "in_range", "one_of", "message", "soft")
 RETRY_ORDER = ("attempts", "timeout_s", "backoff_ms", "on", "when")
 PARALLEL_ORDER = ("branches", "max_concurrency")
+BRANCH_ORDER = ("id", "description", "steps", "outputs")
 WAIT_ORDER = (
     "call",
     "args",
@@ -51,6 +64,10 @@ WAIT_ORDER = (
     "clock",
     "message",
 )
+AWAIT_ORDER = ("event", "filter", "timeout_s", "bind", "message", "fallback")
+AWAIT_FALLBACK_ORDER = ("call", "args", "until", "poll_ms", "max_backoff_ms", "jitter", "clock")
+EVIDENCE_ORDER = ("name", "label", "role", "bind", "when", "state", "capture", "provider")
+CAPTURE_ORDER = ("call", "args")
 CONTEXT_ORDER = ("provider", "target", "requirements")
 
 ORDER = {
@@ -62,7 +79,12 @@ ORDER = {
     "assert": ASSERT_ORDER,
     "retry": RETRY_ORDER,
     "parallel": PARALLEL_ORDER,
+    "branch": BRANCH_ORDER,
     "wait": WAIT_ORDER,
+    "await": AWAIT_ORDER,
+    "awaitFallback": AWAIT_FALLBACK_ORDER,
+    "evidenceSpec": EVIDENCE_ORDER,
+    "evidenceCapture": CAPTURE_ORDER,
     "free": (),
 }
 
@@ -73,6 +95,8 @@ def _child_context(context: str, key: str, value: Any) -> str:
             return "run"
         if key in ("inputs", "outputs"):
             return "free"
+        if key == "evidence":
+            return "evidence-many"
         if key in ("steps", "finally"):
             return "step-list"
     elif context == "run":
@@ -81,11 +105,11 @@ def _child_context(context: str, key: str, value: Any) -> str:
         if key in ("target", "covers", "requirements"):
             return "free"
     elif context == "step":
-        if key in ("args", "inputs", "outputs"):
+        if key in ("args", "inputs", "outputs", "value"):
             return "free"
         if key == "select":
             return "select"
-        if key == "assert":
+        if key in ("assert", "expect"):
             return "assert"
         if key == "retry":
             return "retry"
@@ -93,11 +117,15 @@ def _child_context(context: str, key: str, value: Any) -> str:
             return "parallel"
         if key == "wait":
             return "wait"
-        if key in ("then", "else", "steps"):
+        if key == "await":
+            return "await"
+        if key in ("then", "else", "steps", "finally"):
             return "step-list"
     elif context == "select":
         return "free"
     elif context == "assert":
+        if key == "checks":
+            return "check-list"
         if key in ("in_range", "one_of"):
             return "free"
     elif context == "retry":
@@ -106,7 +134,29 @@ def _child_context(context: str, key: str, value: Any) -> str:
         if key == "branches":
             return "branch-list"
         return "free"
+    elif context == "branch":
+        if key == "steps":
+            return "step-list"
+        if key == "outputs":
+            return "output-mappings"
+        return "free"
     elif context == "wait":
+        if key == "args":
+            return "free"
+        return "free"
+    elif context == "await":
+        if key == "fallback":
+            return "awaitFallback"
+        return "free"
+    elif context == "awaitFallback":
+        if key == "args":
+            return "free"
+        return "free"
+    elif context == "evidenceSpec":
+        if key == "capture":
+            return "evidenceCapture"
+        return "free"
+    elif context == "evidenceCapture":
         if key == "args":
             return "free"
         return "free"
@@ -120,6 +170,10 @@ def _child_context(context: str, key: str, value: Any) -> str:
 
 def _canonical(value: Any, context: str) -> Any:
     if isinstance(value, dict):
+        if context == "step":
+            value = ir.canonical_step(value)
+        if context == "evidence-many":
+            return _canonical(value, "evidenceSpec")
         if context == "contexts":
             return {
                 name: _canonical(entry, "context")
@@ -133,10 +187,24 @@ def _canonical(value: Any, context: str) -> Any:
             for key in (*known, *rest)
         }
     if isinstance(value, list):
+        if context == "evidence-many":
+            return [_canonical(item, "evidenceSpec") for item in value]
         if context == "step-list":
             return [_canonical(item, "step") for item in value]
         if context == "branch-list":
-            return [_canonical(item, "step-list") for item in value]
+            return [
+                _canonical(item, "step-list")
+                if isinstance(item, list)
+                else _canonical(item, "branch")
+                for item in value
+            ]
+        if context == "output-mappings":
+            return [
+                _canonical(item, "free") if isinstance(item, dict) else _canonical(item, "free")
+                for item in value
+            ]
+        if context == "check-list":
+            return [_canonical(item, "assert") for item in value]
         return [_canonical(item, "free") for item in value]
     return value
 

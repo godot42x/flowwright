@@ -8,21 +8,27 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from . import eval as flow_eval
-from . import expr, schema, source
+from . import expr, ir, schema, source
 from .contexts import parse_run_contexts
 from .errors import Diagnostic, ExecutionError, InputError
 from .fmt import format_text
 from .workspace import ActionCatalog
 
-NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow", "wait")
+COMMON_STEP_FIELDS = frozenset(
+    {"id", "description", "kind", "timeout_s", "assert", "retry",
+     "continue_on_failure", "finally", "evidence"}
+)
 STEP_ALLOWED = {
-    "call": frozenset({"description", "timeout_s", "call", "context", "args", "bind", "assert", "retry"}),
-    "select": frozenset({"description", "timeout_s", "select", "bind", "assert", "retry"}),
-    "if": frozenset({"description", "timeout_s", "if", "then", "else"}),
-    "foreach": frozenset({"description", "timeout_s", "foreach", "as", "max_iterations", "steps"}),
-    "parallel": frozenset({"description", "timeout_s", "parallel"}),
-    "call_flow": frozenset({"description", "timeout_s", "call_flow", "inputs", "outputs", "assert"}),
-    "wait": frozenset({"description", "timeout_s", "context", "wait"}),
+    "call": COMMON_STEP_FIELDS | frozenset({"call", "context", "args", "bind"}),
+    "select": COMMON_STEP_FIELDS | frozenset({"select", "bind"}),
+    "if": COMMON_STEP_FIELDS | frozenset({"if", "then", "else"}),
+    "foreach": COMMON_STEP_FIELDS | frozenset({"foreach", "as", "max_iterations", "steps"}),
+    "parallel": COMMON_STEP_FIELDS | frozenset({"parallel"}),
+    "call_flow": COMMON_STEP_FIELDS | frozenset({"call_flow", "inputs", "outputs"}),
+    "wait": COMMON_STEP_FIELDS | frozenset({"context", "wait"}),
+    "let": COMMON_STEP_FIELDS | frozenset({"let", "value"}),
+    "expect": COMMON_STEP_FIELDS | frozenset({"expect"}),
+    "await": COMMON_STEP_FIELDS | frozenset({"await"}),
 }
 RESERVED_BINDS = frozenset({"inputs", "item", "true", "false", "null", "in", "and", "or", "not"})
 BIND_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -236,6 +242,7 @@ class Linter:
         self._flow_contexts: dict[str, str] | None = None
         self._default_context: str | None = None
         self._named_contexts: bool = False
+        self._step_ids: dict[str, str] = {}
         self._findings: list[Diagnostic] = []
 
     def _diag(self, code: str, message: str, pointer: str = "") -> None:
@@ -301,14 +308,20 @@ class Linter:
                     "step is missing description; state what it does, why it exists, and what it expects",
                     step_pointer,
                 )
-            for key in ("then", "else", "steps"):
+            for key in ("then", "else", "steps", "finally"):
                 self._lint_step_descriptions(step.get(key), f"{step_pointer}/{key}")
             parallel = step.get("parallel")
             if isinstance(parallel, dict) and isinstance(parallel.get("branches"), list):
                 for branch_index, branch in enumerate(parallel["branches"]):
-                    self._lint_step_descriptions(
-                        branch, f"{step_pointer}/parallel/branches/{branch_index}"
-                    )
+                    if isinstance(branch, dict):
+                        self._lint_step_descriptions(
+                            branch.get("steps"),
+                            f"{step_pointer}/parallel/branches/{branch_index}/steps",
+                        )
+                    else:
+                        self._lint_step_descriptions(
+                            branch, f"{step_pointer}/parallel/branches/{branch_index}"
+                        )
 
     def _lint_flow(self, flow: dict[str, Any]) -> None:
         flow_id = flow.get("id")
@@ -441,18 +454,14 @@ class Linter:
                             )
 
         steps = flow.get("steps", [])
+        self._step_ids = {}
         if isinstance(steps, list):
             self._lint_sequence(steps, scope, "/steps")
         cleanup = flow.get("finally")
         if cleanup is not None:
-            if "run" not in flow:
-                self._diag(
-                    "FLOW-036",
-                    "reusable Flow cannot declare finally; cleanup belongs to the runnable Flow or provider",
-                    "/finally",
-                )
             if isinstance(cleanup, list):
                 self._lint_sequence(cleanup, scope, "/finally")
+        self._lint_evidence(flow.get("evidence"), scope, "", None)
 
     def _lint_sequence(self, steps: list[Any], scope: Scope, pointer: str) -> None:
         for index, step in enumerate(steps):
@@ -460,15 +469,26 @@ class Linter:
                 self._lint_step(step, scope, f"{pointer}/{index}")
 
     def _lint_step(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
-        kinds = [key for key in NODE_KEYS if key in step]
-        if len(kinds) != 1:
-            self._diag(
-                "FLOW-012",
-                f"step must have exactly one node kind ({', '.join(NODE_KEYS)}), found {kinds or 'none'}",
-                pointer,
-            )
+        problem = ir.kind_problem(step)
+        if problem is not None:
+            self._diag("FLOW-012", problem, pointer)
             return
-        kind = kinds[0]
+        kind = ir.step_kind(step)
+        if kind is None:
+            return
+        id_problem = ir.id_problem(step)
+        if id_problem is not None:
+            self._diag("FLOW-041", id_problem, f"{pointer}/id")
+        elif isinstance(step.get("id"), str):
+            step_id = step["id"]
+            if step_id in self._step_ids:
+                self._diag(
+                    "FLOW-042",
+                    f"duplicate step id {step_id!r}; first used at {self._step_ids[step_id]}",
+                    f"{pointer}/id",
+                )
+            else:
+                self._step_ids[step_id] = pointer
         allowed = STEP_ALLOWED[kind]
         for key in step:
             if key not in allowed:
@@ -490,6 +510,17 @@ class Linter:
             self._lint_call_flow(step, scope, pointer)
         elif kind == "wait":
             self._lint_wait(step, scope, pointer)
+        elif kind == "let":
+            self._lint_let(step, scope, pointer)
+        elif kind == "expect":
+            self._lint_assert(step.get("expect"), scope, step, pointer, "expect")
+        elif kind == "await":
+            self._lint_await(step, scope, pointer)
+        self._lint_assert(step.get("assert"), scope, step, pointer)
+        step_finally = step.get("finally")
+        if isinstance(step_finally, list):
+            self._lint_sequence(step_finally, scope.child(), f"{pointer}/finally")
+        self._lint_evidence(step.get("evidence"), scope, pointer, step.get("context"))
 
     def _lint_call(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
         action_name = step.get("call")
@@ -505,12 +536,17 @@ class Linter:
             self._check_value(args, scope, f"{pointer}/args")
             if action is not None:
                 self._check_args_against_action(args, action, f"{pointer}/args", scope)
+        self._lint_action_metadata(
+            action_name if isinstance(action_name, str) else "",
+            action,
+            args if isinstance(args, dict) else {},
+            f"{pointer}/args",
+        )
         bind = step.get("bind")
         if isinstance(bind, str):
             self._add_bind(bind, scope, f"{pointer}/bind")
             if action is not None and isinstance(action.get("result"), dict):
                 scope.types[bind] = action["result"]
-        self._lint_assert(step.get("assert"), scope, step, pointer)
 
     def _lint_select(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
         selection = step.get("select")
@@ -539,7 +575,6 @@ class Linter:
         if isinstance(bind, str):
             self._add_bind(bind, scope, f"{pointer}/bind")
             scope.types[bind] = {"type": "array", "items": items_schema} if items_schema else {"type": "array"}
-        self._lint_assert(step.get("assert"), scope, step, pointer)
 
     def _lint_if(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
         condition = step.get("if")
@@ -582,14 +617,64 @@ class Linter:
             return
         branches = parallel.get("branches")
         if isinstance(branches, list):
+            claimed: dict[str, str] = {}
             for index, branch in enumerate(branches):
+                branch_pointer = f"{pointer}/parallel/branches/{index}"
                 if isinstance(branch, list):
-                    self._lint_sequence(branch, scope.child(), f"{pointer}/parallel/branches/{index}")
+                    self._lint_sequence(branch, scope.child(), branch_pointer)
+                    continue
+                if not isinstance(branch, dict):
+                    continue
+                branch_steps = branch.get("steps")
+                inner = scope.child()
+                if isinstance(branch_steps, list):
+                    self._lint_sequence(branch_steps, inner, f"{branch_pointer}/steps")
+                outputs = branch.get("outputs")
+                if outputs is None:
+                    continue
+                try:
+                    pairs = ir.output_pairs(outputs, f"{branch_pointer}/outputs")
+                except ValueError as error:
+                    self._diag("FLOW-010", str(error), f"{branch_pointer}/outputs")
+                    continue
+                for pair_index, (from_name, to_name) in enumerate(pairs):
+                    if isinstance(outputs, list):
+                        source_pointer = f"{branch_pointer}/outputs/{pair_index}/from"
+                        target_pointer = f"{branch_pointer}/outputs/{pair_index}/to"
+                    else:
+                        source_pointer = f"{branch_pointer}/outputs/{from_name}"
+                        target_pointer = f"{branch_pointer}/outputs/{from_name}"
+                    if from_name not in inner.allowed():
+                        self._diag(
+                            "FLOW-021",
+                            f"branch output source {from_name!r} is not bound in the branch",
+                            source_pointer,
+                        )
+                    if to_name in claimed:
+                        self._diag(
+                            "FLOW-023",
+                            f"parallel output {to_name!r} is also published by branch {claimed[to_name]}",
+                            target_pointer,
+                        )
+                    elif to_name in scope.bindings or to_name in scope.loop_vars or to_name in RESERVED_BINDS:
+                        self._diag(
+                            "FLOW-023",
+                            f"parallel output {to_name!r} shadows an existing binding",
+                            target_pointer,
+                        )
+                    else:
+                        claimed[to_name] = str(index)
+                        self._add_bind(to_name, scope, target_pointer)
+                        if from_name in inner.types:
+                            scope.types[to_name] = inner.types[from_name]
             if self.catalog is not None:
                 mutating = []
                 for index, branch in enumerate(branches):
-                    if isinstance(branch, list):
-                        actions = self._mutating_actions(branch)
+                    branch_steps = (
+                        branch.get("steps") if isinstance(branch, dict) else branch
+                    )
+                    if isinstance(branch_steps, list):
+                        actions = self._mutating_actions(branch_steps)
                         if actions:
                             mutating.append((index, sorted(actions)))
                 if len(mutating) > 1:
@@ -613,15 +698,25 @@ class Linter:
                     if isinstance(expected, dict):
                         self._check_value_type(value, expected, scope, f"{pointer}/inputs/{name}", f"Flow input {name!r}")
         outputs = step.get("outputs")
-        if isinstance(outputs, dict):
-            if target is not None:
-                self._check_names(outputs, target.outputs_properties, f"{pointer}/outputs", "output")
-            for name, local in outputs.items():
-                if isinstance(local, str):
-                    self._add_bind(local, scope, f"{pointer}/outputs/{name}")
-                    if target is not None and isinstance(target.outputs_schemas.get(name), dict):
+        if outputs is not None:
+            try:
+                pairs = ir.output_pairs(outputs, f"{pointer}/outputs")
+            except ValueError as error:
+                self._diag("FLOW-010", str(error), f"{pointer}/outputs")
+                pairs = []
+            for pair_index, (name, local) in enumerate(pairs):
+                if isinstance(outputs, list):
+                    name_pointer = f"{pointer}/outputs/{pair_index}/from"
+                    local_pointer = f"{pointer}/outputs/{pair_index}/to"
+                else:
+                    name_pointer = f"{pointer}/outputs/{name}"
+                    local_pointer = f"{pointer}/outputs/{name}"
+                if target is not None and target.outputs_properties and name not in target.outputs_properties:
+                    self._diag("FLOW-022", f"unknown Flow output {name!r}", name_pointer)
+                self._add_bind(local, scope, local_pointer)
+                if target is not None and isinstance(target.outputs_schemas.get(name), dict):
+                    if local in scope.bindings:
                         scope.types[local] = target.outputs_schemas[name]
-        self._lint_assert(step.get("assert"), scope, step, pointer)
 
     def _lint_retry(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
         retry = step.get("retry")
@@ -743,6 +838,12 @@ class Linter:
                 self._check_args_against_action(
                     args, action, f"{pointer}/wait/args", scope
                 )
+        self._lint_action_metadata(
+            action_name if isinstance(action_name, str) else "",
+            action,
+            args if isinstance(args, dict) else {},
+            f"{pointer}/wait/args",
+        )
         bind = wait.get("bind")
         if isinstance(bind, str):
             self._add_bind(bind, scope, f"{pointer}/wait/bind")
@@ -781,34 +882,267 @@ class Linter:
             "wait",
         )
 
-    def _lint_assert(self, assertion: Any, scope: Scope, step: dict[str, Any], pointer: str) -> None:
+    def _lint_evidence(
+        self,
+        value: Any,
+        scope: Scope,
+        pointer: str,
+        context_value: Any,
+    ) -> None:
+        specs = value if isinstance(value, list) else ([value] if isinstance(value, dict) else [])
+        base = f"{pointer}/evidence" if pointer else "/evidence"
+        for index, spec in enumerate(specs):
+            if not isinstance(spec, dict):
+                continue
+            spec_pointer = f"{base}/{index}" if isinstance(value, list) else base
+            name = spec.get("name")
+            if not isinstance(name, str) or not ir.STEP_ID_PATTERN.fullmatch(name):
+                self._diag(
+                    "FLOW-041",
+                    f"invalid evidence name {name!r}; expected {ir.STEP_ID_PATTERN.pattern}",
+                    f"{spec_pointer}/name",
+                )
+            state = spec.get("state")
+            if isinstance(state, dict):
+                self._check_value(state, scope, f"{spec_pointer}/state")
+            capture = spec.get("capture")
+            if isinstance(capture, dict):
+                action_name = capture.get("call")
+                action = None
+                if isinstance(action_name, str):
+                    if self.catalog is not None and not self.catalog.has(action_name):
+                        self._diag(
+                            "FLOW-020",
+                            f"unknown Action {action_name!r}",
+                            f"{spec_pointer}/capture/call",
+                        )
+                    elif self.catalog is not None:
+                        action = self.catalog.get(action_name)
+                self._lint_action_provider(
+                    action_name if isinstance(action_name, str) else "",
+                    action,
+                    context_value,
+                    f"{spec_pointer}/capture",
+                )
+                args = capture.get("args")
+                if isinstance(args, dict):
+                    self._check_value(args, scope, f"{spec_pointer}/capture/args")
+                    if action is not None:
+                        self._check_args_against_action(
+                            args, action, f"{spec_pointer}/capture/args", scope
+                        )
+                self._lint_action_metadata(
+                    action_name if isinstance(action_name, str) else "",
+                    action,
+                    args if isinstance(args, dict) else {},
+                    f"{spec_pointer}/capture/args",
+                )
+            bind = spec.get("bind")
+            if isinstance(bind, str):
+                was_new = bind not in scope.bindings
+                self._add_bind(bind, scope, f"{spec_pointer}/bind")
+                if was_new and bind in scope.bindings:
+                    result_schema: dict[str, Any] | None = None
+                    if (
+                        isinstance(capture, dict)
+                        and isinstance(capture.get("call"), str)
+                        and self.catalog is not None
+                    ):
+                        action = self.catalog.get(capture["call"])
+                        if isinstance(action, dict) and isinstance(action.get("result"), dict):
+                            result_schema = action["result"]
+                    scope.types[bind] = result_schema or {"type": "object"}
+
+    def _lint_let(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
+        name = step.get("let")
+        if not isinstance(name, str):
+            return
+        value = step.get("value")
+        self._check_value(value, scope, f"{pointer}/value")
+        inferred: dict[str, Any] | None = None
+        if isinstance(value, str):
+            body = expr.expression_body(value)
+            if body is not None:
+                inferred = flow_eval.infer_schema(body, scope.types)
+            elif "${" in value:
+                inferred = {"type": "string"}
+            else:
+                inferred = {"type": "string"}
+        elif isinstance(value, bool):
+            inferred = {"type": "boolean"}
+        elif isinstance(value, int):
+            inferred = {"type": "integer"}
+        elif isinstance(value, float):
+            inferred = {"type": "number"}
+        elif isinstance(value, list):
+            inferred = {"type": "array"}
+        elif isinstance(value, dict):
+            inferred = {"type": "object"}
+        was_new = name not in scope.bindings
+        self._add_bind(name, scope, f"{pointer}/let")
+        if was_new and name in scope.bindings and inferred is not None:
+            scope.types[name] = inferred
+
+    def _lint_await(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
+        spec = step.get("await")
+        if not isinstance(spec, dict):
+            return
+        filter_value = spec.get("filter")
+        if isinstance(filter_value, dict):
+            self._check_value(filter_value, scope, f"{pointer}/await/filter")
+        bind = spec.get("bind")
+        fallback = spec.get("fallback")
+        if isinstance(fallback, dict):
+            action_name = fallback.get("call")
+            action = None
+            if isinstance(action_name, str):
+                if self.catalog is not None and not self.catalog.has(action_name):
+                    self._diag(
+                        "FLOW-020",
+                        f"unknown Action {action_name!r}",
+                        f"{pointer}/await/fallback/call",
+                    )
+                elif self.catalog is not None:
+                    action = self.catalog.get(action_name)
+            self._lint_action_provider(
+                action_name if isinstance(action_name, str) else "",
+                action,
+                step.get("context"),
+                f"{pointer}/await/fallback",
+            )
+            args = fallback.get("args")
+            if isinstance(args, dict):
+                self._check_value(args, scope, f"{pointer}/await/fallback/args")
+                if action is not None:
+                    self._check_args_against_action(
+                        args, action, f"{pointer}/await/fallback/args", scope
+                    )
+            self._lint_action_metadata(
+                action_name if isinstance(action_name, str) else "",
+                action,
+                args if isinstance(args, dict) else {},
+                f"{pointer}/await/fallback/args",
+            )
+            if isinstance(bind, str):
+                self._add_bind(bind, scope, f"{pointer}/await/bind")
+                if action is not None and isinstance(action.get("result"), dict):
+                    scope.types[bind] = action["result"]
+            until = fallback.get("until")
+            if isinstance(until, str):
+                self._check_whole_expression(
+                    until, scope, f"{pointer}/await/fallback/until", "await.fallback.until"
+                )
+                self._check_expression_type(
+                    until,
+                    scope,
+                    f"{pointer}/await/fallback/until",
+                    "await.fallback.until",
+                    {"type": "boolean"},
+                )
+            poll_ms = fallback.get("poll_ms")
+            max_backoff_ms = fallback.get("max_backoff_ms")
+            if (
+                isinstance(poll_ms, int)
+                and not isinstance(poll_ms, bool)
+                and isinstance(max_backoff_ms, int)
+                and not isinstance(max_backoff_ms, bool)
+                and max_backoff_ms < poll_ms
+            ):
+                self._diag(
+                    "FLOW-010",
+                    "await.fallback.max_backoff_ms must be greater than or equal to poll_ms",
+                    f"{pointer}/await/fallback/max_backoff_ms",
+                )
+            self._lint_repeat_safety(
+                action_name if isinstance(action_name, str) else "",
+                action,
+                f"{pointer}/await/fallback",
+                "wait",
+            )
+            return
+        if isinstance(bind, str):
+            self._add_bind(bind, scope, f"{pointer}/await/bind")
+        if self.provider_capabilities is not None and self._flow_contexts is not None:
+            context_value = step.get("context")
+            provider_id = (
+                self._flow_contexts.get(context_value)
+                if isinstance(context_value, str)
+                else self._flow_contexts.get(self._default_context or "")
+            )
+            if provider_id is not None:
+                declared = self.provider_capabilities.get(provider_id)
+                if declared is not None:
+                    capabilities = set(declared)
+                    if "events" not in capabilities and "event" not in capabilities:
+                        self._diag(
+                            "FLOW-043",
+                            f"await without fallback requires provider event support; "
+                            f"provider {provider_id!r} does not declare 'events'",
+                            f"{pointer}/await",
+                        )
+
+    def _lint_assert(
+        self,
+        assertion: Any,
+        scope: Scope,
+        step: dict[str, Any],
+        pointer: str,
+        field: str = "assert",
+    ) -> None:
         if not isinstance(assertion, dict):
             return
-        value = assertion.get("value")
+        base = f"{pointer}/{field}"
+        checks = assertion.get("checks")
+        if isinstance(checks, list):
+            total = len(checks)
+            for index, check in enumerate(checks):
+                self._lint_check(check, scope, f"{base}/checks/{index}", field, index, total)
+            return
+        if "checks" in assertion:
+            return
+        self._lint_check(assertion, scope, base, field, None, 1)
+
+    def _lint_check(
+        self,
+        check: Any,
+        scope: Scope,
+        pointer: str,
+        field: str,
+        index: int | None,
+        total: int,
+    ) -> None:
+        if not isinstance(check, dict):
+            return
+        value = check.get("value")
         value_type: dict[str, Any] | None = None
+        value_pointer = f"{pointer}/value"
         if isinstance(value, str):
-            self._check_whole_expression(value, scope, f"{pointer}/assert/value", "assert.value")
+            self._check_whole_expression(value, scope, value_pointer, f"{field}.value")
             if expr.expression_body(value) is not None:
                 value_type = self._expression_schema(value, scope)
             else:
                 value_type = {"type": "string"}
-        for key, expected in assertion.items():
+        for key, expected in check.items():
             if key in ("value", "message", "soft"):
                 continue
-            self._check_value(expected, scope, f"{pointer}/assert/{key}")
+            self._check_value(expected, scope, f"{pointer}/{key}")
         if value_type is not None:
-            if "regex" in assertion:
-                self._check_assert_value_type("regex", value_type, {"type": "string"}, pointer)
-            elif "in_range" in assertion:
-                self._check_assert_value_type("in_range", value_type, {"type": "number"}, pointer)
-            elif any(name in assertion for name in ("lt", "le", "gt", "ge")):
-                predicate = next(name for name in ("lt", "le", "gt", "ge") if name in assertion)
+            if "regex" in check:
                 self._check_assert_value_type(
-                    predicate, value_type, {"type": ["number", "string"]}, pointer
+                    "regex", value_type, {"type": "string"}, value_pointer
                 )
-            elif "contains" in assertion:
+            elif "in_range" in check:
                 self._check_assert_value_type(
-                    "contains", value_type, {"type": ["string", "array", "object"]}, pointer
+                    "in_range", value_type, {"type": "number"}, value_pointer
+                )
+            elif any(name in check for name in ("lt", "le", "gt", "ge")):
+                predicate = next(name for name in ("lt", "le", "gt", "ge") if name in check)
+                self._check_assert_value_type(
+                    predicate, value_type, {"type": ["number", "string"]}, value_pointer
+                )
+            elif "contains" in check:
+                self._check_assert_value_type(
+                    "contains", value_type, {"type": ["string", "array", "object"]}, value_pointer
                 )
 
     def _check_assert_value_type(
@@ -816,14 +1150,14 @@ class Linter:
         predicate: str,
         actual: dict[str, Any],
         expected: dict[str, Any],
-        pointer: str,
+        value_pointer: str,
     ) -> None:
         if not _schemas_compatible(expected, actual):
             self._diag(
                 "FLOW-034",
                 f"assert.value for {predicate}: expected {_type_label(expected)}, "
                 f"expression yields {_type_label(actual)}",
-                f"{pointer}/assert/value",
+                value_pointer,
             )
 
     def _add_bind(self, name: str, scope: Scope, pointer: str) -> None:
@@ -859,8 +1193,13 @@ class Linter:
             self._diag("FLOW-027", str(error), pointer)
             return
         allowed = scope.allowed()
-        for root in sorted(roots - allowed):
+        unknown_roots = roots - allowed
+        for root in sorted(unknown_roots):
             self._diag("FLOW-021", f"unbound variable {root!r} in expression", pointer)
+        if unknown_roots:
+            return
+        for problem in flow_eval.member_access_problems(body, scope.types):
+            self._diag("FLOW-034", problem, pointer)
 
     def _expression_schema(self, text: str, scope: Scope) -> dict[str, Any] | None:
         body = expr.expression_body(text)
@@ -930,18 +1269,116 @@ class Linter:
                 effects = spec.get("effects", []) if spec is not None else []
                 if any(effect in ("mutate", "destructive") for effect in effects):
                     found.add(name)
+            await_spec = step.get("await")
+            if isinstance(await_spec, dict) and isinstance(await_spec.get("fallback"), dict):
+                fallback_name = await_spec["fallback"].get("call")
+                if isinstance(fallback_name, str) and self.catalog is not None:
+                    spec = self.catalog.get(fallback_name)
+                    effects = spec.get("effects", []) if spec is not None else []
+                    if any(effect in ("mutate", "destructive") for effect in effects):
+                        found.add(fallback_name)
             for key in ("then", "else", "steps"):
                 found.update(self._mutating_actions(step.get(key), visiting))
             parallel = step.get("parallel")
             if isinstance(parallel, dict) and isinstance(parallel.get("branches"), list):
                 for branch in parallel["branches"]:
-                    found.update(self._mutating_actions(branch, visiting))
+                    branch_steps = branch.get("steps") if isinstance(branch, dict) else branch
+                    found.update(self._mutating_actions(branch_steps, visiting))
             target = step.get("call_flow")
             if isinstance(target, str) and target not in visiting:
                 loaded = self.index.get(target)
                 if loaded is not None:
                     found.update(self._mutating_actions(loaded.document.get("steps", []), visiting | {target}))
         return found
+
+    def _lint_action_metadata(
+        self,
+        action_name: str,
+        action: dict[str, Any] | None,
+        args: Mapping[str, Any],
+        pointer: str,
+    ) -> None:
+        if action is None:
+            return
+        metadata = action.get("metadata")
+        if not isinstance(metadata, dict):
+            return
+        if metadata.get("forbidden") is True:
+            reason = metadata.get("reason")
+            suffix = f": {reason}" if isinstance(reason, str) and reason else ""
+            self._diag(
+                "FLOW-045",
+                f"Action {action_name!r} is forbidden in Flows{suffix}",
+                pointer,
+            )
+
+        def dynamic(value: Any) -> bool:
+            return isinstance(value, str) and "${" in value and "}" in value
+
+        required_dynamic = metadata.get("dynamic_args")
+        if isinstance(required_dynamic, list):
+            for name in required_dynamic:
+                if not isinstance(name, str):
+                    continue
+                if name not in args:
+                    self._diag(
+                        "FLOW-044",
+                        f"Action {action_name!r} arg {name!r} is required as a runtime "
+                        "${...} expression",
+                        f"{pointer}/{name}",
+                    )
+                elif not dynamic(args.get(name)):
+                    self._diag(
+                        "FLOW-044",
+                        f"Action {action_name!r} arg {name!r} must be a runtime "
+                        "${...} expression",
+                        f"{pointer}/{name}",
+                    )
+        optional_dynamic = metadata.get("optional_dynamic_args")
+        if isinstance(optional_dynamic, list):
+            for name in optional_dynamic:
+                if isinstance(name, str) and name in args and not dynamic(args.get(name)):
+                    self._diag(
+                        "FLOW-044",
+                        f"Action {action_name!r} arg {name!r} must be a runtime "
+                        "${...} expression when provided",
+                        f"{pointer}/{name}",
+                    )
+        pairs = metadata.get("paired_args")
+        if isinstance(pairs, list):
+            for pair in pairs:
+                if (
+                    not isinstance(pair, list)
+                    or len(pair) != 2
+                    or not all(isinstance(name, str) for name in pair)
+                ):
+                    continue
+                first, second = pair
+                if (first in args) != (second in args):
+                    present = first if first in args else second
+                    missing = second if first in args else first
+                    self._diag(
+                        "FLOW-044",
+                        f"Action {action_name!r} args {first!r}/{second!r} must be "
+                        f"provided together (missing {missing!r})",
+                        f"{pointer}/{present}",
+                    )
+        forbidden = metadata.get("forbidden_arg_substrings")
+        if isinstance(forbidden, dict):
+            for name, needles in forbidden.items():
+                if name not in args or not isinstance(needles, list):
+                    continue
+                value = args[name]
+                if not isinstance(value, str):
+                    continue
+                lowered = value.lower()
+                for needle in needles:
+                    if isinstance(needle, str) and needle and needle.lower() in lowered:
+                        self._diag(
+                            "FLOW-045",
+                            f"Action {action_name!r} arg {name!r} must not contain {needle!r}",
+                            f"{pointer}/{name}",
+                        )
 
     def _check_args_against_action(
         self, args: dict[str, Any], action: dict[str, Any], pointer: str, scope: Scope

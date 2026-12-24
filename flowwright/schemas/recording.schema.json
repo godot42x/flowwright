@@ -76,6 +76,20 @@
         "soft_failures": {
           "type": "array",
           "items": {"type": "string"}
+        },
+        "continued_failures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["pointer", "category", "error"],
+            "properties": {
+              "pointer": {"type": "string"},
+              "category": {"type": ["string", "null"]},
+              "error": {"type": "string"},
+              "step_id": {"type": "string"}
+            }
+          }
         }
       }
     }

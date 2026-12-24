@@ -103,18 +103,39 @@ named-context files under `contexts/<name>/`).
   plans are unified (`legacy_matrix: true` on old matrix entries); `/api/matrices` and
   `/api/suite-results` remain compatibility endpoints behind `/api/test-plans`.
 
+- **Modifiers are runner-level, not provider contracts.** `assert`, `retry`,
+  `timeout_s`, `continue_on_failure`, `finally`, `evidence` and `wait` semantics are
+  implemented by the runner over any Action/provider; do not require downstream
+  environments to implement them. Optional provider hooks (`await_event` with
+  `supports_events`, `capture_evidence` with `supports_evidence`) must always have a
+  Flow-level or runner-level fallback (for example `await.fallback` polling or
+  runner-recorded evidence state). New node kinds/fields use explicit `kind`/`id`
+  (`flowwright/ir.py`); legacy Flows without `kind` must stay readable and `fmt` writes
+  canonical form.
+- **Action metadata drives project constraints.** Declare forbidden Actions/argument
+  substrings or runtime-derived/paired arguments via `ActionSpec.metadata` so `lint`
+  enforces `FLOW-044`/`FLOW-045`; do not add project-specific text scans to Flows or
+  tests. Keep snapshot metadata in sync with registry metadata (`snapshot --check`).
+- **API version policy is explicit.** Additive public changes keep
+  `flowwright.API_VERSION`; breaking changes bump it. See
+  [docs/api-version-policy.md](docs/api-version-policy.md). Adapters declare
+  `api_version`/`min_api_version` ranges rather than skipping compatibility checks.
+
 ## Deeper docs
 
 - [Agent quickstart and task recipes](docs/agent-quickstart.md) — step-by-step flows for
   workspace, provider/Action, suite, failure evidence, multi-context and host conflicts.
 - [README](README.md) — complete CLI, schema, runtime, hosted-instance, suite, reports,
   console and API-contract reference.
+- [API version and configuration-surface policy](docs/api-version-policy.md) — when
+  `API_VERSION` changes and why the workspace keeps separate config documents.
 - [Extension packages](extensions/README.md) — optional browser/CUA adapters and extension
   manifest rules.
-- [Changelog](CHANGELOG.md) and [0.3.0 release notes](docs/release-notes-0.3.0.md) —
+- [Changelog](CHANGELOG.md) and [0.4.0 release notes](docs/release-notes-0.4.0.md) —
   release history, version notes and known limits.
 - [GhostTown handoff checklist](docs/ghosttown-handoff.md) — integration steps for the
   first downstream project.
 - Source entry points: `flowwright/sdk.py` (adapter starter/conformance),
-  `flowwright/hosting.py` (host ownership), `flowwright/suite.py` (test plans),
-  `flowwright/matrix.py` (legacy compatibility), `flowwright/workspace.py` (manifests).
+  `flowwright/ir.py` (Step IR helpers), `flowwright/hosting.py` (host ownership),
+  `flowwright/suite.py` (test plans), `flowwright/matrix.py` (legacy compatibility),
+  `flowwright/workspace.py` (manifests).

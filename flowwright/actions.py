@@ -44,6 +44,7 @@ class ActionContext:
     deadline: float | None = None
     cancel: threading.Event = dataclasses.field(default_factory=threading.Event)
     redactor: Redactor | None = None
+    step_id: str | None = None
 
     @property
     def cancelled(self) -> bool:
@@ -122,6 +123,8 @@ class ActionContext:
             "size": resolved.stat().st_size,
             "sha256": digest.hexdigest(),
         }
+        if self.step_id is not None:
+            entry["step_id"] = self.step_id
         self.trace.add(
             "artifact",
             self.flow_id,
@@ -141,6 +144,7 @@ class ActionSpec:
     danger: str = "none"
     providers: tuple[str, ...] = ()
     idempotent: bool | None = None
+    metadata: dict[str, Any] | None = None
 
 
 class ActionRegistry:
@@ -159,11 +163,14 @@ class ActionRegistry:
         danger: str = "none",
         providers: tuple[str, ...] = (),
         idempotent: bool | None = None,
+        metadata: Mapping[str, Any] | None = None,
     ) -> None:
         if name in self._actions:
             raise ExecutionError(f"duplicate Action {name!r}")
         if idempotent is not None and not isinstance(idempotent, bool):
             raise ConfigurationError(f"Action {name!r} idempotent must be a boolean")
+        if metadata is not None and not isinstance(metadata, Mapping):
+            raise ConfigurationError(f"Action {name!r} metadata must be an object")
         for label, value in (("args", args_schema), ("result", result_schema)):
             if value is None:
                 continue
@@ -179,6 +186,7 @@ class ActionRegistry:
             danger,
             providers,
             idempotent,
+            dict(metadata) if metadata is not None else None,
         )
 
     def merge(self, other: "ActionRegistry") -> None:
@@ -205,6 +213,8 @@ class ActionRegistry:
                 row["providers"] = list(spec.providers)
             if spec.idempotent is not None:
                 row["idempotent"] = spec.idempotent
+            if spec.metadata is not None:
+                row["metadata"] = dict(spec.metadata)
             actions.append(row)
         return {
             "schema": "flowwright.actions/v1",

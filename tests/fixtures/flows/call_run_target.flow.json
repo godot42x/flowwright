@@ -3,6 +3,7 @@
   "id": "call.run_target",
   "steps": [
     {
+      "kind": "call_flow",
       "call_flow": "with_run"
     }
   ]

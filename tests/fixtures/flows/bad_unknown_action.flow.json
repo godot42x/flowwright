@@ -3,6 +3,7 @@
   "id": "bad.unknown_action",
   "steps": [
     {
+      "kind": "call",
       "call": "demo.nope"
     }
   ]

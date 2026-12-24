@@ -3,6 +3,7 @@
   "id": "cycle.a",
   "steps": [
     {
+      "kind": "call_flow",
       "call_flow": "cycle.b"
     }
   ]

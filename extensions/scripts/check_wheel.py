@@ -12,7 +12,7 @@ import venv
 import zipfile
 from pathlib import Path
 
-EXPECTED_VERSION = "0.3.0"
+EXPECTED_VERSION = "0.4.0"
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
 

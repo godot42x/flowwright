@@ -9,13 +9,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
 
-from . import source
+from . import ir, source
 from .errors import ConfigurationError, InputError
 from .lint import FlowIndex
 from .suite import load_suite, matches_flow_filters, modifier_for, resolve_suite
 from .workspace import Workspace
 
-NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow", "wait")
+NODE_KEYS = ir.NODE_KINDS
 
 
 def iter_steps(steps: Any, pointer: str = "/steps") -> Iterator[tuple[str, Mapping[str, Any]]]:
@@ -32,12 +32,20 @@ def iter_steps(steps: Any, pointer: str = "/steps") -> Iterator[tuple[str, Mappi
             yield from iter_steps(step["else"], f"{step_pointer}/else")
         if isinstance(step.get("steps"), list):
             yield from iter_steps(step["steps"], f"{step_pointer}/steps")
+        if isinstance(step.get("finally"), list):
+            yield from iter_steps(step["finally"], f"{step_pointer}/finally")
         parallel = step.get("parallel")
         if isinstance(parallel, Mapping):
             branches = parallel.get("branches")
             if isinstance(branches, list):
                 for branch_index, branch in enumerate(branches):
-                    yield from iter_steps(branch, f"{step_pointer}/parallel/branches/{branch_index}")
+                    if isinstance(branch, Mapping):
+                        yield from iter_steps(
+                            branch.get("steps"),
+                            f"{step_pointer}/parallel/branches/{branch_index}/steps",
+                        )
+                    else:
+                        yield from iter_steps(branch, f"{step_pointer}/parallel/branches/{branch_index}")
 
 
 def _flow_step_nodes(document: Mapping[str, Any]):
@@ -53,6 +61,11 @@ def flow_actions(document: Mapping[str, Any]) -> set[str]:
         wait = step.get("wait")
         if isinstance(wait, Mapping) and isinstance(wait.get("call"), str):
             actions.add(wait["call"])
+        await_spec = step.get("await")
+        if isinstance(await_spec, Mapping):
+            fallback = await_spec.get("fallback")
+            if isinstance(fallback, Mapping) and isinstance(fallback.get("call"), str):
+                actions.add(fallback["call"])
     return actions
 
 
@@ -269,6 +282,9 @@ def _node(
 ) -> None:
     row: dict[str, Any] = {"id": node_id, "kind": kind}
     if step is not None:
+        step_id = ir.step_id(step)
+        if step_id is not None:
+            row["step_id"] = step_id
         if isinstance(step.get("description"), str):
             row["description"] = step["description"]
         assertion = step.get("assert")
@@ -280,6 +296,9 @@ def _node(
         bind = step.get("bind")
         if isinstance(bind, str):
             row["bind"] = bind
+        let_name = step.get("let")
+        if isinstance(let_name, str):
+            row["bind"] = let_name
         action = step.get("call")
         wait = step.get("wait")
         if isinstance(wait, Mapping):
@@ -297,6 +316,12 @@ def _node(
                 if spec is not None:
                     row["effects"] = spec.get("effects", [])
                     row["danger"] = spec.get("danger", "none")
+        await_spec = step.get("await")
+        if isinstance(await_spec, Mapping):
+            if isinstance(await_spec.get("event"), str):
+                row["event"] = await_spec["event"]
+            if isinstance(await_spec.get("bind"), str):
+                row["bind"] = await_spec["bind"]
         target = step.get("call_flow")
         if isinstance(target, str):
             row["flow"] = target
@@ -324,8 +349,7 @@ def build_graph(
             if not isinstance(step, Mapping):
                 continue
             node_id = f"{pointer}/{index}"
-            kinds = [key for key in NODE_KEYS if key in step]
-            kind = kinds[0] if len(kinds) == 1 else "invalid"
+            kind = ir.step_kind(step) or "invalid"
             _node(nodes, node_id, kind, step, workspace)
             edges.append({"from": previous, "to": node_id, "kind": previous_kind})
             if isinstance(step.get("then"), list):
@@ -334,15 +358,25 @@ def build_graph(
                 walk(step["else"], f"{node_id}/else", node_id, "branch")
             if isinstance(step.get("steps"), list):
                 walk(step["steps"], f"{node_id}/steps", node_id, "branch")
+            if isinstance(step.get("finally"), list):
+                walk(step["finally"], f"{node_id}/finally", node_id, "finally")
             parallel = step.get("parallel")
             if isinstance(parallel, Mapping) and isinstance(parallel.get("branches"), list):
                 for branch_index, branch in enumerate(parallel["branches"]):
-                    walk(
-                        branch,
-                        f"{node_id}/parallel/branches/{branch_index}",
-                        node_id,
-                        "branch",
-                    )
+                    if isinstance(branch, Mapping):
+                        walk(
+                            branch.get("steps"),
+                            f"{node_id}/parallel/branches/{branch_index}/steps",
+                            node_id,
+                            "branch",
+                        )
+                    else:
+                        walk(
+                            branch,
+                            f"{node_id}/parallel/branches/{branch_index}",
+                            node_id,
+                            "branch",
+                        )
             target = step.get("call_flow")
             if isinstance(target, str):
                 called_flows.add(target)

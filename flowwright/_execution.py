@@ -15,6 +15,9 @@ from .runner import FlowRunner
 from .suite import (
     Suite,
     SuiteCase,
+    _expand_patterns,
+    _require_runnable,
+    _strings,
     effective_flow,
     flow_tags,
     matches_flow_filters,
@@ -143,6 +146,11 @@ def _suite_base(
         base["id"] = case.id
         base["index"] = case.index
         base["axis_values"] = copy.deepcopy(case.axis_values)
+        if case.group is not None:
+            base["group"] = case.group
+        overrides = {**case.variables, **case.inputs}
+        if overrides:
+            base["case_inputs"] = copy.deepcopy(overrides)
     return base
 
 
@@ -259,11 +267,15 @@ def case_inputs(
     case: SuiteCase,
     cli_inputs: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    if not suite.axes:
-        return merge_inputs(suite, cli_inputs)
-    combined = copy.deepcopy(case.axis_values)
+    combined: dict[str, Any] = {}
+    if case is not None:
+        combined.update(copy.deepcopy(case.variables))
+        combined.update(copy.deepcopy(case.axis_values))
+        combined.update(copy.deepcopy(case.inputs))
     if cli_inputs:
         combined.update(copy.deepcopy(dict(cli_inputs)))
+    if not combined:
+        return merge_inputs(suite, cli_inputs)
     return merge_inputs(suite, combined)
 
 
@@ -402,7 +414,7 @@ def execute_suite_plan(
     if repeat < 1:
         raise UsageError("--repeat must be positive")
     shared_inputs = merge_inputs(suite, cli_inputs)
-    expose_cases = bool(suite.axes)
+    expose_cases = bool(suite.axes or suite.cases or suite.groups)
     entries: list[dict[str, Any]] = []
     setup_entries: list[dict[str, Any]] = []
     teardown_entries: list[dict[str, Any]] = []
@@ -413,6 +425,82 @@ def execute_suite_plan(
     ) -> None:
         if on_case is not None:
             on_case(event, case, row)
+
+    def run_case(case: SuiteCase) -> None:
+        notify("start", case, None)
+        flow_id = case.flow_id
+        entry_case = case if expose_cases else None
+        case_id = case.id if case.id != flow_id else None
+        modifier = modifier_for(suite, flow_id, case_id)
+        if modifier == "skip":
+            entry = skipped_suite_entry(
+                flow_id,
+                "flow",
+                flows[flow_id],
+                reason="suite skip",
+                modifier="skip",
+                case=entry_case,
+            )
+        else:
+            inputs = case_inputs(suite, case, cli_inputs)
+            attempts: list[dict[str, Any]] = []
+            final_entry: dict[str, Any] | None = None
+            final_kind = "error"
+            raw_passed = False
+            for attempt in range(1, repeat + 1):
+                kind, attempt_entry = _execute_flow_once(
+                    workspace,
+                    flows,
+                    suite,
+                    flow_id,
+                    "flow",
+                    inputs,
+                    approvals,
+                    suite_dir,
+                    case=entry_case,
+                )
+                if collect_attempts or repeat > 1:
+                    attempts.append(_attempt_summary(attempt, attempt_entry))
+                final_entry = attempt_entry
+                final_kind = kind
+                raw_passed = (
+                    kind == "result"
+                    and attempt_entry.get("flow_status") == "passed"
+                )
+                if raw_passed:
+                    break
+            assert final_entry is not None
+            if modifier is not None and final_kind == "result":
+                apply_suite_modifier(final_entry, modifier)
+            if collect_attempts or repeat > 1:
+                final_entry["attempts"] = attempts
+                final_entry["flaky"] = bool(
+                    raw_passed and len(attempts) > 1
+                )
+            entry = final_entry
+        case_entries.append(entry)
+        entries.append(entry)
+        notify("end", case, entry)
+
+    def skip_cases(skipped: Sequence[SuiteCase], reason: str) -> None:
+        for case in skipped:
+            notify("start", case, None)
+            entry = skipped_suite_entry(
+                case.flow_id,
+                "flow",
+                flows[case.flow_id],
+                reason=reason,
+                case=case if expose_cases else None,
+            )
+            case_entries.append(entry)
+            entries.append(entry)
+            notify("end", case, entry)
+
+    group_list = list(suite.groups)
+    declared_group_ids = {str(group.get("id")) for group in group_list}
+    for case in cases:
+        if case.group is not None and case.group not in declared_group_ids:
+            raise UsageError(f"suite case {case.id!r} references unknown group {case.group!r}")
 
     with suite_environment(suite.environment):
         setup_failed = False
@@ -433,74 +521,74 @@ def execute_suite_plan(
                 setup_failed = True
                 break
         if setup_failed:
-            for case in cases:
-                notify("start", case, None)
-                entry = skipped_suite_entry(
-                    case.flow_id,
-                    "flow",
-                    flows[case.flow_id],
-                    reason="setup failed",
-                    case=case if expose_cases else None,
-                )
-                case_entries.append(entry)
-                entries.append(entry)
-                notify("end", case, entry)
+            skip_cases(cases, "setup failed")
         else:
-            for case in cases:
-                notify("start", case, None)
-                flow_id = case.flow_id
-                entry_case = case if expose_cases else None
-                case_id = case.id if case.id != flow_id else None
-                modifier = modifier_for(suite, flow_id, case_id)
-                if modifier == "skip":
-                    entry = skipped_suite_entry(
-                        flow_id,
-                        "flow",
-                        flows[flow_id],
-                        reason="suite skip",
-                        modifier="skip",
-                        case=entry_case,
+            for group in group_list:
+                group_id = str(group.get("id"))
+                group_cases = [case for case in cases if case.group == group_id]
+                if not group_cases:
+                    continue
+                group_setup = _expand_patterns(
+                    _strings(group.get("setup")), flows, f"group {group_id} setup"
+                )
+                group_teardown = _expand_patterns(
+                    _strings(group.get("teardown")), flows, f"group {group_id} teardown"
+                )
+                for lifecycle_id in (*group_setup, *group_teardown):
+                    _require_runnable(
+                        suite, lifecycle_id, flows[lifecycle_id], f"group {group_id} lifecycle"
                     )
-                else:
-                    inputs = case_inputs(suite, case, cli_inputs)
-                    attempts: list[dict[str, Any]] = []
-                    final_entry: dict[str, Any] | None = None
-                    final_kind = "error"
-                    raw_passed = False
-                    for attempt in range(1, repeat + 1):
-                        kind, attempt_entry = _execute_flow_once(
+                group_variables = (
+                    group.get("variables") if isinstance(group.get("variables"), Mapping) else {}
+                )
+                group_inputs = merge_inputs(
+                    suite,
+                    {**dict(group_variables), **dict(cli_inputs or {})},
+                )
+                group_environment = (
+                    group.get("environment")
+                    if isinstance(group.get("environment"), Mapping)
+                    else {}
+                )
+                with suite_environment(group_environment):
+                    group_setup_failed = False
+                    for flow_id in group_setup:
+                        entry = run_suite_flow(
                             workspace,
                             flows,
                             suite,
                             flow_id,
-                            "flow",
-                            inputs,
+                            "group-setup",
+                            group_inputs,
                             approvals,
                             suite_dir,
-                            case=entry_case,
                         )
-                        if collect_attempts or repeat > 1:
-                            attempts.append(_attempt_summary(attempt, attempt_entry))
-                        final_entry = attempt_entry
-                        final_kind = kind
-                        raw_passed = (
-                            kind == "result"
-                            and attempt_entry.get("flow_status") == "passed"
-                        )
-                        if raw_passed:
+                        entry["group"] = group_id
+                        entries.append(entry)
+                        if entry["status"] != "passed":
+                            group_setup_failed = True
                             break
-                    assert final_entry is not None
-                    if modifier is not None and final_kind == "result":
-                        apply_suite_modifier(final_entry, modifier)
-                    if collect_attempts or repeat > 1:
-                        final_entry["attempts"] = attempts
-                        final_entry["flaky"] = bool(
-                            raw_passed and len(attempts) > 1
+                    if group_setup_failed:
+                        skip_cases(group_cases, "group setup failed")
+                    else:
+                        for case in group_cases:
+                            run_case(case)
+                    for flow_id in group_teardown:
+                        entry = run_suite_flow(
+                            workspace,
+                            flows,
+                            suite,
+                            flow_id,
+                            "group-teardown",
+                            group_inputs,
+                            approvals,
+                            suite_dir,
                         )
-                    entry = final_entry
-                case_entries.append(entry)
-                entries.append(entry)
-                notify("end", case, entry)
+                        entry["group"] = group_id
+                        entries.append(entry)
+            for case in cases:
+                if case.group is None:
+                    run_case(case)
         for flow_id in teardown:
             entry = run_suite_flow(
                 workspace,

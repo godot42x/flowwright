@@ -27,8 +27,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from . import fmt, ir, schema, source
 from .catalog import build_graph, build_inventory, flow_documents, load_flow
 from .errors import FlowwrightError, InputError
+from .lint import lint_files
 from .matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA, load_matrix
 from .otel import build_document, validate as validate_otel
 from .process_control import new_process_group_kwargs, terminate_process_tree
@@ -691,6 +693,14 @@ class ConsoleState:
             return Response(200, "text/javascript; charset=utf-8", (ASSETS / "app.js").read_bytes())
         if path == "/favicon.ico":
             return Response(204, "image/x-icon", b"")
+        if path in ("/editor", "/editor.html"):
+            return Response(200, "text/html; charset=utf-8", (ASSETS / "editor.html").read_bytes())
+        if path == "/editor.js":
+            return Response(200, "text/javascript; charset=utf-8", (ASSETS / "editor.js").read_bytes())
+        if path == "/editor.css":
+            return Response(200, "text/css; charset=utf-8", (ASSETS / "editor.css").read_bytes())
+        if path == "/api/editor/schema":
+            return self._respond_json(self.editor_schema())
         if path == "/api/overview":
             return self._respond_json(self.overview())
         if path == "/api/flows":
@@ -701,6 +711,11 @@ class ConsoleState:
                                        "suites": self.inventory["suites"]})
         if path == "/api/collections":
             return self._respond_json(self.collections())
+        if path.startswith("/api/flows/") and path.endswith("/document"):
+            flow_id = unquote(path[len("/api/flows/"):-len("/document")])
+            if not flow_id or "/" in flow_id:
+                raise ConsoleError(404, f"unknown Flow: {flow_id}")
+            return self._respond_json(self.flow_document(flow_id))
         if path.startswith("/api/flows/"):
             return self._respond_json(self.flow_detail(unquote(path[len("/api/flows/"):])))
         if path == "/api/actions":
@@ -834,7 +849,19 @@ class ConsoleState:
     def respond_post(self, path: str, body: bytes, content_type: str) -> Response:
         media_type = content_type.split(";", 1)[0].strip().lower()
         if media_type != "application/json":
-            raise ConsoleError(415, "execution requests require Content-Type: application/json")
+            raise ConsoleError(415, "console writes require Content-Type: application/json")
+        if path.startswith("/api/flows/") and path.endswith("/document"):
+            flow_id = unquote(path[len("/api/flows/"):-len("/document")])
+            if not flow_id or "/" in flow_id:
+                raise ConsoleError(404, f"unknown Flow: {flow_id}")
+            try:
+                document = json.loads(body.decode("utf-8")) if body else None
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ConsoleError(400, f"invalid JSON body: {error}") from error
+            if not isinstance(document, dict):
+                raise ConsoleError(400, "save body must be a JSON object")
+            status, payload = self.save_flow_document(flow_id, document)
+            return self._respond_json(payload, status)
         if path == "/api/executions":
             try:
                 document = json.loads(body.decode("utf-8")) if body else None
@@ -1050,6 +1077,101 @@ class ConsoleState:
             "inventory": row,
             "flow": document,
             "graph": build_graph(document, self.workspace),
+        }
+
+    def editor_schema(self) -> dict[str, Any]:
+        flow_schema = schema.load_schema("flow")
+        return {
+            "schema": "flowwright.console.editor/v1",
+            "kinds": list(ir.NODE_KINDS),
+            "step": flow_schema.get("$defs", {}).get("step", {}),
+            "assertion": flow_schema.get("$defs", {}).get("assertion", {}),
+            "actions": self.workspace.catalog.snapshot().get("actions", []),
+        }
+
+    def _flow_file_path(self, flow_id: str) -> tuple[Path, dict[str, Any]]:
+        row = self._flows.get(flow_id)
+        if row is None:
+            raise ConsoleError(404, f"unknown Flow: {flow_id}")
+        if self.workspace.path is None:
+            raise ConsoleError(400, "workspace was not loaded from a file")
+        relative = row.get("path")
+        if not isinstance(relative, str) or not relative:
+            raise ConsoleError(400, f"Flow {flow_id!r} has no workspace-relative path")
+        root = self.workspace.root.resolve()
+        path = (root / relative).resolve()
+        try:
+            path.relative_to(root)
+        except ValueError as error:
+            raise ConsoleError(400, "Flow path escapes the workspace root") from error
+        if not path.is_file():
+            raise ConsoleError(404, f"Flow file not found: {relative}")
+        return path, row
+
+    def flow_document(self, flow_id: str) -> dict[str, Any]:
+        path, row = self._flow_file_path(flow_id)
+        try:
+            document = source.parse_flow_file(path)
+        except (OSError, source.FlowSourceError) as error:
+            raise ConsoleError(400, f"cannot read Flow {flow_id!r}: {error}") from error
+        if not isinstance(document, dict):
+            raise ConsoleError(400, f"Flow {flow_id!r} document must be an object")
+        source_format = source.flow_format(path)
+        return {
+            "schema": "flowwright.console.flow-document/v1",
+            "id": flow_id,
+            "path": row.get("path"),
+            "format": source_format,
+            "editable": source_format == "json" and path.name.endswith(".flow.json"),
+            "document": document,
+            "graph": build_graph(document, self.workspace),
+        }
+
+    def save_flow_document(
+        self, flow_id: str, body: Mapping[str, Any]
+    ) -> tuple[int, dict[str, Any]]:
+        path, row = self._flow_file_path(flow_id)
+        if not path.name.endswith(".flow.json"):
+            raise ConsoleError(400, "the editor saves only *.flow.json Flow sources")
+        document = body.get("document")
+        if not isinstance(document, dict):
+            raise ConsoleError(400, "save body needs a 'document' object")
+        if document.get("id") != flow_id:
+            raise ConsoleError(400, f"Flow id must remain {flow_id!r}")
+        try:
+            formatted = fmt.serialize_document(document, "json")
+        except (TypeError, ValueError) as error:
+            raise ConsoleError(400, f"Flow document cannot be canonicalized: {error}") from error
+        findings = lint_files(
+            [path],
+            roots=self.workspace.roots,
+            catalog=self.workspace.catalog,
+            texts={path: formatted},
+            check_format=True,
+            provider_capabilities=self.workspace.provider_capabilities,
+        )
+        diagnostics = [finding.as_dict() for finding in findings]
+        if findings:
+            return 422, {
+                "schema": "flowwright.console.flow-save/v1",
+                "ok": False,
+                "id": flow_id,
+                "path": row.get("path"),
+                "diagnostics": diagnostics,
+            }
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(formatted, encoding="utf-8")
+        os.replace(temporary, path)
+        self.inventory = build_inventory(self.workspace)
+        self._flows = {row["id"]: row for row in self.inventory["flows"]}
+        self._collection_cache = None
+        return 200, {
+            "schema": "flowwright.console.flow-save/v1",
+            "ok": True,
+            "id": flow_id,
+            "path": row.get("path"),
+            "diagnostics": [],
+            "document": json.loads(formatted),
         }
 
     def runs(self) -> dict[str, Any]:
@@ -1628,7 +1750,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
         def process() -> Response:
             if not self._loopback_client():
-                raise ConsoleError(403, "execution control is loopback-only")
+                raise ConsoleError(403, "console writes are loopback-only")
             raw_length = self.headers.get("Content-Length")
             try:
                 length = int(raw_length) if raw_length is not None else 0

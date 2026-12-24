@@ -22,10 +22,12 @@
   },
   "steps": [
     {
+      "kind": "call",
       "call": "demo.scene.get_active",
       "bind": "scene"
     },
     {
+      "kind": "call",
       "call": "demo.wait.frames",
       "args": {
         "frames": 1

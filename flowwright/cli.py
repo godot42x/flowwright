@@ -381,6 +381,14 @@ def execute_suite(
         "exit_code": exit_code,
         "artifacts": str(suite_dir),
     }
+    if suite.axis_mode != "cartesian":
+        summary["axis_mode"] = suite.axis_mode
+    if suite.sample is not None:
+        summary["sample"] = copy.deepcopy(suite.sample)
+    if suite.cases:
+        summary["cases"] = copy.deepcopy(list(suite.cases))
+    if suite.groups:
+        summary["groups"] = copy.deepcopy(list(suite.groups))
     summary = workspace.redactor.redact(summary)
     (suite_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

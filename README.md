@@ -10,7 +10,8 @@ project paths.
 Agent start here: [AGENTS.md](AGENTS.md) gives the shortest path and invariants;
 [docs/agent-quickstart.md](docs/agent-quickstart.md) gives task recipes for workspace,
 provider/Action, Flow, suite, failure evidence, multi-context and host-conflict work.
-Current release: 0.3.0 with API 5 ([release notes](docs/release-notes-0.3.0.md);
+Current release: 0.4.0 with API 5 ([release notes](docs/release-notes-0.4.0.md);
+[API version policy](docs/api-version-policy.md);
 [GhostTown handoff checklist](docs/ghosttown-handoff.md); [CHANGELOG.md](CHANGELOG.md)).
 
 The `flowwright` console script (also available as `python -m flowwright`) exposes
@@ -446,6 +447,52 @@ Source syntax errors report line and column as `FLOW-001`. A runnable example is
 formatting YAML rewrites the document and does not preserve comments. `FLOW-002` checks
 canonical form for both formats. Workspace, matrix, Action manifest snapshots, recordings
 and evidence remain JSON.
+
+## Step IR and orchestration primitives
+
+A step is a tagged node: `kind` names its payload key (`call`, `select`, `if`,
+`foreach`, `parallel`, `call_flow`, `wait`, `let`, `expect`, `await`), an optional
+`id` anchors the node in traces, failure context, evidence and graph rows, and
+modifiers (`assert`, `retry`, `timeout_s`, `continue_on_failure`, `finally`,
+`evidence`) are runner-level semantics that work for any provider without requiring
+provider support. Legacy Steps without `kind` remain readable; `fmt` writes the
+canonical form with explicit `kind`.
+
+- `assert` accepts the legacy single-check object or `checks: [...]`; each check may
+  set its own `message`/`soft`, and failures name the failing check index.
+- `expect` nodes run assertion checks without calling an Action; `let` nodes bind an
+  evaluated expression or literal (`{"kind": "let", "let": "x", "value": "${a + 1}"}`).
+- `parallel` branches may be objects `{"id", "steps", "outputs": [{"from", "to"}]}`
+  whose outputs are joined into the parent environment after all branches succeed;
+  list branches remain valid.
+- `call_flow` accepts canonical `outputs: [{"from": "childOutput", "to": "parentVar"}]`
+  in addition to the legacy object map, and reusable Flows may declare local `finally`
+  cleanup that runs on return or failure. Lint checks member access against declared
+  output schemas (`FLOW-034`).
+- Node-level `finally` runs after the node (and retries) whether it passed or failed;
+  `continue_on_failure: true` records a `continued_failures` entry and continues
+  (timeouts are never continued). Final verdicts report the highest category seen.
+- `await` waits for a provider event (`{"kind": "await", "await": {"event", "filter",
+  "timeout_s", "bind", "fallback"}}`). Providers opt in with `supports_events = True`
+  and `await_event(session, EventRequest)`; without events a polling `fallback`
+  (`call`, `args`, `until`, optional poll/backoff settings) reuses `wait` semantics.
+  Lint reports `FLOW-043` for an event-only `await` against a provider that does not
+  declare `events`.
+- `evidence` annotations on steps or Flows (`name`, `label`, `role`, `when`
+  (`success`/`failure`/`always`), `state`, `capture`, `bind`, `provider`) write a
+  `<name>.flowwright-state.json` document into artifacts and register it in
+  `artifact_index` as `<name>.flowwright-state` with the step id; `capture` may call an
+  Action and `bind` saves the capture result (or the state document when no capture is
+  configured) into the Flow environment; `provider: true` uses an optional
+  `capture_evidence(session, EvidenceRequest)` hook (`supports_evidence = True`).
+  Runner-level state recording never requires provider support.
+- `ActionSpec.metadata` (snapshot `metadata`) drives generic lint rules: `dynamic_args`
+  (required `${...}` expressions), `optional_dynamic_args`, `paired_args` (`FLOW-044`),
+  and `forbidden` / `forbidden_arg_substrings` (`FLOW-045`).
+- Suites can declare explicit `cases` (`flow`, `id`, `variables`, `inputs`),
+  `axis_mode: "zip"` for synchronized axes, `sample: {"size", "seed"}` for deterministic
+  subset expansion, and `groups` with per-group `flows` patterns, `setup`/`teardown`,
+  `variables` and `environment`.
 
 ## Step descriptions
 
@@ -998,7 +1045,7 @@ flowwright/
                   coverage / graph / run / replay / matrix / suite / report /
                   adapter-template / otel-check / console
   console.py      HTTP server, JSON views and serial execution queue
-  console_assets/ index.html, app.css, app.js (no external assets)
+  console_assets/ index.html, app.css, app.js, editor.html, editor.js, editor.css (no external assets)
   recording.py    Action-stream recorder, no-engine replayer, outcome checks
   faults.py       deterministic per-Action fault registry
   matrix.py       legacy matrix compatibility input, sharding, summary merge, flake budget
@@ -1026,6 +1073,7 @@ flowwright/
   reports.py      JUnit XML, Markdown, HTML and GitHub annotation renderers
   descriptor.py   provider descriptor loader and target/options schema validation
   sdk.py          adapter contract checks, conformance mixin and template scaffold
+  ir.py           canonical Step IR: node kinds, stable ids and output mappings
   image.py        stdlib PNG reader, luminance stats and screenshot diff
   web_driver.py   stdlib Chrome DevTools driver, profiles, metrics and cleanup
   contrib/        process provider + file/process/http/time/log/image generic Actions
@@ -1082,9 +1130,9 @@ source-tree imports), creates a fresh external project from `adapter-template`, 
 lint → snapshot check → run → suite → report; `scripts/check_release.py --dist dist` runs
 both wheel checks plus that gate, and CI invokes it after building wheels. `python -m
 flowwright` is equivalent. The supported interpreter range is Python 3.12–3.13; the only
-runtime dependency is PyYAML. Release history and the 0.3.0 verification summary live in
+runtime dependency is PyYAML. Release history and the 0.4.0 verification summary live in
 [CHANGELOG.md](CHANGELOG.md) and
-[docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md).
+[docs/release-notes-0.4.0.md](docs/release-notes-0.4.0.md).
 
 ```bash
 uv build --wheel --out-dir dist

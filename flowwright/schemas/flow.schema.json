@@ -23,6 +23,12 @@
     "run": {"$ref": "#/$defs/run"},
     "inputs": {"$ref": "#/$defs/jsonSchemaObject"},
     "outputs": {"$ref": "#/$defs/jsonSchemaObject"},
+    "evidence": {
+      "oneOf": [
+        {"$ref": "#/$defs/evidenceSpec"},
+        {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidenceSpec"}}
+      ]
+    },
     "steps": {
       "type": "array",
       "items": {"$ref": "#/$defs/step"}
@@ -112,11 +118,24 @@
         {"required": ["foreach"]},
         {"required": ["parallel"]},
         {"required": ["call_flow"]},
-        {"required": ["wait"]}
+        {"required": ["wait"]},
+        {"required": ["let"]},
+        {"required": ["expect"]},
+        {"required": ["await"]}
       ],
       "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+        },
         "description": {"type": "string"},
+        "kind": {
+          "enum": ["call", "select", "if", "foreach", "parallel", "call_flow", "wait", "let", "expect", "await"]
+        },
         "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+        "continue_on_failure": {"type": "boolean"},
+        "finally": {"type": "array", "items": {"$ref": "#/$defs/step"}},
         "call": {"type": "string", "minLength": 1},
         "context": {
           "type": "string",
@@ -138,8 +157,23 @@
         "parallel": {"$ref": "#/$defs/parallel"},
         "call_flow": {"type": "string", "minLength": 1},
         "wait": {"$ref": "#/$defs/wait"},
+        "let": {"$ref": "#/$defs/bindName"},
+        "value": {},
+        "expect": {"$ref": "#/$defs/assertion"},
+        "await": {"$ref": "#/$defs/await"},
+        "evidence": {
+          "oneOf": [
+            {"$ref": "#/$defs/evidenceSpec"},
+            {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidenceSpec"}}
+          ]
+        },
         "inputs": {"type": "object"},
-        "outputs": {"type": "object"}
+        "outputs": {
+          "oneOf": [
+            {"type": "object"},
+            {"type": "array", "items": {"$ref": "#/$defs/outputMapping"}}
+          ]
+        }
       },
       "allOf": [
         {
@@ -171,12 +205,103 @@
         "branches": {
           "type": "array",
           "minItems": 1,
-          "items": {
-            "type": "array",
-            "items": {"$ref": "#/$defs/step"}
-          }
+          "items": {"$ref": "#/$defs/branch"}
         },
         "max_concurrency": {"type": "integer", "minimum": 1}
+      }
+    },
+    "branch": {
+      "oneOf": [
+        {
+          "type": "array",
+          "items": {"$ref": "#/$defs/step"}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["steps"],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+            },
+            "description": {"type": "string"},
+            "steps": {
+              "type": "array",
+              "items": {"$ref": "#/$defs/step"}
+            },
+            "outputs": {
+              "oneOf": [
+                {"type": "object"},
+                {"type": "array", "items": {"$ref": "#/$defs/outputMapping"}}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "outputMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": {"type": "string", "minLength": 1},
+        "to": {"$ref": "#/$defs/bindName"}
+      }
+    },
+    "await": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "bind", "timeout_s"],
+      "properties": {
+        "event": {"type": "string", "minLength": 1},
+        "filter": {"type": "object"},
+        "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+        "bind": {"$ref": "#/$defs/bindName"},
+        "message": {"type": "string"},
+        "fallback": {"$ref": "#/$defs/awaitFallback"}
+      }
+    },
+    "awaitFallback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["call", "until"],
+      "properties": {
+        "call": {"type": "string", "minLength": 1},
+        "args": {"type": "object"},
+        "until": {"type": "string", "minLength": 1},
+        "poll_ms": {"type": "integer", "minimum": 1, "maximum": 60000},
+        "max_backoff_ms": {"type": "integer", "minimum": 1, "maximum": 60000},
+        "jitter": {"type": "number", "minimum": 0, "maximum": 1},
+        "clock": {"enum": ["wall", "provider"]}
+      }
+    },
+    "evidenceSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+        },
+        "label": {"type": "string"},
+        "role": {"type": "string", "minLength": 1},
+        "bind": {"$ref": "#/$defs/bindName"},
+        "when": {"enum": ["success", "failure", "always"]},
+        "state": {"type": "object"},
+        "capture": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["call"],
+          "properties": {
+            "call": {"type": "string", "minLength": 1},
+            "args": {"type": "object"}
+          }
+        },
+        "provider": {"type": "boolean"}
       }
     },
     "wait": {
@@ -197,6 +322,56 @@
       }
     },
     "assertion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "string", "minLength": 1},
+        "message": {"type": "string"},
+        "eq": true,
+        "ne": true,
+        "lt": true,
+        "le": true,
+        "gt": true,
+        "ge": true,
+        "contains": true,
+        "regex": {"type": "string"},
+        "in_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {"type": "number"}
+        },
+        "one_of": {"type": "array"},
+        "soft": {"type": "boolean"},
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/check"}
+        }
+      },
+      "oneOf": [
+        {"$ref": "#/$defs/check"},
+        {
+          "required": ["checks"],
+          "not": {
+            "anyOf": [
+              {"required": ["value"]},
+              {"required": ["eq"]},
+              {"required": ["ne"]},
+              {"required": ["lt"]},
+              {"required": ["le"]},
+              {"required": ["gt"]},
+              {"required": ["ge"]},
+              {"required": ["contains"]},
+              {"required": ["regex"]},
+              {"required": ["in_range"]},
+              {"required": ["one_of"]}
+            ]
+          }
+        }
+      ]
+    },
+    "check": {
       "type": "object",
       "additionalProperties": false,
       "required": ["value"],

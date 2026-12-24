@@ -1,19 +1,19 @@
-# GhostTown 0.3.0 integration checklist
+# GhostTown 0.4.0 integration checklist
 
 This checklist takes a GhostTown checkout from wheels to a first real UE feature Flow
-using Flowwright 0.3.0. UE-specific providers, editor/PIE/blueprint/config operations and
+using Flowwright 0.4.0. UE-specific providers, editor/PIE/blueprint/config operations and
 local debugger tooling (including lldb/cdb wrappers) stay in the GhostTown extension and
 local tools; Flowwright core provides the framework contracts only.
 
 ## 1. Install and verify
 
-1. Install both wheel artifacts built from the `0.3.0` release tree into the project/CI
-   Python environment: `flowwright-0.3.0-py3-none-any.whl` and
-   `flowwright_extensions-0.3.0-py3-none-any.whl` (the latter brings browser/cua optional
+1. Install both wheel artifacts built from the `0.4.0` release tree into the project/CI
+   Python environment: `flowwright-0.4.0-py3-none-any.whl` and
+   `flowwright_extensions-0.4.0-py3-none-any.whl` (the latter brings browser/cua optional
    bridges; only the core wheel is required if those are not used).
 2. Verify:
    ```sh
-   flowwright --version                 # flowwright 0.3.0
+   flowwright --version                 # flowwright 0.4.0
    python -c "import flowwright; print(flowwright.API_VERSION)"  # 5
    ```
 3. Record the Flowwright API version (`5`) and wheel hashes with the integration commit.
@@ -27,7 +27,9 @@ local tools; Flowwright core provides the framework contracts only.
    provider descriptor and extension manifest; add `min_api_version` if a supported range
    is intended.
 3. Keep project Actions in a registry with schemas and `actions.json` snapshots; run
-   `flowwright snapshot --workspace ... --out actions.json --check` in CI. Keep local UE
+   `flowwright snapshot --workspace ... --out actions.json --check` in CI. Declare
+   runtime-derived/paired argument and forbidden-command constraints in Action
+   `metadata` (`FLOW-044`/`FLOW-045`) instead of project-side text scans. Keep local UE
    commands, editor/PIE launch details, debugger helpers and machine-specific tools inside
    the extension/provider rather than core or Flow files.
 4. Run `flowwright lint flows --workspace flowwright.workspace.json` and the adapter
@@ -42,7 +44,11 @@ local tools; Flowwright core provides the framework contracts only.
      desktop/browser/files; set `default_context`, per-context `target`/`requirements` and
      step `context`.
    - Keep business reset/navigation in Flow steps; record meaningful evidence through
-     provider artifacts and `capture_failure`.
+     declarative `evidence` annotations (state + optional `capture` Action/`provider`
+     hook) and `capture_failure`.
+   - Use `let`/`expect`/`assert.checks` for computed values and multi-check assertions;
+     use `await` with a polling `fallback` when a provider has no event source; use
+     `call_flow` outputs (`from`/`to`) and reusable Flow `finally` for stage reuse.
    - Approve any `danger: destructive` Actions explicitly with `--allow-danger` rather than
      weakening them.
 3. Run `flowwright run <flow> --workspace ... --artifacts artifacts` and inspect the
@@ -52,9 +58,11 @@ local tools; Flowwright core provides the framework contracts only.
 
 ## 4. Suite, axes and reports
 
-1. Put the feature Flows in a `flowwright.suite/v1` test plan with `axes` for input/config
-   variants, `defaults`, `variables`, `environment`, and setup/teardown once around the
-   cases; use skip/xfail/quarantine only for known tracked conditions.
+1. Put the feature Flows in a `flowwright.suite/v1` test plan with `axes` (`cartesian`
+   or `zip`, optional deterministic `sample`), explicit `cases`, `groups` with per-group
+   lifecycle/environment when needed, `defaults`, `variables`, `environment`, and
+   setup/teardown once around the cases; use skip/xfail/quarantine only for known tracked
+   conditions.
 2. Run `flowwright suite plan.suite.json --workspace ... --artifacts artifacts
    --report-dir reports --annotations github` and attach `junit.xml`, `summary.md`,
    `summary.html` and annotations to CI.
@@ -68,8 +76,10 @@ local tools; Flowwright core provides the framework contracts only.
 
 1. Start `flowwright console --workspace flowwright.workspace.json --port 8765` and check
    Explore (flow/plan/tag filters, graph preview), Run (manual batch + approvals), History
-   (Runs and Test plan results) and Actions. The console is loopback-only; do not expose it
-   publicly.
+   (Runs and Test plan results) and Actions. `/editor` serves the prototype schema-driven
+   Flow editor (loopback-only writes, `*.flow.json` within workspace roots, lint-gated
+   canonical save; nested branch bodies remain JSON text in this prototype). The console
+   is loopback-only; do not expose it publicly.
 2. On failures inspect `outcome.json` first, then `trace.jsonl`, then provider artifacts;
    confirm per-context close/capture entries under `artifacts/contexts/<name>/` and soft
    failures/cleanup errors.
@@ -106,5 +116,5 @@ local tools; Flowwright core provides the framework contracts only.
 - Mobile/Android/iOS and additional browser capabilities are future extension work.
 - UE editor/PIE/blueprint/config details, local debugger tooling and UE host specifics
   are GhostTown extension responsibilities; Flowwright core remains provider-agnostic.
-- `0.3.0` wheels are built locally; tag/push/publish waits for explicit operator
+- `0.4.0` wheels are built locally; tag/push/publish waits for explicit operator
   authorization.

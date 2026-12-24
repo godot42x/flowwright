@@ -6,6 +6,7 @@
   },
   "steps": [
     {
+      "kind": "call",
       "call": "demo.scene.get_active",
       "assert": {
         "eq": "DemoScreen"

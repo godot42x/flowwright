@@ -34,6 +34,7 @@
         },
         "danger": {"enum": ["none", "guarded", "destructive"]},
         "idempotent": {"type": "boolean"},
+        "metadata": {"type": "object"},
         "scope": {"type": "string"},
         "providers": {
           "type": "array",
