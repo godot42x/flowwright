@@ -10,10 +10,8 @@ project paths.
 Agent start here: [AGENTS.md](AGENTS.md) gives the shortest path and invariants;
 [docs/agent-quickstart.md](docs/agent-quickstart.md) gives task recipes for workspace,
 provider/Action, Flow, suite, failure evidence, multi-context and host-conflict work.
-Current published release: 0.2.0 with API 4 ([release notes](docs/release-notes-0.2.0.md);
-[GhostTown handoff checklist](docs/ghosttown-handoff.md)). The local development tree now
-carries unreleased API 5 work (see [CHANGELOG.md](CHANGELOG.md#unreleased)); package
-metadata stays `0.2.0` until the next release tag is cut.
+Current release: 0.3.0 with API 5 ([release notes](docs/release-notes-0.3.0.md);
+[GhostTown handoff checklist](docs/ghosttown-handoff.md); [CHANGELOG.md](CHANGELOG.md)).
 
 The `flowwright` console script (also available as `python -m flowwright`) exposes
 `fmt`/`lint`/`hook-step-descriptions`/`actions`/`snapshot`, `catalog`/`coverage`/`graph`,
@@ -1082,10 +1080,11 @@ descriptor as package data, and the `flowwright` console script dispatches to
 integration gate: it installs both built wheels into a clean temporary venv (without
 source-tree imports), creates a fresh external project from `adapter-template`, and runs
 lint → snapshot check → run → suite → report; `scripts/check_release.py --dist dist` runs
-both wheel checks plus that gate, and CI invokes it after building wheels. `python -m flowwright` is equivalent. The supported interpreter
-range is Python 3.12–3.13; the only runtime dependency is PyYAML. Release history and the
-0.2.0 verification summary live in [CHANGELOG.md](CHANGELOG.md) and
-[docs/release-notes-0.2.0.md](docs/release-notes-0.2.0.md).
+both wheel checks plus that gate, and CI invokes it after building wheels. `python -m
+flowwright` is equivalent. The supported interpreter range is Python 3.12–3.13; the only
+runtime dependency is PyYAML. Release history and the 0.3.0 verification summary live in
+[CHANGELOG.md](CHANGELOG.md) and
+[docs/release-notes-0.3.0.md](docs/release-notes-0.3.0.md).
 
 ```bash
 uv build --wheel --out-dir dist

@@ -54,6 +54,7 @@ class PackagingTests(unittest.TestCase):
             "AGENTS.md",
             "docs/agent-quickstart.md",
             "docs/release-notes-0.2.0.md",
+            "docs/release-notes-0.3.0.md",
             "docs/ghosttown-handoff.md",
             "README.md",
         ):

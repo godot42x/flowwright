@@ -1,23 +1,22 @@
-# GhostTown 0.2.0 integration checklist
+# GhostTown 0.3.0 integration checklist
 
 This checklist takes a GhostTown checkout from wheels to a first real UE feature Flow
-using Flowwright 0.2.0. UE-specific providers, editor/PIE/blueprint/config operations and
+using Flowwright 0.3.0. UE-specific providers, editor/PIE/blueprint/config operations and
 local debugger tooling (including lldb/cdb wrappers) stay in the GhostTown extension and
 local tools; Flowwright core provides the framework contracts only.
 
 ## 1. Install and verify
 
-1. Install both wheel artifacts built from the `v0.2.0` commit into the project/CI Python
-   environment: `flowwright-0.2.0-py3-none-any.whl` and
-   `flowwright_extensions-0.2.0-py3-none-any.whl` (the latter brings browser/cua optional
+1. Install both wheel artifacts built from the `0.3.0` release tree into the project/CI
+   Python environment: `flowwright-0.3.0-py3-none-any.whl` and
+   `flowwright_extensions-0.3.0-py3-none-any.whl` (the latter brings browser/cua optional
    bridges; only the core wheel is required if those are not used).
 2. Verify:
    ```sh
-   flowwright --version                 # flowwright 0.2.0
+   flowwright --version                 # flowwright 0.3.0
    python -c "import flowwright; print(flowwright.API_VERSION)"  # 5
    ```
-3. Record the Flowwright API version (`5` for the current source tree; published `v0.2.0`
-   wheels are API `4`) and wheel hashes with the integration commit.
+3. Record the Flowwright API version (`5`) and wheel hashes with the integration commit.
 
 ## 2. Scaffold and declare compatibility
 
@@ -89,7 +88,7 @@ local tools; Flowwright core provides the framework contracts only.
 ## 6. Acceptance gates before handoff
 
 - [ ] Core/extension wheels installed from artifacts; versions/API version verified.
-- [ ] Workspace/provider descriptor/extension manifest declare API compatibility `"4"`.
+- [ ] Workspace/provider descriptor/extension manifest declare API compatibility `"5"`.
 - [ ] Adapter template smoke path lint → snapshot --check → run → suite → report passes in
       the project environment.
 - [ ] First real UE feature Flow has assertions, evidence, cleanup and failure capture;
@@ -107,5 +106,5 @@ local tools; Flowwright core provides the framework contracts only.
 - Mobile/Android/iOS and additional browser capabilities are future extension work.
 - UE editor/PIE/blueprint/config details, local debugger tooling and UE host specifics
   are GhostTown extension responsibilities; Flowwright core remains provider-agnostic.
-- `v0.2.0` tag and artifacts are local until explicit operator authorization to push the
-  repository/tag or publish packages.
+- `0.3.0` wheels are built locally; tag/push/publish waits for explicit operator
+  authorization.

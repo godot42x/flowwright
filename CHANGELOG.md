@@ -3,7 +3,7 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-24
 
 ### Added
 
@@ -36,11 +36,18 @@ optional `flowwright-extensions` package are released together from this reposit
 ### Changed
 
 - Public adapter contract `flowwright.API_VERSION` is now `"5"`; bundled extension
-  manifests declare API `"5"` with `min_api_version: "4"`. The local development tree
-  keeps package metadata at `0.2.0` until the next release tag is cut; pinned wheels built
-  from tag `v0.2.0` remain the API-4 baseline.
+  manifests declare API `"5"` with `min_api_version: "4"`. `flowwright` and
+  `flowwright-extensions` are released together as `0.3.0`; `v0.2.0` wheels remain the
+  API-4 baseline.
 - `replay` applies the workspace `evidence.max_value_bytes` policy when constructing its
   runner.
+
+### Verification
+
+- Windows x64 / Python 3.12.2: `uv build` produced both `0.3.0` wheels and
+  `python scripts/check_release.py --dist dist` passed: boundary/portability mutation
+  self-tests, 398 core tests, 57 extension tests (2 optional live tests skipped), both
+  wheel install checks and the wheel-only external project gate.
 
 ## [0.2.0] - 2026-12-23
 
@@ -181,5 +188,6 @@ optional `flowwright-extensions` package are released together from this reposit
 - Linux/Windows CI jobs are defined in `.github/workflows/ci.yml`; this release was
   prepared on darwin/arm64 with mocked platform branches for Linux/Windows.
 
+[0.3.0]: https://github.com/godot42x/flowwright/releases/tag/v0.3.0
 [0.2.0]: https://github.com/godot42x/flowwright/releases/tag/v0.2.0
 [0.1.0]: https://github.com/godot42x/flowwright/releases/tag/v0.1.0
