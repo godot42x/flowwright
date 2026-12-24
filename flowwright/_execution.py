@@ -304,6 +304,7 @@ def _execute_flow_once(
             approvals=approvals,
             redactor=workspace.redactor,
             max_log_bytes=workspace.evidence_policy.max_log_bytes,
+            max_value_bytes=workspace.evidence_policy.max_value_bytes,
             declared_capabilities=declared_capabilities,
         )
         result = runner.run(effective, inputs=inputs)

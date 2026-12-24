@@ -399,6 +399,7 @@ def replay(
         artifacts=artifacts,
         approvals=approvals,
         redactor=redactor,
+        max_value_bytes=workspace.evidence_policy.max_value_bytes,
         declared_capabilities={
             name: workspace.provider_capabilities.get(name, ())
             for name in provider_ids

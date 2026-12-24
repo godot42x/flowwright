@@ -89,6 +89,10 @@
         "max_log_bytes": {
           "type": "integer",
           "minimum": 1
+        },
+        "max_value_bytes": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     },

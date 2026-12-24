@@ -222,6 +222,57 @@ def _declared_failure_artifacts(
     return entries
 
 
+def _spill_trace_values(
+    events: list[dict[str, Any]], directory: Path, max_bytes: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    spill_dir = directory / "trace-values"
+    index: dict[str, dict[str, Any]] = {}
+
+    def reference(value: Any) -> Any:
+        text = (
+            json.dumps(
+                value,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                default=str,
+            )
+            + "\n"
+        )
+        raw = text.encode("utf-8")
+        if len(raw) <= max_bytes:
+            return value
+        digest = hashlib.sha256(raw).hexdigest()
+        relative = f"trace-values/{digest}.json"
+        target = directory / relative
+        if not target.exists():
+            spill_dir.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+        entry = index.setdefault(
+            digest,
+            {
+                "path": relative,
+                "size": len(raw),
+                "sha256": digest,
+                "references": 0,
+            },
+        )
+        entry["references"] += 1
+        return {"$artifact": relative, "size": len(raw), "sha256": digest}
+
+    output: list[dict[str, Any]] = []
+    for event in events:
+        detail = event.get("detail")
+        if isinstance(detail, Mapping) and detail:
+            updated = dict(event)
+            updated["detail"] = {
+                key: reference(value) for key, value in detail.items()
+            }
+            output.append(updated)
+        else:
+            output.append(event)
+    return output, [index[key] for key in sorted(index)]
+
+
 def _write_trace_events(
     events: list[dict[str, Any]], *, flow_id: str, max_events: int | None
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
@@ -287,6 +338,11 @@ def write_evidence(
         identity = (entry.get("context"), entry.get("path"))
         if all((row.get("context"), row.get("path")) != identity for row in artifact_index):
             artifact_index.append(entry)
+    trace_values: list[dict[str, Any]] = []
+    if policy.max_value_bytes is not None:
+        events, trace_values = _spill_trace_values(
+            events, directory, policy.max_value_bytes
+        )
     events, trace_truncated = _write_trace_events(
         events, flow_id=result.flow_id, max_events=policy.max_trace_events
     )
@@ -306,6 +362,7 @@ def write_evidence(
         "exit_code": result.exit_code,
         "artifacts": artifacts,
         "artifact_index": artifact_index,
+        "trace_values": trace_values,
     }
     if trace_truncated is not None:
         manifest["trace_truncated"] = trace_truncated
@@ -357,6 +414,7 @@ def write_evidence(
             "soft_failures": list(result.soft_failures),
             "trace_truncated": trace_truncated,
             "artifact_index": artifact_index,
+            "trace_values": trace_values,
             "files": _files_listing(directory),
         }
         bundle_path.write_text(

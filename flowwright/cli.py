@@ -576,6 +576,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         recorder=recorder,
         redactor=redactor,
         max_log_bytes=policy.max_log_bytes,
+        max_value_bytes=policy.max_value_bytes,
         declared_capabilities=declared_capabilities,
     )
     inputs = _parse_inputs(args.inputs)

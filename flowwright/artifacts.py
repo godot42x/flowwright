@@ -14,6 +14,7 @@ class EvidencePolicy:
     keep_runs: int | None = None
     max_trace_events: int | None = None
     max_log_bytes: int | None = None
+    max_value_bytes: int | None = None
 
     @classmethod
     def from_config(cls, config: Any) -> "EvidencePolicy":
@@ -21,11 +22,21 @@ class EvidencePolicy:
             return cls()
         if not isinstance(config, Mapping):
             raise ValueError("evidence must be an object")
-        unknown = set(config) - {"keep_runs", "max_trace_events", "max_log_bytes"}
+        unknown = set(config) - {
+            "keep_runs",
+            "max_trace_events",
+            "max_log_bytes",
+            "max_value_bytes",
+        }
         if unknown:
             raise ValueError(f"unknown evidence key(s): {sorted(unknown)!r}")
         values: dict[str, int | None] = {}
-        for key in ("keep_runs", "max_trace_events", "max_log_bytes"):
+        for key in (
+            "keep_runs",
+            "max_trace_events",
+            "max_log_bytes",
+            "max_value_bytes",
+        ):
             if key not in config:
                 values[key] = None
                 continue
