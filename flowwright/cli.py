@@ -306,12 +306,18 @@ def execute_suite(
     flow_patterns: Iterable[str] = (),
     suite_patterns: Iterable[str] = (),
     tags: Iterable[str] = (),
+    repeat: int = 1,
+    flake_budget: float = 0.0,
 ) -> dict[str, Any]:
     """Run a suite document and return its summary.
 
     Setup and teardown Flows each get their own provider session, separate from every
     selected Flow. Environment values apply only around the suite execution.
     """
+    if repeat < 1:
+        raise UsageError("--repeat must be positive")
+    if not 0 <= flake_budget <= 1:
+        raise UsageError("--flake-budget must be between 0 and 1")
     workspace = load_workspace(Path(workspace_path))
     suite = load_suite(Path(suite_path))
     flows = flow_documents(workspace)
@@ -345,8 +351,16 @@ def execute_suite(
         cli_inputs=inputs,
         approvals=approvals,
         suite_dir=suite_dir,
+        repeat=repeat,
+        collect_attempts=repeat > 1 or flake_budget > 0,
     )
     entries = result["entries"]
+    cases = result["cases"]
+    flaky_count = sum(1 for entry in cases if entry.get("flaky"))
+    flake_rate = flaky_count / len(cases) if cases else 0.0
+    exit_code = int(result["exit_code"])
+    if exit_code == 0 and flake_rate > flake_budget:
+        exit_code = 1
     summary = {
         "schema": SUITE_SUMMARY_SCHEMA,
         "suite": {
@@ -361,7 +375,10 @@ def execute_suite(
         "environment_keys": sorted(suite.environment),
         "entries": entries,
         "totals": suite_totals(entries),
-        "exit_code": result["exit_code"],
+        "repeat": repeat,
+        "flake_budget": flake_budget,
+        "flake_rate": flake_rate,
+        "exit_code": exit_code,
         "artifacts": str(suite_dir),
     }
     summary = workspace.redactor.redact(summary)
@@ -381,6 +398,8 @@ def _cmd_suite(args: argparse.Namespace) -> int:
         flow_patterns=args.flow_patterns,
         suite_patterns=args.suite_patterns,
         tags=args.tags,
+        repeat=args.repeat,
+        flake_budget=args.flake_budget,
     )
     if args.report_dir:
         redactor = _report_redactor(args.workspace)
@@ -841,6 +860,14 @@ def build_parser() -> argparse.ArgumentParser:
     suite.add_argument("--workspace", required=True, metavar="FILE")
     suite.add_argument("--artifacts", metavar="DIR", help="Evidence root; defaults to workspace.artifact_root.")
     suite.add_argument("--input", dest="inputs", action="append", default=[], metavar="KEY=JSON")
+    suite.add_argument(
+        "--repeat", type=int, default=1, metavar="N",
+        help="Run each selected Flow up to N times; passing only after a retry marks it flaky.",
+    )
+    suite.add_argument(
+        "--flake-budget", type=float, default=0.0, metavar="RATIO",
+        help="Maximum flaky-case rate allowed before the suite exits 1 (0..1).",
+    )
     suite.add_argument(
         "--allow-danger",
         action="append",

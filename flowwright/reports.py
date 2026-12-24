@@ -216,6 +216,8 @@ def from_suite_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
                 if isinstance(entry.get("axis_values"), Mapping)
                 else None
             ),
+            attempts=len(entry.get("attempts") or []) or 1,
+            flaky=bool(entry.get("flaky")),
         ))
     exit_code = int(summary.get("exit_code", 0))
     suite = summary.get("suite") if isinstance(summary.get("suite"), Mapping) else {}

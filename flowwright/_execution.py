@@ -354,12 +354,15 @@ def suite_totals(entries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
         "xfailed": 0,
         "xpassed": 0,
         "quarantined": 0,
+        "flaky": 0,
     }
     for entry in entries:
         totals["entries"] += 1
         status = str(entry.get("status", "error"))
         if status in totals and status != "entries":
             totals[status] += 1
+        if entry.get("flaky"):
+            totals["flaky"] += 1
     return totals
 
 

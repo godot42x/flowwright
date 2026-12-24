@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from flowwright.cli import execute_suite
-from flowwright.errors import ConfigurationError, InputError
+from flowwright.errors import ConfigurationError, InputError, UsageError
 from flowwright.suite import (
     effective_flow,
     expand,
@@ -264,6 +264,7 @@ class SuiteExecutionTests(unittest.TestCase):
             "import json\n"
             "import os\n"
             "from flowwright.actions import ActionRegistry\n"
+            "from flowwright.errors import ActionError\n"
             "def create_registry(options=None):\n"
             "    registry = ActionRegistry('suite-test-1')\n"
             "    def noop(context, args):\n"
@@ -277,6 +278,20 @@ class SuiteExecutionTests(unittest.TestCase):
             "                }) + '\\n')\n"
             "        return value\n"
             "    registry.register('project.noop', noop)\n"
+            "    def flaky(context, args):\n"
+            "        path = os.environ.get('SUITE_FLAKY_FILE')\n"
+            "        count = 0\n"
+            "        if path and os.path.exists(path):\n"
+            "            with open(path, encoding='utf-8') as stream:\n"
+            "                count = int(stream.read().strip() or '0')\n"
+            "        count += 1\n"
+            "        if path:\n"
+            "            with open(path, 'w', encoding='utf-8') as stream:\n"
+            "                stream.write(str(count))\n"
+            "        if count < int(args.get('pass_on', 2)):\n"
+            "            raise ActionError('assertion', args.get('message', 'flaky failure'))\n"
+            "        return args.get('value')\n"
+            "    registry.register('project.flaky', flaky)\n"
             "    return registry\n",
             encoding="utf-8",
         )
@@ -305,6 +320,11 @@ class SuiteExecutionTests(unittest.TestCase):
             "registry_version": "suite-test-1",
             "actions": [{
                 "name": "project.noop",
+                "args": {"type": "object"},
+                "effects": [],
+                "danger": "none",
+            }, {
+                "name": "project.flaky",
                 "args": {"type": "object"},
                 "effects": [],
                 "danger": "none",
@@ -464,6 +484,7 @@ class SuiteExecutionTests(unittest.TestCase):
             "xfailed": 1,
             "xpassed": 0,
             "quarantined": 1,
+            "flaky": 0,
         })
         self.assertEqual(summary["exit_code"], 0)
 
@@ -617,6 +638,7 @@ class SuiteExecutionTests(unittest.TestCase):
             "xfailed": 0,
             "xpassed": 0,
             "quarantined": 0,
+            "flaky": 0,
         })
         actions = self.action_log("axes")
         self.assertEqual(
@@ -803,6 +825,64 @@ class SuiteExecutionTests(unittest.TestCase):
         self.assertEqual(summary["entries"][0]["status"], "passed")
         self.assertTrue((Path(summary["artifacts"]) / "summary.json").is_file())
         self.assertEqual(self.action_log("cli")[0]["value"], "cli")
+
+    def test_suite_repeat_marks_flaky_and_flake_budget_controls_exit_code(self):
+        self.write_flow("suite.flaky", "project.flaky", "ok", expected="ok")
+        counter = self.root / "flaky-count.txt"
+        suite = self.write_suite(
+            "flaky",
+            flows=["suite.flaky"],
+            environment={"SUITE_FLAKY_FILE": str(counter)},
+        )
+        summary = execute_suite(
+            self.workspace,
+            suite,
+            artifacts=self.root / "flaky-artifacts",
+            repeat=2,
+        )
+        entry = summary["entries"][0]
+        self.assertEqual(entry["status"], "passed")
+        self.assertTrue(entry["flaky"])
+        self.assertEqual(len(entry["attempts"]), 2)
+        self.assertEqual(
+            [attempt["status"] for attempt in entry["attempts"]],
+            ["failed", "passed"],
+        )
+        self.assertEqual(summary["repeat"], 2)
+        self.assertEqual(summary["flake_budget"], 0.0)
+        self.assertEqual(summary["flake_rate"], 1.0)
+        self.assertEqual(summary["totals"]["flaky"], 1)
+        self.assertEqual(summary["exit_code"], 1)
+
+        counter.unlink()
+        allowed = execute_suite(
+            self.workspace,
+            suite,
+            artifacts=self.root / "flaky-allowed-artifacts",
+            repeat=2,
+            flake_budget=1.0,
+        )
+        self.assertEqual(allowed["flake_rate"], 1.0)
+        self.assertEqual(allowed["exit_code"], 0)
+
+        counter.unlink()
+        code, out, err = invoke([
+            "suite", str(suite), "--workspace", self.workspace,
+            "--artifacts", str(self.root / "flaky-cli-artifacts"),
+            "--repeat", "2", "--flake-budget", "0.5",
+        ])
+        self.assertEqual(code, 1, err)
+        payload = json.loads(out)
+        self.assertEqual(payload["flake_rate"], 1.0)
+        self.assertEqual(payload["exit_code"], 1)
+        self.assertTrue(payload["entries"][0]["flaky"])
+
+        with self.assertRaises(UsageError):
+            execute_suite(self.workspace, suite, artifacts=self.root / "bad", repeat=0)
+        with self.assertRaises(UsageError):
+            execute_suite(
+                self.workspace, suite, artifacts=self.root / "bad", flake_budget=1.5
+            )
 
 
 if __name__ == "__main__":

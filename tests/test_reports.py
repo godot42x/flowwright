@@ -178,6 +178,26 @@ class ReportDocumentTests(unittest.TestCase):
             "::error title=Flowwright suite e::[environment] env broke",
         ])
 
+    def test_suite_summary_reports_flaky_attempts(self):
+        document = from_suite_summary({
+            "schema": "flowwright.suite-summary/v1",
+            "suite": {"id": "flaky"},
+            "entries": [{
+                "id": "a",
+                "role": "flow",
+                "status": "passed",
+                "exit_code": 0,
+                "flaky": True,
+                "attempts": [{"attempt": 1}, {"attempt": 2}],
+            }],
+            "exit_code": 0,
+        })
+        case = document["cases"][0]
+        self.assertTrue(case["flaky"])
+        self.assertEqual(case["attempts"], 2)
+        self.assertEqual(document["totals"]["flaky"], 1)
+        self.assertIn("flaky (2 attempts)", render_markdown(document))
+
     def test_annotations_escape_github_command_data(self):
         document = from_result(simple_result(
             flow_id="bad:name,with comma",
