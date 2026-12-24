@@ -3,6 +3,45 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
+## [Unreleased]
+
+### Added
+
+- Native `wait` steps: poll a read-only/idempotent Action until an expression succeeds with
+  fixed or backed-off polling, deterministic jitter, wall or provider/game clock, timeout
+  classification, last-sample retention for `finally`/diagnostics and
+  `wait.start`/`wait.success`/`wait.timeout` trace events. `retry.when` now reads the
+  current Flow environment and failed-attempt binding in addition to `error`/`attempt`.
+- Action idempotency contract: `ActionSpec.idempotent` / `ActionRegistry.register(...,
+  idempotent=...)` and snapshot metadata; lint reports `FLOW-040` when `retry` or `wait`
+  repeats a non-idempotent `mutate`/`destructive` Action.
+- Evidence indexing: `ActionContext.record_artifact(name, path, role=..., label=...)`
+  validates containment, hashes the file and emits `artifact` trace events collected into
+  `manifest.json`/`failure-bundle.json` as `artifact_index`; structured `capture_failure`
+  artifacts are validated and merged into the same index.
+- Richer `FailureContext`: `pointer`, `context`, `action`, redacted/bounded `args` and
+  `last_result` identify the actual failing Action moment while preserving the old
+  provider signature.
+- `evidence.max_value_bytes`: oversized redacted trace detail values spill to compact
+  `trace-values/<sha256>.json` files with `$artifact` references in the trace; the manifest
+  records `trace_values` paths, sizes, hashes and reference counts while runtime bindings
+  stay intact.
+- `suite --repeat N` and `--flake-budget RATIO`: suite entries record per-attempt rows and
+  `flaky` flags, totals include `flaky`, and `flake_rate` above budget exits 1. Reusable
+  Flows without a `run` block can run directly as suite entries when `defaults.provider`
+  supplies the provider.
+- `HostManager` renews a `starting` reservation while `driver.start` blocks, preventing a
+  slow host launch from losing its lease before the normal `HostLease` heartbeat begins.
+
+### Changed
+
+- Public adapter contract `flowwright.API_VERSION` is now `"5"`; bundled extension
+  manifests declare API `"5"` with `min_api_version: "4"`. The local development tree
+  keeps package metadata at `0.2.0` until the next release tag is cut; pinned wheels built
+  from tag `v0.2.0` remain the API-4 baseline.
+- `replay` applies the workspace `evidence.max_value_bytes` policy when constructing its
+  runner.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

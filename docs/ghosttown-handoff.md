@@ -14,16 +14,17 @@ local tools; Flowwright core provides the framework contracts only.
 2. Verify:
    ```sh
    flowwright --version                 # flowwright 0.2.0
-   python -c "import flowwright; print(flowwright.API_VERSION)"  # 4
+   python -c "import flowwright; print(flowwright.API_VERSION)"  # 5
    ```
-3. Record the Flowwright API version (`4`) and wheel hashes with the integration commit.
+3. Record the Flowwright API version (`5` for the current source tree; published `v0.2.0`
+   wheels are API `4`) and wheel hashes with the integration commit.
 
 ## 2. Scaffold and declare compatibility
 
 1. Run `flowwright adapter-template ghosttown-adapter --id ghosttown` in a scratch
    directory, or use it as a starting point for the GhostTown AgentBridge extension.
 2. Merge `workspace.fragment.json` into GhostTown's workspace (or use the generated
-   standalone `workspace.json` for the smoke path). Declare `api_version: "4"` in the
+   standalone `workspace.json` for the smoke path). Declare `api_version: "5"` in the
    provider descriptor and extension manifest; add `min_api_version` if a supported range
    is intended.
 3. Keep project Actions in a registry with schemas and `actions.json` snapshots; run

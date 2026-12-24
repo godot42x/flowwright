@@ -82,8 +82,19 @@ named-context files under `contexts/<name>/`).
 - **Evidence is the source of truth for failures.** Inspect the emitted evidence directory:
   `outcome.json`/`manifest.json` for verdict and cleanup/close errors, `trace.jsonl` for
   step/assert/timeout/failure-capture events, and provider artifacts for screenshots/logs.
+  Actions must register files with `ActionContext.record_artifact(...)` instead of only
+  writing them to the artifact directory; the manifest `artifact_index` is what reports,
+  CI and the console use. `FailureContext.pointer/context/action/args/last_result` identify
+  the failed step, so `capture_failure` should capture that moment rather than only a
+  later snapshot. Keep `evidence.max_value_bytes` configured for live runs with large
+  state snapshots so trace lines stay bounded and spill files are indexed.
   `run --record FILE` plus `replay FILE` reproduces an Action stream without the original
   engine, and `run --otel FILE`/`otel-check` validates trace export.
+- **Polling is a first-class step, with side-effect safety.** Use `wait` for
+  condition-based polling (wall or provider clock, backoff, timeout) instead of retry
+  loops inside Actions; use `retry.when` only for transient failures. Mark read-only
+  Actions `idempotent=True`; never put a `mutate`/`destructive` Action under `retry` or
+  `wait` unless it is genuinely idempotent (`FLOW-040`).
 - **Reproduce before claiming a fix.** Add or reuse a failing Flow/suite case, run it
   through the real CLI/workspace, capture evidence, and preserve the regression check.
   Keep changes reproducible with relative workspace paths; docs and commits must not

@@ -139,6 +139,14 @@ A minimal runnable Flow (`*.flow.json` or canonical `*.flow.yaml`/`*.flow.yml`):
    multi-context/action compatibility, call cycles and dangerous-action declarations.
 3. Use `flowwright graph <flow> --workspace ...` and `flowwright catalog --workspace ...`
    when you need the static graph, selection metadata or Action coverage.
+4. Reach for `wait` when a real-time system needs condition-based polling
+   (`wait.call` + `wait.until` + `wait.timeout_s`, with wall/provider clock, backoff and
+   jitter) rather than sleeping inside an Action. `retry.when` sees the Flow environment
+   and failed binding too. Mark read-only Actions `idempotent=True`; lint rejects
+   retrying/waiting on non-idempotent mutating/destructive Actions (`FLOW-040`).
+5. Split a long scenario into reusable Flows with explicit `inputs`/`outputs` and compose
+   them with `call_flow`. A reusable Flow has no `run` block; its parent (or a suite
+   `defaults.provider`) supplies execution settings.
 
 ## 5. Run and inspect failure evidence
 
@@ -160,6 +168,11 @@ provider artifacts. Read `outcome.json` first, then `trace.jsonl`; use
 human/CI summary. `--fault ACTION=CATEGORY[@N]` exercises retry/classification paths.
 Failure capture hooks write bounded evidence before `finally`, and soft assertions are
 reported as `soft_failures` without hiding the primary failure.
+Use `ActionContext.record_artifact(name, path, role=..., label=...)` for screenshots/logs/
+state dumps so the file is hashed into `manifest.json` `artifact_index`; provider
+`capture_failure` metadata also receives `pointer`/`context`/`action`/`args`/`last_result`
+and may return a structured `artifacts` list. Set `evidence.max_value_bytes` in the
+workspace to spill oversized trace values into `trace-values/` instead of MB-long lines.
 
 ## 6. Suites, axes, reports and the legacy matrix entry
 
@@ -199,6 +212,10 @@ flowwright suite suites/smoke.suite.json --workspace flowwright.workspace.json \
   --artifacts artifacts --report-dir artifacts/reports --annotations github
 flowwright report artifacts/suite-*/summary.json --report-dir artifacts/report-check
 ```
+
+`flowwright suite --repeat N --flake-budget 0.05` marks later-passing cases as `flaky`,
+records per-attempt rows and fails the suite when `flake_rate` exceeds the budget.
+Reusable Flows without `run` can be listed directly when `defaults.provider` is set.
 
 The suite summary records top-level `axes`, each cell's `id`/`index`/`axis_values` and
 effective status/exit code. Reports (JUnit/Markdown/HTML/annotations) carry axis values,
@@ -270,6 +287,10 @@ finally:
 - `release(keep_alive=False)`, `stop`, idle/expired `sweep` and stale-record cleanup call
   `driver.detach(record)` for external hosts and `driver.stop` only for owned hosts. An
   external instance remains alive under its own owner's control.
+- `HostManager` renews the `starting` reservation while `driver.start` is still blocked,
+  so a cold launch longer than `lease_ttl_s` does not let a concurrent caller reclaim the
+  record and start a duplicate; keep `startup_timeout_s`, `lease_ttl_s` and `idle_ttl_s`
+  proportionate to the host's real start time.
 - Keep business reset/navigation in Flow steps; the registry only book-keeps identity,
   cross-process lease/conflicts and idle lifetime.
 

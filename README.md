@@ -10,8 +10,10 @@ project paths.
 Agent start here: [AGENTS.md](AGENTS.md) gives the shortest path and invariants;
 [docs/agent-quickstart.md](docs/agent-quickstart.md) gives task recipes for workspace,
 provider/Action, Flow, suite, failure evidence, multi-context and host-conflict work.
-Current release: 0.2.0 ([release notes](docs/release-notes-0.2.0.md);
-[GhostTown handoff checklist](docs/ghosttown-handoff.md)).
+Current published release: 0.2.0 with API 4 ([release notes](docs/release-notes-0.2.0.md);
+[GhostTown handoff checklist](docs/ghosttown-handoff.md)). The local development tree now
+carries unreleased API 5 work (see [CHANGELOG.md](CHANGELOG.md#unreleased)); package
+metadata stays `0.2.0` until the next release tag is cut.
 
 The `flowwright` console script (also available as `python -m flowwright`) exposes
 `fmt`/`lint`/`hook-step-descriptions`/`actions`/`snapshot`, `catalog`/`coverage`/`graph`,
@@ -83,7 +85,12 @@ A workspace lists the Flow roots, providers, Action sources and the artifact roo
     "patterns": ["(?i)Bearer\\s+(?P<secret>[A-Za-z0-9._~+/=-]+)"],
     "replacement": "[REDACTED]"
   },
-  "evidence": {"keep_runs": 20, "max_trace_events": 5000, "max_log_bytes": 262144},
+  "evidence": {
+    "keep_runs": 20,
+    "max_trace_events": 5000,
+    "max_log_bytes": 262144,
+    "max_value_bytes": 16384
+  },
   "coverage": {
     "required": ["file.*", "http.*"],
     "waivers": [
@@ -133,8 +140,12 @@ credential redaction (common key names and `Bearer`/`Basic`, `password=...`, URL
 patterns) and no retention/truncation limits. `redaction.enabled: false` turns redaction
 off; custom `keys`/`patterns` replace the defaults (a pattern may name the `secret` group
 to replace only that span). `evidence.keep_runs` keeps the newest N matching run
-directories, `max_trace_events` caps the written trace with a `trace.truncated` marker, and
-`max_log_bytes` bounds provider/action log excerpts.
+directories, `max_trace_events` caps the written trace with a `trace.truncated` marker,
+`max_log_bytes` bounds provider/action log excerpts, and `max_value_bytes` spools oversized
+redacted trace detail values to `trace-values/<sha256>.json` while leaving a
+`{"$artifact", "size", "sha256"}` reference in the trace; bindings and Action behavior are
+unchanged, and `manifest.json`/`failure-bundle.json` list the spill files under
+`trace_values` with reference counts.
 
 `coverage` is the project-owned coverage policy; Action manifests do not carry waivers
 (they may mark an Action `required: true`). `coverage.required` adds Action name/glob
@@ -522,6 +533,12 @@ Action evidence (screenshots, census JSON, image summaries) lands in the same ru
 directory, so one outcome names everything it was judged on. A failed run also writes
 `failure-bundle.json` (`flowwright.failure-bundle/v1`) with the verdict, `failure_capture`,
 `soft_failures`, trace truncation metadata and the artifact file listing.
+Actions register named evidence with `ActionContext.record_artifact(name, path, role=...,
+label=...)`; the runner verifies that the file stays inside the artifacts directory and
+records size, SHA-256, `role`, `label`, `context` and `pointer`. The collected entries are
+written to `manifest.json` as `artifact_index` (and repeated in `failure-bundle.json`).
+`capture_failure` may return a structured `artifacts` list with relative paths; those
+files are hashed and merged into the same index after path-containment checks.
 
 Redaction and retention apply uniformly to evidence, recordings, OTel documents, matrix/
 suite summaries, provider/action logs and console reads: structured mappings are redacted
@@ -555,8 +572,11 @@ a cleanup step declares its own shorter `timeout_s`).
 
 Project providers implement these hooks for their own resources; `abort` stops an
 owned process tree or session, and `capture_failure` writes bounded evidence into the run
-artifact directory and returns metadata. A mocked or custom provider can implement either
-hook independently.
+artifact directory and returns metadata. `FailureContext` carries the last reached
+`pointer`, `context`, `action`, redacted/bounded `args` and `last_result` in addition to
+the error/category, artifact directory, redactor and log limit, so providers can capture
+the actual failure moment instead of only post-failure state. A mocked or custom provider
+can implement either hook independently.
 
 A Flow may declare `run.requirements`, a list of lowercase capability tokens
 (`^[a-z0-9][a-z0-9._:-]*$`). Before `provider.build`, the runner checks each name through
@@ -599,9 +619,11 @@ an external record (`lease.external`/`lease.owned` expose ownership), while
 duplicate process. External records only call `driver.detach(record)` on
 `release(keep_alive=False)`, `stop`, idle/expired `sweep` and replacement; only owned
 hosts are terminated through `driver.stop`. `HostLease` renews its lease while the Flow
-runs, and `release(keep_alive=...)` either leaves the host idle or disposes it; an idle or
-expired lease is swept by later operations. `HostManager.stop(key)` disposes one host and
-refuses an active lease unless `force=True`. Business reset and page navigation remain
+runs, and `HostManager` also renews a `starting` reservation while `driver.start` blocks,
+so a slow host cannot lose its lease before `HostLease` exists. `release(keep_alive=...)`
+either leaves the host idle or disposes it; an idle or expired lease is swept by later
+operations. `HostManager.stop(key)` disposes one host and refuses an active lease unless
+`force=True`. Business reset and page navigation remain
 Flow responsibilities; the registry only prevents concurrent clients and keeps hosts
 alive between Flows.
 
@@ -713,8 +735,14 @@ match either the Flow id or the expanded cell id. The summary records top-level 
 and each axis entry carries `id`/`index`/`axis_values`; reports render the same cell id
 and `inputs`/axis values. `--flow`/`--tag`/`--flow-suite` filters apply to selected Flows
 before expansion. `defaults` fills a missing `run.provider`/`run.timeout_s` and merges `target`
-(Flow target keys win); `variables` are base Flow inputs overridden by axis values or CLI inputs; `environment` is applied to the runner process (and inherited subprocesses) for
-the suite run and restored afterwards.
+(Flow target keys win). A reusable Flow without a `run` block can therefore be selected
+directly by a suite when `defaults.provider` is set; without that fallback it is rejected
+before execution. `flowwright suite --repeat N` retries failed cases up to N times and
+marks a case that only passes on a later attempt as `flaky`; `--flake-budget RATIO` turns a
+flake rate above the budget into exit code 1 while recording `repeat`, `flake_budget`,
+`flake_rate`, per-entry `attempts` and totals. `variables` are base Flow inputs overridden
+by axis values or CLI inputs; `environment` is applied to the runner process (and
+inherited subprocesses) for the suite run and restored afterwards.
 
 Setup Flows run in order once before selected Flows; teardown Flows run once afterwards
 even when setup or a selected Flow fails. Every executed Flow, including setup and
@@ -872,11 +900,39 @@ close failure takes precedence while soft failures remain recorded.
 
 `retry` accepts `attempts`, `timeout_s`, `backoff_ms`, optional `on` (non-empty subset of
 `assertion`/`environment`/`infrastructure`) and optional `when` (`${...}` boolean over
-`error.category`, `error.message`, and `attempt`). Failures outside `on` or `when` are
+`error.category`, `error.message`, `attempt`, the current Flow environment and the failed
+attempt's binding). Failures outside `on` or `when` are
 re-raised immediately unchanged; matching failures retry until attempts/timeout is
 exhausted. `ActionTimeout` is never retried and cancels the run; a step `timeout_s`
 bounds the whole retry subtree, capping backoff waits. Non-retried failures emit a
 `retry.stop` trace event with the reason (`category`, `predicate`, or `timeout`).
+
+A `wait` step polls a read-only/idempotent Action until an expression becomes true:
+
+```json
+{
+  "wait": {
+    "call": "app.job_state",
+    "args": {"id": "${job}"},
+    "bind": "state",
+    "until": "${state.done == true}",
+    "timeout_s": 30,
+    "poll_ms": 250,
+    "max_backoff_ms": 2000,
+    "jitter": 0.2,
+    "clock": "provider",
+    "message": "job finishes"
+  }
+}
+```
+
+`wait` supports fixed or exponentially backed-off polling with deterministic jitter,
+wall-clock or `provider.clock(session)` time, timeout as an assertion failure, and keeps
+the last successful sample bound for diagnostics/`finally`. It records `wait.start`,
+`wait.success` and `wait.timeout` trace events. Actions declare
+`idempotent` in `ActionSpec`/the snapshot; lint reports `FLOW-040` when `retry` or `wait`
+repeats a non-idempotent `mutate`/`destructive` Action. Polling a read-only external Action
+is allowed, while a mutating Action must opt in explicitly.
 
 Inline Action args/result, Flow inputs/outputs and provider descriptor target/options
 schemas are validated by the strict draft 2020-12 subset in `schema.py`. The subset
@@ -902,7 +958,7 @@ implements this subset.
 
 ## Adapter API contract
 
-`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"4"`) versions the
+`flowwright.API_VERSION` (`flowwright.api.API_VERSION`, currently `"5"`) versions the
 stable Python surface for project adapters, external extension packages and embedded
 project runners. `flowwright.PUBLIC_MODULES` and `flowwright.PUBLIC_SYMBOLS` are the
 machine-readable contract; `tests/test_public_api.py` freezes them and proves every
