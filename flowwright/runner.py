@@ -7,6 +7,7 @@ no screen, no real evidence backend; the trace is the in-memory observation surf
 from __future__ import annotations
 
 import dataclasses
+import json
 import random
 import re
 import threading
@@ -18,6 +19,7 @@ from typing import Any
 
 from . import expr, schema
 from .actions import ActionContext, ActionRegistry
+from .artifacts import truncate_text
 from .contexts import (
     RunContext,
     RunContexts,
@@ -41,6 +43,7 @@ from .trace import TraceEvent, TraceWriter
 NODE_KEYS = ("call", "select", "if", "foreach", "parallel", "call_flow", "wait")
 PREDICATES = ("eq", "ne", "lt", "le", "gt", "ge", "contains", "regex", "in_range", "one_of")
 CLEANUP_TIMEOUT_S = 30.0
+DEFAULT_FAILURE_VALUE_BYTES = 8192
 REQUIREMENT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._:-]*$")
 RETRY_CATEGORIES = ("assertion", "environment", "infrastructure")
 
@@ -155,6 +158,7 @@ class FlowRunner:
         recorder: Any = None,
         redactor: Redactor | None = None,
         max_log_bytes: int | None = None,
+        max_value_bytes: int | None = None,
         declared_capabilities: Collection[str] | Mapping[str, Collection[str]] = (),
         on_trace: Callable[[TraceEvent], None] | None = None,
     ) -> None:
@@ -166,6 +170,7 @@ class FlowRunner:
         self.recorder = recorder
         self.redactor = redactor or Redactor()
         self.max_log_bytes = max_log_bytes
+        self.max_value_bytes = max_value_bytes
         if isinstance(declared_capabilities, Mapping):
             self.declared_capabilities: Any = {
                 str(key): frozenset(value)
@@ -327,6 +332,7 @@ class FlowRunner:
                 Path(artifacts).mkdir(parents=True, exist_ok=True)
             except OSError:
                 pass
+        pointer, action, args, last_result = self._failure_action_context(trace)
         failure = FailureContext(
             flow_id=flow_id,
             error=error,
@@ -335,6 +341,11 @@ class FlowRunner:
             artifacts=self.artifacts if artifacts is None else artifacts,
             redactor=self.redactor,
             max_log_bytes=self.max_log_bytes,
+            pointer=pointer,
+            context=context_name,
+            action=action,
+            args=self._bounded_failure_value(args),
+            last_result=self._bounded_failure_value(last_result),
         )
 
         try:
@@ -372,6 +383,62 @@ class FlowRunner:
             detail=payload or None,
         )
         return captured
+
+    def _failure_action_context(
+        self, trace: TraceWriter
+    ) -> tuple[str, str | None, Any, Any]:
+        """Return (pointer, action, args, last_result) for the last Action/step."""
+        last_action: TraceEvent | None = None
+        last_result_event: TraceEvent | None = None
+        last_step: TraceEvent | None = None
+        for event in trace.snapshot():
+            if event.kind in ("step.start", "step.end"):
+                last_step = event
+            elif event.kind == "action":
+                last_action = event
+                last_result_event = None
+            elif event.kind == "action.result" and last_action is not None:
+                last_result_event = event
+        if last_action is not None:
+            detail = last_action.detail or {}
+            args = detail.get("args")
+            last_result = (
+                (last_result_event.detail or {}).get("result")
+                if last_result_event is not None
+                else None
+            )
+            return last_action.pointer, last_action.action, args, last_result
+        if last_step is not None:
+            return last_step.pointer, None, None, None
+        return "", None, None, None
+
+    def _bounded_failure_value(self, value: Any) -> Any:
+        if value is None:
+            return None
+        redacted = self.redactor.redact(value)
+        max_bytes = self.max_value_bytes
+        if max_bytes is None:
+            fallback = self.max_log_bytes
+            max_bytes = (
+                min(fallback, DEFAULT_FAILURE_VALUE_BYTES)
+                if fallback is not None
+                else DEFAULT_FAILURE_VALUE_BYTES
+            )
+        try:
+            encoded = json.dumps(redacted, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            encoded = repr(redacted)
+        raw = encoded.encode("utf-8")
+        if len(raw) <= max_bytes:
+            return redacted
+        preview_budget = max_bytes - 96
+        if preview_budget < 32:
+            return {"$truncated": True, "bytes": len(raw)}
+        return {
+            "$truncated": True,
+            "bytes": len(raw),
+            "preview": truncate_text(encoded, preview_budget, keep="head"),
+        }
 
     def _capture_failures(
         self,

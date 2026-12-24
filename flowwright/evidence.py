@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import mimetypes
 import re
 import shutil
 import time
@@ -126,6 +127,101 @@ def _files_listing(directory: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _artifact_index(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    positions: dict[tuple[Any, Any], int] = {}
+    for event in events:
+        if event.get("kind") != "artifact":
+            continue
+        detail = event.get("detail")
+        if not isinstance(detail, Mapping):
+            continue
+        if not isinstance(detail.get("name"), str) or not isinstance(detail.get("path"), str):
+            continue
+        entry = dict(detail)
+        identity = (entry.get("context"), entry.get("path"))
+        if identity in positions:
+            entries[positions[identity]] = entry
+        else:
+            positions[identity] = len(entries)
+            entries.append(entry)
+    return entries
+
+
+def _declared_failure_artifacts(
+    result: RunResult, directory: Path
+) -> list[dict[str, Any]]:
+    root = directory.resolve()
+    entries: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def collect(
+        capture: Any, context_name: str, relative_root: str | None
+    ) -> None:
+        if not isinstance(capture, Mapping):
+            return
+        declared = capture.get("artifacts")
+        if not isinstance(declared, list):
+            return
+        for raw in declared:
+            if not isinstance(raw, Mapping):
+                continue
+            raw_path = raw.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                continue
+            cleaned = raw_path.strip().replace("\\", "/")
+            relative = (
+                f"{relative_root.rstrip('/')}/{cleaned.lstrip('/')}"
+                if relative_root
+                else cleaned.lstrip("/")
+            )
+            candidate = (directory / relative).resolve()
+            try:
+                relative_resolved = candidate.relative_to(root).as_posix()
+            except ValueError:
+                continue
+            if not candidate.is_file():
+                continue
+            entry_context = str(raw.get("context") or context_name or "default")
+            identity = (entry_context, relative_resolved)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            digest = hashlib.sha256()
+            with candidate.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            media_type = raw.get("media_type")
+            if not isinstance(media_type, str) or not media_type:
+                media_type = (
+                    mimetypes.guess_type(candidate.name)[0]
+                    or "application/octet-stream"
+                )
+            entry: dict[str, Any] = {
+                "name": str(raw.get("name") or candidate.name),
+                "path": relative_resolved,
+                "media_type": media_type,
+                "role": str(raw.get("role") or "failure"),
+                "label": str(raw.get("label") or ""),
+                "context": entry_context,
+                "pointer": str(raw.get("pointer") or ""),
+                "size": candidate.stat().st_size,
+                "sha256": digest.hexdigest(),
+            }
+            entries.append(entry)
+
+    if result.contexts:
+        for outcome in result.contexts:
+            collect(
+                getattr(outcome, "failure_capture", None),
+                str(getattr(outcome, "name", "default") or "default"),
+                getattr(outcome, "artifacts", None),
+            )
+    elif result.failure_capture is not None:
+        collect(result.failure_capture, "default", None)
+    return entries
+
+
 def _write_trace_events(
     events: list[dict[str, Any]], *, flow_id: str, max_events: int | None
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
@@ -186,6 +282,11 @@ def write_evidence(
     fhash = flow_hash(flow, flows, catalog.registry_version)
     rhash = registry_hash(catalog)
     events = [redactor.redact(event.as_dict()) for event in result.trace]
+    artifact_index = _artifact_index(events)
+    for entry in _declared_failure_artifacts(result, directory):
+        identity = (entry.get("context"), entry.get("path"))
+        if all((row.get("context"), row.get("path")) != identity for row in artifact_index):
+            artifact_index.append(entry)
     events, trace_truncated = _write_trace_events(
         events, flow_id=result.flow_id, max_events=policy.max_trace_events
     )
@@ -204,6 +305,7 @@ def write_evidence(
         "status": result.status,
         "exit_code": result.exit_code,
         "artifacts": artifacts,
+        "artifact_index": artifact_index,
     }
     if trace_truncated is not None:
         manifest["trace_truncated"] = trace_truncated
@@ -254,6 +356,7 @@ def write_evidence(
             "contexts": contexts,
             "soft_failures": list(result.soft_failures),
             "trace_truncated": trace_truncated,
+            "artifact_index": artifact_index,
             "files": _files_listing(directory),
         }
         bundle_path.write_text(

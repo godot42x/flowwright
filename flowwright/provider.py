@@ -26,7 +26,12 @@ class CloseOutcome:
 
 @dataclasses.dataclass(frozen=True)
 class FailureContext:
-    """What went wrong after the provider opened, for optional failure capture."""
+    """What went wrong after the provider opened, for optional failure capture.
+
+    ``pointer``/``context``/``action``/``args``/``last_result`` describe the last
+    Action reached before failure (or the failed step when no Action ran). ``args`` and
+    ``last_result`` are redacted and bounded by the runner.
+    """
 
     flow_id: str
     error: str
@@ -35,6 +40,11 @@ class FailureContext:
     artifacts: Path | None = None
     redactor: Redactor | None = None
     max_log_bytes: int | None = None
+    pointer: str = ""
+    context: str | None = None
+    action: str | None = None
+    args: Mapping[str, Any] | None = None
+    last_result: Any = None
 
 
 class Provider(Protocol):
