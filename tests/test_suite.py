@@ -164,8 +164,22 @@ class SuiteModelTests(unittest.TestCase):
             effective_flow(self.suite({
                 "schema": "flowwright.suite/v1", "flows": ["a"],
             }), {"schema": "flowwright.flow/v1", "id": "a", "run": {}, "steps": []}, "a")
+        reusable = effective_flow(
+            suite,
+            {"schema": "flowwright.flow/v1", "id": "a", "steps": []},
+            "a",
+        )
+        self.assertEqual(reusable["run"], {
+            "provider": "log",
+            "timeout_s": 5,
+            "target": {"project": "base", "mode": "editor"},
+        })
         with self.assertRaises(ConfigurationError):
-            effective_flow(suite, {"schema": "flowwright.flow/v1", "id": "a", "steps": []}, "a")
+            effective_flow(
+                self.suite({"schema": "flowwright.suite/v1", "flows": ["a"]}),
+                {"schema": "flowwright.flow/v1", "id": "a", "steps": []},
+                "a",
+            )
 
     def test_axes_schema_expansion_order_and_modifiers_by_cell(self):
         flows = {
@@ -882,6 +896,69 @@ class SuiteExecutionTests(unittest.TestCase):
         with self.assertRaises(UsageError):
             execute_suite(
                 self.workspace, suite, artifacts=self.root / "bad", flake_budget=1.5
+            )
+
+    def test_reusable_flow_runs_via_suite_defaults_and_call_flow(self):
+        write_json(self.root / "flows" / "suite.reusable.flow.json", {
+            "schema": "flowwright.flow/v1",
+            "id": "suite.reusable",
+            "inputs": {
+                "type": "object",
+                "properties": {"marker": {"type": "string"}},
+                "required": ["marker"],
+            },
+            "outputs": {
+                "type": "object",
+                "properties": {"seen": {"type": "string"}},
+            },
+            "steps": [{
+                "call": "project.noop",
+                "args": {"value": "${inputs.marker}"},
+                "bind": "seen",
+                "assert": {"value": "${seen}", "eq": "${inputs.marker}"},
+            }],
+        })
+        write_json(self.root / "flows" / "suite.reusable.parent.flow.json", {
+            "schema": "flowwright.flow/v1",
+            "id": "suite.reusable.parent",
+            "run": {"provider": "log"},
+            "steps": [{
+                "description": "Call the reusable child Flow with an explicit input",
+                "call_flow": "suite.reusable",
+                "inputs": {"marker": "from-parent"},
+                "outputs": {"seen": "child_seen"},
+                "assert": {"value": "${child_seen}", "eq": "from-parent"},
+            }],
+        })
+        suite = self.write_suite(
+            "reusable",
+            flows=["suite.reusable", "suite.reusable.parent"],
+            defaults={"provider": "log"},
+            variables={"marker": "from-suite"},
+        )
+        summary = execute_suite(
+            self.workspace, suite, artifacts=self.root / "reusable-artifacts"
+        )
+        self.assertEqual(summary["exit_code"], 0, summary)
+        self.assertEqual(
+            [entry["status"] for entry in summary["entries"]],
+            ["passed", "passed"],
+        )
+        opens = [
+            row for row in self.provider_log("reusable") if row["event"] == "open"
+        ]
+        self.assertEqual([row["run"]["provider"] for row in opens], ["log", "log"])
+        self.assertEqual(
+            [row["value"] for row in self.action_log("reusable")],
+            ["from-suite", "from-parent"],
+        )
+
+        missing_defaults = self.write_suite("nodefault", flows=["suite.reusable"])
+        with self.assertRaises(ConfigurationError):
+            execute_suite(
+                self.workspace,
+                missing_defaults,
+                artifacts=self.root / "nodefault-artifacts",
             )
 
 

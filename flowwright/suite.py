@@ -186,11 +186,16 @@ def select_flows(suite: Suite, flows: Mapping[str, Mapping[str, Any]]) -> list[s
     return selected
 
 
-def _require_runnable(flow_id: str, document: Mapping[str, Any], role: str) -> None:
+def _require_runnable(
+    suite: Suite, flow_id: str, document: Mapping[str, Any], role: str
+) -> None:
     run = document.get("run")
     if not isinstance(run, Mapping):
+        if isinstance(suite.defaults.get("provider"), str) and suite.defaults["provider"]:
+            return
         raise ConfigurationError(
-            f"suite {role} Flow {flow_id!r} has no run block and cannot run directly"
+            f"suite {role} Flow {flow_id!r} has no run block and suite defaults.provider "
+            "is not set"
         )
 
 
@@ -201,11 +206,11 @@ def resolve_suite(suite: Suite, flows: Mapping[str, Mapping[str, Any]]) -> Suite
     setup = _expand_patterns(suite.setup, flows, "setup")
     teardown = _expand_patterns(suite.teardown, flows, "teardown")
     for flow_id in selected:
-        _require_runnable(flow_id, flows[flow_id], "selected")
+        _require_runnable(suite, flow_id, flows[flow_id], "selected")
     for flow_id in setup:
-        _require_runnable(flow_id, flows[flow_id], "setup")
+        _require_runnable(suite, flow_id, flows[flow_id], "setup")
     for flow_id in teardown:
-        _require_runnable(flow_id, flows[flow_id], "teardown")
+        _require_runnable(suite, flow_id, flows[flow_id], "teardown")
     return SuitePlan(tuple(selected), tuple(setup), tuple(teardown))
 
 
@@ -266,9 +271,12 @@ def merge_inputs(suite: Suite, inputs: Mapping[str, Any] | None = None) -> dict[
 def effective_flow(suite: Suite, document: Mapping[str, Any], flow_id: str = "<flow>") -> dict[str, Any]:
     effective = copy.deepcopy(dict(document))
     run = effective.get("run")
-    if not isinstance(run, Mapping):
-        raise ConfigurationError(f"Flow {flow_id!r} has no run block and cannot run directly")
-    merged = dict(run)
+    if run is None and "run" not in effective:
+        merged: dict[str, Any] = {}
+    elif isinstance(run, Mapping):
+        merged = dict(run)
+    else:
+        raise ConfigurationError(f"Flow {flow_id!r} run block must be an object")
     defaults = suite.defaults
     if isinstance(merged.get("contexts"), Mapping):
         if "timeout_s" in defaults and "timeout_s" not in merged:
