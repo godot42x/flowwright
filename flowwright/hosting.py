@@ -392,42 +392,87 @@ class HostManager:
                 start_new = True
 
             if start_new:
-                if old is not None:
-                    self._dispose_quietly(old)
+                heartbeat = self._start_starting_heartbeat(key, token, lease_ttl_s)
                 try:
-                    discovery = self._discover(key, spec_dict)
-                except BaseException:
-                    self._drop_reserved(key, token)
-                    raise
-                if discovery is not None:
-                    if not isinstance(discovery, HostDiscovery):
+                    if old is not None:
+                        self._dispose_quietly(old)
+                    try:
+                        discovery = self._discover(key, spec_dict)
+                    except BaseException:
                         self._drop_reserved(key, token)
-                        raise HostError(
-                            "HostDriver.discover must return HostDiscovery or None"
+                        raise
+                    if discovery is not None:
+                        if not isinstance(discovery, HostDiscovery):
+                            self._drop_reserved(key, token)
+                            raise HostError(
+                                "HostDriver.discover must return HostDiscovery or None"
+                            )
+                        if not discovery.adoptable:
+                            self._drop_reserved(key, token)
+                            raise HostConflictError(
+                                key, pid=discovery.pid, reason=discovery.reason
+                            )
+                        if discovery.pid <= 0:
+                            self._drop_reserved(key, token)
+                            raise HostError(
+                                "HostDriver.discover returned an adoptable instance without a pid"
+                            )
+                        now = self._clock()
+                        adopted = HostRecord(
+                            id=uuid.uuid4().hex,
+                            key=key,
+                            provider=getattr(self.driver, "name", "host"),
+                            fingerprint=identity,
+                            state="ready",
+                            pid=int(discovery.pid),
+                            data=dict(discovery.data),
+                            created_at=now,
+                            last_used_at=now,
+                            idle_ttl_s=idle_ttl_s,
+                            ownership=HOST_OWNERSHIP_EXTERNAL,
+                            lease_owner=owner,
+                            lease_token=token,
+                            lease_expires_at=now + lease_ttl_s,
                         )
-                    if not discovery.adoptable:
+                        lost = False
+                        with self._state() as records:
+                            record = records.get(key)
+                            if record is None or record.lease_token != token:
+                                lost = True
+                            else:
+                                adopted = dataclasses.replace(
+                                    adopted, id=record.id, created_at=record.created_at
+                                )
+                                records[key] = adopted
+                        if lost:
+                            raise HostError(
+                                f"host lease for {key!r} was lost while adopting the existing host"
+                            )
+                        return self._attach_lease(
+                            adopted,
+                            key=key,
+                            token=token,
+                            owner=owner,
+                            lease_ttl_s=lease_ttl_s,
+                            reused=True,
+                        )
+                    try:
+                        endpoint = self.driver.start(key, spec_dict)
+                    except BaseException:
                         self._drop_reserved(key, token)
-                        raise HostConflictError(
-                            key, pid=discovery.pid, reason=discovery.reason
-                        )
-                    if discovery.pid <= 0:
-                        self._drop_reserved(key, token)
-                        raise HostError(
-                            "HostDriver.discover returned an adoptable instance without a pid"
-                        )
+                        raise
                     now = self._clock()
-                    adopted = HostRecord(
+                    ready = HostRecord(
                         id=uuid.uuid4().hex,
                         key=key,
                         provider=getattr(self.driver, "name", "host"),
                         fingerprint=identity,
                         state="ready",
-                        pid=int(discovery.pid),
-                        data=dict(discovery.data),
+                        pid=int(endpoint.pid),
+                        data=dict(endpoint.data),
                         created_at=now,
                         last_used_at=now,
                         idle_ttl_s=idle_ttl_s,
-                        ownership=HOST_OWNERSHIP_EXTERNAL,
                         lease_owner=owner,
                         lease_token=token,
                         lease_expires_at=now + lease_ttl_s,
@@ -438,64 +483,58 @@ class HostManager:
                         if record is None or record.lease_token != token:
                             lost = True
                         else:
-                            adopted = dataclasses.replace(
-                                adopted, id=record.id, created_at=record.created_at
+                            ready = dataclasses.replace(
+                                ready, id=record.id, created_at=record.created_at
                             )
-                            records[key] = adopted
+                            records[key] = ready
                     if lost:
-                        raise HostError(
-                            f"host lease for {key!r} was lost while adopting the existing host"
-                        )
+                        self._dispose_quietly(ready)
+                        raise HostError(f"host lease for {key!r} was lost while the host started")
                     return self._attach_lease(
-                        adopted,
+                        ready,
                         key=key,
                         token=token,
                         owner=owner,
                         lease_ttl_s=lease_ttl_s,
-                        reused=True,
+                        reused=False,
                     )
+                finally:
+                    self._stop_starting_heartbeat(heartbeat)
+
+    def _start_starting_heartbeat(
+        self, key: str, token: str, lease_ttl_s: float
+    ) -> tuple[threading.Event, threading.Thread] | None:
+        if not self._auto_renew:
+            return None
+        interval = max(0.05, min(lease_ttl_s / 3.0, 5.0))
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(interval):
                 try:
-                    endpoint = self.driver.start(key, spec_dict)
-                except BaseException:
-                    self._drop_reserved(key, token)
-                    raise
-                now = self._clock()
-                ready = HostRecord(
-                    id=uuid.uuid4().hex,
-                    key=key,
-                    provider=getattr(self.driver, "name", "host"),
-                    fingerprint=identity,
-                    state="ready",
-                    pid=int(endpoint.pid),
-                    data=dict(endpoint.data),
-                    created_at=now,
-                    last_used_at=now,
-                    idle_ttl_s=idle_ttl_s,
-                    lease_owner=owner,
-                    lease_token=token,
-                    lease_expires_at=now + lease_ttl_s,
-                )
-                lost = False
-                with self._state() as records:
-                    record = records.get(key)
-                    if record is None or record.lease_token != token:
-                        lost = True
-                    else:
-                        ready = dataclasses.replace(
-                            ready, id=record.id, created_at=record.created_at
-                        )
-                        records[key] = ready
-                if lost:
-                    self._dispose_quietly(ready)
-                    raise HostError(f"host lease for {key!r} was lost while the host started")
-                return self._attach_lease(
-                    ready,
-                    key=key,
-                    token=token,
-                    owner=owner,
-                    lease_ttl_s=lease_ttl_s,
-                    reused=False,
-                )
+                    if not self._touch(key, token, lease_ttl_s):
+                        return
+                except Exception:
+                    continue
+
+        thread = threading.Thread(
+            target=beat,
+            name=f"flowwright-host-start-{key}",
+            daemon=True,
+        )
+        thread.start()
+        return stop, thread
+
+    @staticmethod
+    def _stop_starting_heartbeat(
+        heartbeat: tuple[threading.Event, threading.Thread] | None,
+    ) -> None:
+        if heartbeat is None:
+            return
+        stop, thread = heartbeat
+        stop.set()
+        if thread is not threading.current_thread():
+            thread.join(timeout=1.0)
 
     def _attach_lease(
         self,

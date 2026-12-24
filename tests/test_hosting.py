@@ -222,6 +222,75 @@ class HostManagerTests(unittest.TestCase):
         lease.release(keep_alive=False)
         self.assertFalse(lease.touch())
 
+    def test_slow_start_renews_starting_lease_and_blocks_duplicate_start(self):
+        started = threading.Event()
+        release_start = threading.Event()
+        state = self.state
+
+        class SlowDriver(FakeDriver):
+            def start(self, key: str, spec):
+                started.set()
+                if not release_start.wait(timeout=5.0):
+                    raise HostError("test did not release slow start")
+                return super().start(key, spec)
+
+        manager = HostManager(
+            self.root,
+            SlowDriver(state),
+            auto_renew=True,
+        )
+        box: dict[str, object] = {}
+
+        def run_acquire() -> None:
+            try:
+                box["lease"] = manager.acquire(
+                    "slow-editor", spec={"mode": "editor"}, lease_ttl_s=0.3
+                )
+            except BaseException as error:  # pragma: no cover - reported below
+                box["error"] = error
+
+        worker = threading.Thread(target=run_acquire)
+        worker.start()
+        self.assertTrue(started.wait(timeout=2.0))
+        time.sleep(0.7)
+        other = HostManager(
+            self.root,
+            FakeDriver(self.state),
+            auto_renew=False,
+        )
+        with self.assertRaises(HostBusyError):
+            other.acquire("slow-editor", spec={"mode": "editor"}, lease_ttl_s=0.3)
+        self.assertEqual(self.state["started"], [])
+        release_start.set()
+        worker.join(timeout=5.0)
+        self.assertFalse(worker.is_alive())
+        self.assertNotIn("error", box)
+        lease = box["lease"]
+        self.assertEqual(lease.session.pid, 1)
+        self.assertFalse(lease.reused)
+        self.assertEqual(len(self.state["started"]), 1)
+        stored = manager.records()
+        self.assertEqual([(record.state, record.pid) for record in stored], [("ready", 1)])
+        lease.release(keep_alive=False)
+        self.assertEqual(self.state["stopped"], [1])
+
+    def test_failed_start_drops_starting_reservation_and_stops_heartbeat(self):
+        class FailingDriver(FakeDriver):
+            def start(self, key: str, spec):
+                time.sleep(0.25)
+                raise HostError("editor failed to start")
+
+        manager = HostManager(
+            self.root,
+            FailingDriver(self.state),
+            auto_renew=True,
+        )
+        with self.assertRaises(HostError):
+            manager.acquire("failing-editor", lease_ttl_s=0.15)
+        self.assertEqual(manager.records(), [])
+        time.sleep(0.25)
+        self.assertEqual(manager.records(), [])
+
     def test_external_host_is_adopted_and_only_detached_on_release_stop_and_sweep(self):
         self.state["alive"].add(77)
         self.state["discovery"] = HostDiscovery(pid=77, data={"port": 1777})
