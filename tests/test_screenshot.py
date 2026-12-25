@@ -202,8 +202,9 @@ class ScreenshotTests(unittest.TestCase):
     def test_provider_cannot_escape_artifacts_directory(self):
         class EscapeProvider(FakeProvider):
             def capture_screenshot(self, session, request):
+                # Return an absolute path outside the artifacts directory without writing it:
+                # the runner must reject the escape on every platform before indexing it.
                 target = request.path.parent.parent.parent / "outside.png"
-                target.write_bytes(b"\x89PNG\r\n\x1a\nout")
                 return {"path": str(target)}
 
         document = flow([
