@@ -108,6 +108,8 @@ class HostRecord:
     lease_owner: str | None = None
     lease_token: str | None = None
     lease_expires_at: float | None = None
+    keep_reason: str = ""
+    keep_permanent: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
@@ -139,6 +141,8 @@ class HostRecord:
                     if value.get("lease_expires_at") is None
                     else float(value["lease_expires_at"])
                 ),
+                keep_reason=str(value.get("keep_reason", "")),
+                keep_permanent=bool(value.get("keep_permanent", False)),
             )
         except (KeyError, TypeError, ValueError) as error:
             raise HostError(f"host registry entry {key!r} is malformed: {error}") from error
@@ -169,6 +173,19 @@ class HostDriver:
         """Release an adopted external host without terminating its process."""
         return None
 
+    def pre_stop(self, record: HostRecord) -> str | tuple[str, bool] | None:
+        """Optional guard consulted before stopping an owned host.
+
+        Return a non-empty reason to keep the record alive (explicit stop, release
+        with stop, idle sweep or expired-lease sweep). Returning ``(reason, True)``
+        marks a permanent handoff: automatic sweeps no longer retry the stop until the
+        host is reused or explicitly stopped. Returning None or an empty string allows
+        the stop. The guard runs outside the registry lock; a non-permanent refusal is
+        retried by a later stop/sweep once the condition clears. External hosts are
+        detached and never consult this hook.
+        """
+        return None
+
 
 class HostLease:
     """Exclusive use of one host record; release clears the lease."""
@@ -196,6 +213,7 @@ class HostLease:
         self._ttl_s = lease_ttl_s
         self._released = False
         self._lost = False
+        self.last_release_reason = ""
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         if auto_renew:
@@ -237,7 +255,12 @@ class HostLease:
         return self._manager._touch(self.key, self.token, self._ttl_s)
 
     def release(self, *, keep_alive: bool = True) -> bool:
-        """Clear the lease; False means this token no longer owned the record."""
+        """Clear the lease; False means this token no longer owned the record.
+
+        When an owned host is refused by the driver's pre-stop guard, the lease is
+        still released but the record stays alive with ``keep_reason``; the reason is
+        exposed as ``last_release_reason``.
+        """
         if self._released:
             return False
         self._released = True
@@ -245,7 +268,17 @@ class HostLease:
         thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1.0)
-        return self._manager._release(self.key, self.token, keep_alive=keep_alive)
+        released = self._manager._release(self.key, self.token, keep_alive=keep_alive)
+        if released and not keep_alive:
+            for record in self._manager.records():
+                if (
+                    record.key == self.key
+                    and record.pid == self.record.pid
+                    and record.keep_reason
+                ):
+                    self.last_release_reason = record.keep_reason
+                    break
+        return released
 
 
 class HostManager:
@@ -339,6 +372,8 @@ class HostManager:
                         lease_token=token,
                         lease_expires_at=now + lease_ttl_s,
                         idle_ttl_s=idle_ttl_s,
+                        keep_reason="",
+                        keep_permanent=False,
                     )
                     records[key] = existing
                 else:
@@ -581,13 +616,11 @@ class HostManager:
 
     def _release(self, key: str, token: str, *, keep_alive: bool) -> bool:
         removed: HostRecord | None = None
-        owned = False
         now = self._clock()
         with self._state() as records:
             record = records.get(key)
             if record is None or record.lease_token != token:
                 return False
-            owned = True
             if keep_alive and record.state == "ready":
                 records[key] = dataclasses.replace(
                     record,
@@ -595,13 +628,36 @@ class HostManager:
                     lease_token=None,
                     lease_expires_at=None,
                     last_used_at=now,
+                    keep_reason="",
+                    keep_permanent=False,
                 )
-            else:
-                removed = record
-                del records[key]
+                return True
+            candidate = record
+        reason, permanent = self._pre_stop_decision(candidate)
+        if reason:
+            with self._state() as records:
+                current = records.get(key)
+                if current is None or current.lease_token != token:
+                    return False
+                records[key] = dataclasses.replace(
+                    current,
+                    lease_owner=None,
+                    lease_token=None,
+                    lease_expires_at=None,
+                    last_used_at=now,
+                    keep_reason=reason,
+                    keep_permanent=permanent,
+                )
+            return True
+        with self._state() as records:
+            record = records.get(key)
+            if record is None or record.lease_token != token:
+                return False
+            removed = record
+            del records[key]
         if removed is not None:
             self._dispose(removed)
-        return owned
+        return True
 
     def _drop_reserved(self, key: str, token: str) -> None:
         try:
@@ -648,15 +704,59 @@ class HostManager:
         except Exception:
             pass
 
+    def _pre_stop_decision(self, record: HostRecord) -> tuple[str, bool]:
+        if record.ownership == HOST_OWNERSHIP_EXTERNAL:
+            return "", False
+        hook = getattr(self.driver, "pre_stop", None)
+        if not callable(hook):
+            return "", False
+        try:
+            result = hook(record)
+        except Exception as error:
+            return f"pre-stop guard failed: {error}", False
+        if result is None or result is False:
+            return "", False
+        if result is True:
+            return "stop refused by host driver", False
+        if isinstance(result, tuple):
+            if len(result) == 2 and isinstance(result[0], str):
+                text = result[0].strip()
+                return (text or "stop refused by host driver"), bool(result[1])
+            if len(result) == 1 and isinstance(result[0], str):
+                text = result[0].strip()
+                return (text or "stop refused by host driver"), False
+            return f"pre-stop guard returned invalid result: {result!r}", False
+        text = str(result).strip()
+        return text or "stop refused by host driver", False
+
     def stop(self, key: str, *, force: bool = False) -> bool:
         """Stop and forget the host for `key`; refuses an active lease unless forced."""
         now = self._clock()
-        removed: HostRecord | None = None
         with self._state() as records:
             record = records.get(key)
             if record is None:
                 return False
             if _lease_active(record, now) and not force:
+                raise HostBusyError(
+                    f"host {key!r} is leased by {record.lease_owner or 'another Flow'}"
+                )
+            candidate = record
+        reason, permanent = self._pre_stop_decision(candidate)
+        if reason:
+            with self._state() as records:
+                current = records.get(key)
+                if current is None or current.id != candidate.id:
+                    return False
+                records[key] = dataclasses.replace(
+                    current, keep_reason=reason, keep_permanent=permanent
+                )
+            return False
+        removed: HostRecord | None = None
+        with self._state() as records:
+            record = records.get(key)
+            if record is None or record.id != candidate.id:
+                return False
+            if _lease_active(record, self._clock()) and not force:
                 raise HostBusyError(
                     f"host {key!r} is leased by {record.lease_owner or 'another Flow'}"
                 )
@@ -683,9 +783,8 @@ class HostManager:
                     and record.state == "ready"
                     and current - record.last_used_at >= record.idle_ttl_s
                 )
-                if expired_lease or idle:
+                if (expired_lease or idle) and not record.keep_permanent:
                     candidates.append(record)
-                    del records[key]
                 elif (
                     record.lease_token is None
                     and record.state == "ready"
@@ -694,8 +793,49 @@ class HostManager:
                     probes.append(record)
         stopped: list[HostRecord] = []
         for record in candidates:
-            if self._dispose_candidate(record):
-                stopped.append(record)
+            reason, permanent = self._pre_stop_decision(record)
+            if reason:
+                with self._state() as records:
+                    existing = records.get(record.key)
+                    if existing is None or existing.id != record.id:
+                        continue
+                    lease_expired = (
+                        existing.lease_token is not None
+                        and existing.lease_expires_at is not None
+                        and existing.lease_expires_at <= current
+                    )
+                    records[record.key] = dataclasses.replace(
+                        existing,
+                        lease_owner=None if lease_expired else existing.lease_owner,
+                        lease_token=None if lease_expired else existing.lease_token,
+                        lease_expires_at=None if lease_expired else existing.lease_expires_at,
+                        keep_reason=reason,
+                        keep_permanent=permanent,
+                    )
+                continue
+            removed: HostRecord | None = None
+            with self._state() as records:
+                existing = records.get(record.key)
+                if existing is None or existing.id != record.id:
+                    continue
+                if _lease_active(existing, current):
+                    continue
+                still_expired_lease = (
+                    existing.lease_token is not None
+                    and existing.lease_expires_at is not None
+                    and existing.lease_expires_at <= current
+                )
+                still_idle = (
+                    existing.lease_token is None
+                    and existing.state == "ready"
+                    and current - existing.last_used_at >= existing.idle_ttl_s
+                )
+                if not (still_expired_lease or still_idle):
+                    continue
+                removed = existing
+                del records[record.key]
+            if removed is not None and self._dispose_candidate(removed):
+                stopped.append(removed)
         for record in probes:
             if self._probe(record):
                 continue
@@ -715,7 +855,7 @@ class HostManager:
     def _dispose_candidate(self, record: HostRecord) -> bool:
         try:
             self._dispose(record)
-        except Exception:
+        except Exception as error:
             with self._state() as records:
                 existing = records.get(record.key)
                 if existing is None or existing.id == record.id:
@@ -724,6 +864,7 @@ class HostManager:
                         lease_owner=None,
                         lease_token=None,
                         lease_expires_at=None,
+                        keep_reason=f"stop failed: {error}",
                     )
             return False
         return True

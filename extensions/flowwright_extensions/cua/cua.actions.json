@@ -23,7 +23,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Read the desktop accessibility tree."
     },
     {
       "name": "cua.bring_to_front",
@@ -54,7 +55,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Bring a window or application to the foreground."
     },
     {
       "name": "cua.check_permissions",
@@ -83,7 +85,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Check desktop accessibility and screen permissions for the cua-driver."
     },
     {
       "name": "cua.click",
@@ -169,7 +172,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Click an element or pixel position in a window or desktop."
     },
     {
       "name": "cua.clipboard_read",
@@ -195,7 +199,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Read the desktop clipboard as text."
     },
     {
       "name": "cua.clipboard_write",
@@ -246,7 +251,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Write text to the desktop clipboard."
     },
     {
       "name": "cua.desktop_state",
@@ -273,7 +279,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Capture the desktop state with a screenshot artifact."
     },
     {
       "name": "cua.double_click",
@@ -328,7 +335,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Double-click an element or pixel position."
     },
     {
       "name": "cua.drag",
@@ -416,7 +424,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Drag from one point to another in a window or desktop."
     },
     {
       "name": "cua.health_report",
@@ -453,7 +462,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Return the cua-driver daemon health and capability report."
     },
     {
       "name": "cua.hotkey",
@@ -525,7 +535,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Press a key combination (for example ctrl+c)."
     },
     {
       "name": "cua.invoke_menu",
@@ -569,7 +580,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Invoke a menu item in the focused application."
     },
     {
       "name": "cua.kill_app",
@@ -596,7 +608,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Terminate an application process (guarded)."
     },
     {
       "name": "cua.launch_app",
@@ -649,7 +662,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Launch an application through cua-driver."
     },
     {
       "name": "cua.list_apps",
@@ -672,7 +686,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "List applications known to cua-driver."
     },
     {
       "name": "cua.list_windows",
@@ -702,7 +717,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "List top-level windows visible to cua-driver."
     },
     {
       "name": "cua.move_cursor",
@@ -745,7 +761,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Move the pointer to a screen coordinate."
     },
     {
       "name": "cua.press_key",
@@ -820,7 +837,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Press a single key with optional modifiers."
     },
     {
       "name": "cua.right_click",
@@ -882,7 +900,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Right-click an element or pixel position."
     },
     {
       "name": "cua.screen_size",
@@ -905,7 +924,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Return the current desktop screen size."
     },
     {
       "name": "cua.scroll",
@@ -988,7 +1008,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Scroll a window or element by a delta."
     },
     {
       "name": "cua.set_value",
@@ -1037,7 +1058,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Set the value of an accessibility element directly."
     },
     {
       "name": "cua.set_window_frame",
@@ -1088,7 +1110,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Move or resize a window to the requested frame."
     },
     {
       "name": "cua.state",
@@ -1138,7 +1161,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Read a window's accessibility snapshot and optional screenshot."
     },
     {
       "name": "cua.type_text",
@@ -1210,7 +1234,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Type text into the focused element or window."
     },
     {
       "name": "cua.wait",
@@ -1269,7 +1294,8 @@
       },
       "providers": [
         "cua"
-      ]
+      ],
+      "description": "Wait until verify_state predicates are satisfied on a window."
     }
   ]
 }

@@ -37,6 +37,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "time.sleep",
         sleep,
+        description='Sleep for the requested number of seconds.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -49,6 +50,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "time.now",
         now,
+        description='Return the current wall-clock time as epoch seconds.',
         args_schema={"type": "object", "additionalProperties": False, "properties": {}},
         result_schema=RESULT_OBJECT,
         effects=("read",),

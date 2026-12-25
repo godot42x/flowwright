@@ -10,8 +10,11 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from flowwright.actions import ActionContext
 from flowwright.errors import ActionError
-from flowwright.provider import BaseProvider, CloseOutcome
+from flowwright.image import ImageError, read_png_bytes
+from flowwright.provider import BaseProvider, CloseOutcome, ScreenshotRequest
+from flowwright.trace import TraceWriter
 
 from . import cua_driver
 
@@ -32,6 +35,7 @@ _STRING_KEYS = ("socket", "session")
 
 class CuaProvider(BaseProvider):
     capabilities = frozenset({"cua", "desktop", "accessibility"})
+    supports_screenshots = True
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.options = dict(options or {})
@@ -77,6 +81,46 @@ class CuaProvider(BaseProvider):
         self, session: cua_driver.CuaSession, failure: Any
     ) -> Mapping[str, Any] | None:
         return session.capture_failure(failure)
+
+    def capture_screenshot(
+        self, session: cua_driver.CuaSession, request: ScreenshotRequest
+    ) -> Mapping[str, Any] | None:
+        try:
+            request.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            raise ActionError(
+                "environment", f"cannot prepare screenshot {request.path}: {error}"
+            ) from error
+        context = ActionContext(
+            session=session,
+            flow_id=request.flow_id,
+            pointer=request.pointer,
+            trace=TraceWriter(),
+            context=request.context,
+            artifacts=request.artifacts,
+            step_id=request.step_id,
+        )
+        session.call(
+            context,
+            "screenshot",
+            "get_desktop_state",
+            {},
+            timeout_s=15.0,
+            screenshot_out_file=request.path,
+        )
+        try:
+            data = request.path.read_bytes()
+        except OSError as error:
+            raise ActionError(
+                "environment", f"cua.screenshot did not write {request.path}: {error}"
+            ) from error
+        try:
+            image = read_png_bytes(data, str(request.path))
+        except ImageError as error:
+            raise ActionError(
+                "environment", f"cua.screenshot wrote an unreadable PNG: {error}"
+            ) from error
+        return {"width": image.width, "height": image.height}
 
     @staticmethod
     def _target(run: Mapping[str, Any]) -> dict[str, Any]:

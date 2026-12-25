@@ -97,6 +97,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "http.request",
         request,
+        description='Send an HTTP request and return status, headers and body.',
         args_schema=_ARGS,
         result_schema=RESULT_OBJECT,
         effects=("read", "external"),
@@ -117,6 +118,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "http.assert_status",
         assert_status,
+        description='Send an HTTP request and assert its status code is in the expected set.',
         args_schema=status_args,
         result_schema=RESULT_OBJECT,
         effects=("read", "external"),

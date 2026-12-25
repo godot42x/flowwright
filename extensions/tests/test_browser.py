@@ -469,18 +469,27 @@ class BrowserProviderActionTests(unittest.TestCase):
 
         shot = self.invoke("browser.screenshot", {
             "path": "shots/main.png", "full_page": True, "timeout_s": 0.5,
+            "name": "main-shot", "label": "Main view", "role": "stage-screenshot",
         })
         shot_path = self.artifacts / "shots" / "main.png"
         self.assertEqual(shot["path"], str(shot_path))
         self.assertTrue(shot_path.is_file())
         self.assertEqual((shot["width"], shot["height"]), (4, 3))
         self.assertGreater(shot["bytes"], 0)
+        self.assertEqual(shot["artifact"]["name"], "main-shot")
+        self.assertEqual(shot["artifact"]["path"], "shots/main.png")
+        self.assertEqual(shot["artifact"]["role"], "stage-screenshot")
+        self.assertEqual(shot["artifact"]["label"], "Main view")
+        self.assertEqual(shot["artifact"]["media_type"], "image/png")
+        self.assertEqual(shot["artifact"]["pointer"], "/steps/0")
         default_shot = self.invoke("browser.screenshot", {})
         self.assertEqual(
             Path(default_shot["path"]),
             self.artifacts / "browser-steps-0.png",
         )
         self.assertTrue(Path(default_shot["path"]).is_file())
+        self.assertEqual(default_shot["artifact"]["name"], "browser-steps-0")
+        self.assertEqual(default_shot["artifact"]["role"], "screenshot")
 
         self.assertEqual(len(self.page.threads), 1)
         self.assertNotIn(threading.get_ident(), self.page.threads)
@@ -696,6 +705,34 @@ class BrowserFlowRunnerTests(unittest.TestCase):
         self.assertTrue(self.state.browsers[0].closed)
         self.assertEqual(self.state.stop_calls, 1)
         self.assertEqual(len(self.state.pages[0].threads), 1)
+
+    def test_flow_runner_step_screenshot_uses_provider_hook(self):
+        result = self.FlowRunner(
+            self.registry, {"browser": self.provider}, artifacts=self.artifacts
+        ).run(self.flow([
+            {
+                "id": "land",
+                "call": "browser.goto",
+                "args": {"url": "/"},
+                "description": "Open the app page",
+                "screenshot": {"name": "landed", "label": "Landed on the page"},
+            },
+        ]))
+        self.assertTrue(result.passed, result.error)
+        shot_path = self.artifacts / "landed.png"
+        self.assertTrue(shot_path.is_file())
+        artifacts = [event.detail for event in result.trace if event.kind == "artifact"]
+        self.assertEqual(len(artifacts), 1)
+        self.assertEqual(artifacts[0]["name"], "landed")
+        self.assertEqual(artifacts[0]["path"], "landed.png")
+        self.assertEqual(artifacts[0]["label"], "Landed on the page")
+        self.assertEqual(artifacts[0]["pointer"], "/steps/0/screenshot")
+        self.assertEqual(artifacts[0]["step_id"], "land")
+        shots = [event.detail for event in result.trace if event.kind == "screenshot"]
+        self.assertEqual(len(shots), 1)
+        self.assertEqual(shots[0]["outcome"], "success")
+        self.assertEqual(shots[0]["width"], 4)
+        self.assertEqual(shots[0]["height"], 3)
 
     def test_flow_runner_captures_browser_failure_evidence(self):
         self.state.on_page = lambda page: setattr(

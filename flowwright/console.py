@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import fmt, ir, schema, source
 from .catalog import build_graph, build_inventory, flow_documents, load_flow
 from .errors import FlowwrightError, InputError
+from .history import HISTORY_SCHEMA, history_report, prune_history
 from .lint import lint_files
 from .matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA, load_matrix
 from .otel import build_document, validate as validate_otel
@@ -726,6 +727,8 @@ class ConsoleState:
             return self._respond_json(
                 self.execution_detail(unquote(path[len("/api/executions/"):]))
             )
+        if path == "/api/history":
+            return self._respond_json(self.history())
         if path == "/api/runs":
             return self._respond_json(self.runs())
         if path == "/api/runs/compare":
@@ -862,6 +865,14 @@ class ConsoleState:
                 raise ConsoleError(400, "save body must be a JSON object")
             status, payload = self.save_flow_document(flow_id, document)
             return self._respond_json(payload, status)
+        if path == "/api/history/prune":
+            try:
+                document = json.loads(body.decode("utf-8")) if body else {}
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ConsoleError(400, f"invalid JSON body: {error}") from error
+            if not isinstance(document, dict):
+                raise ConsoleError(400, "prune body must be a JSON object")
+            return self._respond_json(self.prune_history(document))
         if path == "/api/executions":
             try:
                 document = json.loads(body.decode("utf-8")) if body else None
@@ -1177,6 +1188,54 @@ class ConsoleState:
     def runs(self) -> dict[str, Any]:
         return {"schema": "flowwright.console.runs/v1", "runs": self._run_rows()}
 
+    def history(self) -> dict[str, Any]:
+        root = self.workspace.artifact_root
+        if root is None:
+            return {
+                "schema": HISTORY_SCHEMA,
+                "root": None,
+                "total": 0,
+                "total_bytes": 0,
+                "by_kind": {},
+                "entries": [],
+            }
+        if not root.is_dir():
+            return {
+                "schema": HISTORY_SCHEMA,
+                "root": str(root.resolve()),
+                "total": 0,
+                "total_bytes": 0,
+                "by_kind": {},
+                "entries": [],
+            }
+        return history_report(root)
+
+    def prune_history(self, document: Mapping[str, Any]) -> dict[str, Any]:
+        unknown = set(document) - {"older_than_days", "keep", "kinds", "dry_run"}
+        if unknown:
+            raise ConsoleError(400, f"unknown prune field(s): {sorted(unknown)!r}")
+        root = self.workspace.artifact_root
+        if root is None:
+            raise ConsoleError(400, "workspace has no artifact_root")
+        if not root.is_dir():
+            raise ConsoleError(400, f"artifacts directory does not exist: {root}")
+        kinds = document.get("kinds")
+        if kinds is not None and not isinstance(kinds, list):
+            raise ConsoleError(400, "'kinds' must be a list of run/suite/matrix")
+        dry_run = document.get("dry_run", False)
+        if not isinstance(dry_run, bool):
+            raise ConsoleError(400, "'dry_run' must be a boolean")
+        try:
+            return prune_history(
+                root,
+                older_than_days=document.get("older_than_days"),
+                keep=document.get("keep"),
+                kinds=kinds,
+                dry_run=dry_run,
+            )
+        except ValueError as error:
+            raise ConsoleError(400, str(error)) from error
+
     def _root(self) -> Path | None:
         root = self.workspace.artifact_root
         if root is None or not root.is_dir():
@@ -1237,9 +1296,81 @@ class ConsoleState:
             "outcome": outcome,
             "trace": trace,
             "files": files,
+            "screenshots": self._screenshots(directory, manifest, trace),
             "recording": recording,
             "otel": None if otel is None else {k: v for k, v in otel.items() if k != "document"},
         }
+
+    def _screenshots(
+        self,
+        directory: Path,
+        manifest: Mapping[str, Any],
+        trace: list[Any],
+    ) -> list[dict[str, Any]]:
+        raw_entries = manifest.get("artifact_index")
+        entries: list[dict[str, Any]] = []
+        if isinstance(raw_entries, list):
+            entries = [entry for entry in raw_entries if isinstance(entry, dict)]
+        if not entries:
+            entries = [
+                event["detail"]
+                for event in trace
+                if isinstance(event, dict)
+                and event.get("kind") == "artifact"
+                and isinstance(event.get("detail"), dict)
+            ]
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for entry in entries:
+            relative = entry.get("path")
+            if not isinstance(relative, str) or not relative or relative in seen:
+                continue
+            media_type = str(entry.get("media_type") or "")
+            role = str(entry.get("role") or "")
+            is_image = media_type.startswith("image/") or relative.lower().endswith(
+                (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+            )
+            if not is_image and "screenshot" not in role:
+                continue
+            candidate = (directory / relative).resolve()
+            if not candidate.is_relative_to(directory) or not candidate.is_file():
+                continue
+            seen.add(relative)
+            row: dict[str, Any] = {
+                "name": entry.get("name") or candidate.name,
+                "path": relative,
+                "media_type": media_type or "image/png",
+                "role": role or "screenshot",
+                "label": entry.get("label") or "",
+                "context": entry.get("context") or "default",
+                "pointer": entry.get("pointer") or "",
+            }
+            if entry.get("step_id"):
+                row["step_id"] = entry["step_id"]
+            rows.append(row)
+        image_suffixes = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+        for path in sorted(directory.rglob("*")):
+            if not path.is_file():
+                continue
+            try:
+                resolved_path = path.resolve()
+                if not resolved_path.is_relative_to(directory):
+                    continue
+                relative = resolved_path.relative_to(directory).as_posix()
+            except OSError:
+                continue
+            if relative in seen or path.suffix.lower() not in image_suffixes:
+                continue
+            rows.append({
+                "name": path.stem,
+                "path": relative,
+                "media_type": _CONTENT_TYPES.get(path.suffix.lower(), "image/png"),
+                "role": "screenshot",
+                "label": "",
+                "context": "default",
+                "pointer": "",
+            })
+        return rows
 
     def run_otel(self, name: str) -> dict[str, Any]:
         directory = self._run_directory(name)

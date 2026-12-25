@@ -506,5 +506,107 @@ child.release(keep_alive=True)
             manager.acquire("pool")
 
 
+class PreStopGuardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.now = 1000.0
+        self.state = driver_state()
+        self.refusals: list[str] = []
+        driver = self.guarded_driver()
+
+    def guarded_driver(self):
+        refusals = self.refusals
+
+        class GuardedDriver(FakeDriver):
+            def pre_stop(self, record):
+                if refusals:
+                    return refusals.pop(0)
+                return None
+
+        return GuardedDriver(self.state)
+
+    def manager(self) -> HostManager:
+        return HostManager(
+            self.root,
+            self.guarded_driver(),
+            clock=lambda: self.now,
+            auto_renew=False,
+        )
+
+    def test_explicit_stop_refusal_keeps_record_with_reason_and_retries(self):
+        manager = self.manager()
+        lease = manager.acquire("pool")
+        lease.release(keep_alive=True)
+        self.refusals.append("user has unsaved edits")
+        self.assertFalse(manager.stop("pool"))
+        records = manager.records()
+        self.assertEqual([(record.pid, record.keep_reason) for record in records], [
+            (1, "user has unsaved edits"),
+        ])
+        self.assertEqual(self.state["stopped"], [])
+        self.assertIn(1, self.state["alive"])
+
+        self.assertTrue(manager.stop("pool"))
+        self.assertEqual(manager.records(), [])
+        self.assertEqual(self.state["stopped"], [1])
+
+    def test_idle_sweep_refusal_keeps_record_and_later_sweep_stops(self):
+        manager = self.manager()
+        lease = manager.acquire("pool", idle_ttl_s=20.0)
+        lease.release(keep_alive=True)
+        self.now += 21.0
+        self.refusals.append("pre-existing user dirty package")
+        self.assertEqual(manager.sweep(), [])
+        records = manager.records()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].keep_reason, "pre-existing user dirty package")
+        self.assertEqual(self.state["stopped"], [])
+
+        self.assertEqual([record.pid for record in manager.sweep()], [1])
+        self.assertEqual(manager.records(), [])
+        self.assertEqual(self.state["stopped"], [1])
+
+    def test_expired_lease_sweep_refusal_clears_lease_and_keeps_record(self):
+        manager = self.manager()
+        lease = manager.acquire("pool", lease_ttl_s=10.0)
+        self.now += 11.0
+        self.refusals.append("waiting for human")
+        self.assertEqual(manager.sweep(), [])
+        records = manager.records()
+        self.assertEqual([(record.pid, record.keep_reason) for record in records], [
+            (1, "waiting for human"),
+        ])
+        self.assertIsNone(records[0].lease_token)
+        self.assertEqual(self.state["stopped"], [])
+        self.assertTrue(manager.stop("pool"))
+        self.assertEqual(self.state["stopped"], [1])
+
+    def test_guard_failure_refuses_stop_and_external_hosts_skip_guard(self):
+        class BrokenGuard(FakeDriver):
+            def pre_stop(self, record):
+                raise RuntimeError("bridge unavailable")
+
+        manager = HostManager(
+            self.root, BrokenGuard(self.state), clock=lambda: self.now, auto_renew=False
+        )
+        lease = manager.acquire("pool")
+        lease.release(keep_alive=True)
+        self.assertFalse(manager.stop("pool"))
+        self.assertIn("pre-stop guard failed", manager.records()[0].keep_reason)
+        self.assertEqual(self.state["stopped"], [])
+
+        self.state["alive"].add(77)
+        self.state["discovery"] = HostDiscovery(pid=77, data={"port": 1777})
+        external = manager.acquire("editor", spec={"project": "demo"}, idle_ttl_s=20.0)
+        self.assertTrue(external.external)
+        external.release(keep_alive=True)
+        self.now += 21.0
+        swept = manager.sweep()
+        self.assertIn(77, [record.pid for record in swept])
+        self.assertEqual(self.state["stopped"], [])
+        self.assertIn(77, self.state["alive"])
+
 if __name__ == "__main__":
     unittest.main()

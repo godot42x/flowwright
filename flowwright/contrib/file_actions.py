@@ -73,6 +73,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "file.exists",
         exists,
+        description='Check whether a filesystem path exists.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -87,6 +88,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "file.read_text",
         read_text_action,
+        description='Read a UTF-8 text file and return its contents.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -102,6 +104,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "file.read_json",
         read_json_action,
+        description='Read and parse a JSON file.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -114,6 +117,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "file.write_text",
         write_text_action,
+        description='Write or append text to a file (guarded mutation).',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -132,6 +136,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "file.glob",
         glob_action,
+        description='List files matching a glob pattern.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -148,6 +153,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "file.assert_contains",
         assert_contains,
+        description='Assert that a text file contains or omits a substring.',
         args_schema={
             "type": "object",
             "additionalProperties": False,

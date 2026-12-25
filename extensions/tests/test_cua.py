@@ -1148,6 +1148,9 @@ class CuaActionTests(CuaTestCase):
         self.assertEqual(result["screenshot"]["width"], 3)
         self.assertEqual(result["screenshot"]["height"], 2)
         self.assertNotIn("screenshot_png_b64", result)
+        self.assertEqual(result["artifact"]["name"], "state")
+        self.assertEqual(result["artifact"]["path"], "shots/state.png")
+        self.assertEqual(result["artifact"]["role"], "screenshot")
         self.assertEqual(saved.read_bytes(), PNG)
         first = self.tool_calls("get_window_state")[-1]["arguments"]
         self.assertEqual(first["pid"], 7)
@@ -2045,6 +2048,49 @@ class CuaFlowRunnerTests(CuaTestCase):
             "run": {"provider": "cua", "target": target},
             "steps": steps,
         }
+
+    def test_flow_runner_step_screenshot_uses_provider_hook(self):
+        self.set_state(
+            responses={
+                "start_session": {"structured": {}},
+                "get_screen_size": {"structured": {"width": 1920, "height": 1080}},
+                "get_desktop_state": {"structured": {}},
+            }
+        )
+        from flowwright.runner import FlowRunner
+
+        result = FlowRunner(
+            self.registry, {"cua": self.provider}, artifacts=self.artifacts
+        ).run(
+            self.flow(
+                [
+                    {
+                        "id": "measure",
+                        "call": "cua.screen_size",
+                        "args": {},
+                        "description": "Read the desktop screen size",
+                        "screenshot": {"name": "desktop", "label": "Desktop after size"},
+                    },
+                ]
+            )
+        )
+        self.assertTrue(result.passed, result.error)
+        shot_path = self.artifacts / "desktop.png"
+        self.assertTrue(shot_path.is_file())
+        self.assertEqual(shot_path.read_bytes(), PNG)
+        artifacts = [event.detail for event in result.trace if event.kind == "artifact"]
+        self.assertEqual(len(artifacts), 1)
+        self.assertEqual(artifacts[0]["name"], "desktop")
+        self.assertEqual(artifacts[0]["path"], "desktop.png")
+        self.assertEqual(artifacts[0]["pointer"], "/steps/0/screenshot")
+        self.assertEqual(artifacts[0]["step_id"], "measure")
+        shots = [event.detail for event in result.trace if event.kind == "screenshot"]
+        self.assertEqual(len(shots), 1)
+        self.assertEqual(shots[0]["outcome"], "success")
+        self.assertEqual(shots[0]["width"], 3)
+        self.assertEqual(shots[0]["height"], 2)
+        desktop_calls = self.tool_calls("get_desktop_state")
+        self.assertEqual(len(desktop_calls), 1)
 
     def test_flow_runner_runs_cua_actions_across_targets(self):
         self.set_state(

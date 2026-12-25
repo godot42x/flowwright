@@ -2,10 +2,13 @@
 
 A runner never starts a session itself: it asks the provider selected by the Flow's
 `run.provider` to build, set up, open and close. Providers may also implement the optional
-`capture_failure` hook to write evidence while the failed session is still open, and the
+`capture_failure` hook to write evidence while the failed session is still open, the
+optional `capture_screenshot` hook for step-level screenshots, and the
 optional `abort` hook to stop a timed-out or cancelled session before close. Providers
-that drive real-time systems may implement the optional `clock` hook to expose a
-monotonic provider/game clock for `wait` timeouts.
+that keep hosts warm across Flows may implement the optional `prepare` hook (run after
+open, before the first Flow step) and `session_report` hook (recorded in trace/outcome).
+Providers that drive real-time systems may implement the optional `clock` hook to expose
+a monotonic provider/game clock for `wait` timeouts.
 """
 
 from __future__ import annotations
@@ -56,6 +59,30 @@ class EvidenceRequest:
 
 
 @dataclasses.dataclass(frozen=True)
+class ScreenshotRequest:
+    """One step-level ``screenshot`` capture handed to an optional provider hook.
+
+    ``path`` is an absolute target file inside the run artifacts directory. ``when`` is
+    the matched step outcome (``success`` or ``failure``) that triggered the capture.
+    Providers that set ``supports_screenshots = True`` write the image there (PNG by
+    default) and may return a mapping with extra metadata such as ``width``/``height``,
+    a path inside the artifacts directory, raw PNG bytes, or ``None``.
+    """
+
+    name: str
+    label: str
+    role: str
+    when: str
+    flow_id: str
+    pointer: str
+    path: Path
+    context: str | None = None
+    step_id: str | None = None
+    full_page: bool = False
+    artifacts: Path | None = None
+
+
+@dataclasses.dataclass(frozen=True)
 class CloseOutcome:
     clean: bool
     reason: str = ""
@@ -102,6 +129,7 @@ class BaseProvider:
     capabilities: frozenset[str] = frozenset()
     supports_events: bool = False
     supports_evidence: bool = False
+    supports_screenshots: bool = False
 
     def build(self, run: Mapping[str, Any]) -> None:
         pass
@@ -111,6 +139,23 @@ class BaseProvider:
 
     def open(self, run: Mapping[str, Any]) -> Any:
         return object()
+
+    def prepare(self, session: Any, run: Mapping[str, Any]) -> None:
+        """Optional hook to reset an opened session before the first Flow step.
+
+        Called once per opened session, after ``open`` and before any step or
+        ``finally`` block executes. Providers that keep a host warm across Flows use
+        this to bring an adopted host back to a known starting state; raising from the
+        hook fails the run without executing Flow steps. The default is a no-op.
+        """
+
+    def session_report(self, session: Any) -> Mapping[str, Any] | None:
+        """Optional session metadata recorded in the run trace and context outcome.
+
+        Providers report whether the session was reused or launched, its endpoint,
+        pid, ownership, keep-alive state and idle deadline. The default returns None.
+        """
+        return None
 
     def close(self, session: Any) -> CloseOutcome:
         return CloseOutcome(True)
@@ -148,6 +193,17 @@ class BaseProvider:
         """
         raise AssertionError(
             "capture_evidence must be overridden when supports_evidence is True"
+        )
+
+    def capture_screenshot(self, session: Any, request: ScreenshotRequest) -> Any:
+        """Optional hook for step-level ``screenshot`` modifiers.
+
+        Providers opt in by setting ``supports_screenshots = True`` and overriding this
+        method. Write the image to ``request.path`` (or return bytes) and optionally
+        return a mapping with extra metadata. Runs without screenshots stay valid.
+        """
+        raise AssertionError(
+            "capture_screenshot must be overridden when supports_screenshots is True"
         )
 
     def check_requirement(

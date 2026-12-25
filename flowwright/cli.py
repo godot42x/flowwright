@@ -31,6 +31,7 @@ from .errors import ConfigurationError, FlowwrightError, InputError, UsageError
 from .evidence import run_directory, write_evidence
 from .faults import FaultRegistry, parse_fault
 from .fmt import format_text
+from .history import KINDS as HISTORY_KINDS, prune_history
 from .hooks import check_staged_flow_descriptions
 from .lint import lint_files
 from .matrix import execute_matrix, merge_summaries
@@ -918,6 +919,23 @@ def build_parser() -> argparse.ArgumentParser:
     otel_check.add_argument("path", metavar="FILE")
     otel_check.set_defaults(func=_cmd_otel_check)
 
+    prune = subparsers.add_parser(
+        "prune", help="Delete old or surplus run, suite and matrix result directories."
+    )
+    prune.add_argument("--workspace", metavar="FILE",
+                       help="Workspace file; its artifact_root is the default root.")
+    prune.add_argument("--artifacts", metavar="DIR",
+                       help="Artifact root to prune; defaults to workspace artifact_root.")
+    prune.add_argument("--older-than-days", type=float, metavar="DAYS",
+                       help="Select result directories at least DAYS days old.")
+    prune.add_argument("--keep", type=int, metavar="N",
+                       help="Keep the newest N result directories per kind.")
+    prune.add_argument("--kind", action="append", default=None, choices=HISTORY_KINDS,
+                       help="Limit pruning to a result kind (repeatable).")
+    prune.add_argument("--dry-run", action="store_true",
+                       help="Report candidates without deleting anything.")
+    prune.set_defaults(func=_cmd_prune)
+
     console = subparsers.add_parser("console", help="Serve the local workspace console and execution queue.")
     console.add_argument("--workspace", required=True, metavar="FILE")
     console.add_argument("--host", default="127.0.0.1", help="Bind address (default: loopback).")
@@ -993,6 +1011,32 @@ def build_parser() -> argparse.ArgumentParser:
     replay.set_defaults(func=_cmd_replay)
 
     return parser
+
+
+def _cmd_prune(args: argparse.Namespace) -> int:
+    workspace = load_workspace(Path(args.workspace)) if args.workspace else None
+    if args.artifacts:
+        root = Path(args.artifacts)
+    elif workspace is not None and workspace.artifact_root is not None:
+        root = workspace.artifact_root
+    elif workspace is not None:
+        raise UsageError("workspace has no artifact_root; pass --artifacts")
+    else:
+        raise UsageError("--workspace or --artifacts is required")
+    try:
+        report = prune_history(
+            root,
+            older_than_days=args.older_than_days,
+            keep=args.keep,
+            kinds=args.kind,
+            dry_run=args.dry_run,
+        )
+    except ValueError as error:
+        raise UsageError(str(error)) from error
+    payload = workspace.redactor.redact(report) if workspace is not None else report
+    json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 2 if report["failures"] else 0
 
 
 def main(argv: list[str] | None = None) -> int:

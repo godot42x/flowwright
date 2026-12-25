@@ -36,6 +36,7 @@ flowwright suite suites/smoke.suite.json --workspace flowwright.workspace.json \
   --artifacts artifacts --report-dir artifacts/reports
 flowwright report artifacts/suite-*/summary.json --report-dir artifacts/report-check
 flowwright replay artifacts/run-*/recording.json --workspace flowwright.workspace.json --artifacts artifacts-replay
+flowwright prune --workspace flowwright.workspace.json --keep 10 --dry-run
 flowwright console --workspace flowwright.workspace.json --port 8765
 ```
 
@@ -73,7 +74,10 @@ named-context files under `contexts/<name>/`).
   `driver.detach`; never kill an external instance. A conflicting non-adoptable instance
   raises `HostConflictError` before `start`; report the conflict instead of terminating
   the occupant. Derive keys from canonical resource identity and choose project vs machine
-  scope deliberately.
+  scope deliberately. Optional provider `prepare(session, run)` / `session_report(session)`
+  hooks reset warm sessions and report lifecycle metadata; optional `HostDriver.pre_stop`
+  guards owned stops (return a reason to keep, `(reason, True)` for a permanent handoff)
+  and external hosts remain detach-only.
 - **Multi-context Flows are one Flow, many sessions.** `run.contexts` opens providers in
   declaration order and closes them in reverse; step `context` (or the default context)
   routes calls. Failure capture runs for every opened context before `finally`, and named
@@ -104,18 +108,37 @@ named-context files under `contexts/<name>/`).
   `/api/suite-results` remain compatibility endpoints behind `/api/test-plans`.
 
 - **Modifiers are runner-level, not provider contracts.** `assert`, `retry`,
-  `timeout_s`, `continue_on_failure`, `finally`, `evidence` and `wait` semantics are
-  implemented by the runner over any Action/provider; do not require downstream
-  environments to implement them. Optional provider hooks (`await_event` with
-  `supports_events`, `capture_evidence` with `supports_evidence`) must always have a
-  Flow-level or runner-level fallback (for example `await.fallback` polling or
-  runner-recorded evidence state). New node kinds/fields use explicit `kind`/`id`
-  (`flowwright/ir.py`); legacy Flows without `kind` must stay readable and `fmt` writes
-  canonical form.
+  `timeout_s`, `continue_on_failure`, `finally`, `evidence`, `screenshot` and `wait`
+  semantics are implemented by the runner over any Action/provider; do not require
+  downstream environments to implement them. Optional provider hooks (`await_event`
+  with `supports_events`, `capture_evidence` with `supports_evidence`,
+  `capture_screenshot` with `supports_screenshots`) must always have a Flow-level or
+  runner-level fallback (for example `await.fallback` polling, runner-recorded
+  evidence state, or omitting the `screenshot` modifier). New node kinds/fields use
+  explicit `kind`/`id` (`flowwright/ir.py`); legacy Flows without `kind` must stay
+  readable and `fmt` writes canonical form. Step screenshots are recorded through the
+  artifact index with `pointer`/`step_id`; Action-level screenshots must call
+  `ActionContext.record_artifact`.
+- **Action descriptions are linted.** Every registered Action sets
+  `ActionSpec.description` (snapshot `description`); `FLOW-046` reports referenced
+  Actions without one, including through `hook-step-descriptions`. The console Actions
+  view renders and searches descriptions.
+- **Descriptions support i18n.** Flow/suite `title` and `description`, step/branch
+  `description` and `ActionSpec.description` accept a string or a locale map such as
+  `{"zh-CN": "...", "en": "..."}` (`flowwright/i18n.py`; console resolves against its
+  language toggle / `?lang=`). `FLOW-035`/`FLOW-046` require at least one non-blank
+  locale; `fmt`, graph, hash and lint keep the map intact.
+- **Console UI changes need real-browser coverage.** `tests/test_console_browser.py`
+  drives the shipped console through deep links (`?flow=`, `?run=`, `?view=actions`,
+  `?view=history&tab=cleanup`) in headless Chrome/Chromium/Edge and asserts the rendered
+  DOM. Update it when adding or changing views; pure static/API assertions alone do not
+  catch frontend template errors.
 - **Action metadata drives project constraints.** Declare forbidden Actions/argument
   substrings or runtime-derived/paired arguments via `ActionSpec.metadata` so `lint`
   enforces `FLOW-044`/`FLOW-045`; do not add project-specific text scans to Flows or
-  tests. Keep snapshot metadata in sync with registry metadata (`snapshot --check`).
+  tests. Keep snapshot metadata and descriptions in sync with the registry
+  (`snapshot --check`). History pruning lives in `flowwright/history.py` and only removes
+  recognized run/suite/matrix directories directly under the resolved `artifact_root`.
 - **API version policy is explicit.** Additive public changes keep
   `flowwright.API_VERSION`; breaking changes bump it. See
   [docs/api-version-policy.md](docs/api-version-policy.md). Adapters declare
@@ -136,6 +159,7 @@ named-context files under `contexts/<name>/`).
 - [GhostTown handoff checklist](docs/ghosttown-handoff.md) — integration steps for the
   first downstream project.
 - Source entry points: `flowwright/sdk.py` (adapter starter/conformance),
-  `flowwright/ir.py` (Step IR helpers), `flowwright/hosting.py` (host ownership),
+  `flowwright/ir.py` (Step IR helpers), `flowwright/history.py` (artifact history
+  prune), `flowwright/hosting.py` (host ownership),
   `flowwright/suite.py` (test plans), `flowwright/matrix.py` (legacy compatibility),
   `flowwright/workspace.py` (manifests).

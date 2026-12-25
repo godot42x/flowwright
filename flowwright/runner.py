@@ -37,7 +37,14 @@ from .errors import (
     RetryError,
 )
 from .eval import evaluate_expression, evaluate_value
-from .provider import CloseOutcome, EventRequest, EvidenceRequest, FailureContext, Provider
+from .provider import (
+    CloseOutcome,
+    EventRequest,
+    EvidenceRequest,
+    FailureContext,
+    Provider,
+    ScreenshotRequest,
+)
 from .redaction import Redactor
 from .trace import TraceEvent, TraceWriter
 
@@ -57,6 +64,17 @@ def _validate_declared_schemas(flow: Mapping[str, Any], label: str) -> None:
                 raise ExecutionError(f"{label} {key} schema: {reason}")
 
 
+def _default_screenshot_name(step_id: str | None, pointer: str, index: int) -> str:
+    if step_id:
+        base = step_id
+    else:
+        cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "-", pointer.strip("/").replace("/", "-"))
+        base = cleaned or "step"
+        if not re.match(r"[A-Za-z0-9]", base):
+            base = f"step-{base}"
+    return base if index == 0 else f"{base}-{index + 1}"
+
+
 @dataclasses.dataclass(frozen=True)
 class ContextOutcome:
     name: str
@@ -65,6 +83,7 @@ class ContextOutcome:
     close_error: str | None = None
     failure_capture: dict[str, Any] | None = None
     artifacts: str | None = None
+    session_report: dict[str, Any] | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -96,6 +115,7 @@ class _OpenedContext:
     close_outcome: CloseOutcome | None = None
     close_error: str | None = None
     failure_capture: dict[str, Any] | None = None
+    session_report: dict[str, Any] | None = None
 
 
 class _ContextSessions:
@@ -554,7 +574,38 @@ class FlowRunner:
                 provider.setup(provider_run)
                 trace.add("provider.open", flow_id, "", detail=detail)
                 session = provider.open(provider_run)
-                opened.append(_OpenedContext(run_context, provider, session))
+                item = _OpenedContext(run_context, provider, session)
+                opened.append(item)
+                prepare_hook = getattr(provider, "prepare", None)
+                if callable(prepare_hook):
+                    trace.add("provider.prepare", flow_id, "", detail=detail)
+                    try:
+                        prepare_hook(session, provider_run)
+                    except Exception as caught:
+                        trace.add(
+                            "provider.prepare",
+                            flow_id,
+                            "",
+                            status="error",
+                            detail={"error": str(caught), **(detail or {})},
+                        )
+                        raise
+                report_hook = getattr(provider, "session_report", None)
+                if callable(report_hook):
+                    report = report_hook(session)
+                    if report is not None:
+                        if not isinstance(report, Mapping):
+                            raise ExecutionError(
+                                "provider.session_report must return a mapping or None"
+                            )
+                        report_dict = dict(report)
+                        item.session_report = report_dict
+                        trace.add(
+                            "provider.session",
+                            flow_id,
+                            "",
+                            detail={**report_dict, **(detail or {})},
+                        )
             sessions = _ContextSessions(opened, context_specs.default, legacy)
             abort_lock = threading.Lock()
             aborted_names: set[str] = set()
@@ -738,6 +789,39 @@ class FlowRunner:
                         exit_code = 2
                         category = "environment"
                         error_message = f"provider close failed: {caught}"
+                # session_report is sampled before steps (and before close); providers
+                # that release a host may only know final idle/release facts afterwards.
+                report_hook = getattr(item.provider, "session_report", None)
+                if item.session_report is not None and callable(report_hook):
+                    try:
+                        refreshed = report_hook(item.session)
+                    except Exception as caught:
+                        trace.add(
+                            "provider.session",
+                            flow_id,
+                            "",
+                            status="error",
+                            detail={
+                                "error": str(caught),
+                                "phase": "close",
+                                **(extra or {}),
+                            },
+                        )
+                    else:
+                        if isinstance(refreshed, Mapping):
+                            refreshed_dict = dict(refreshed)
+                            if refreshed_dict != item.session_report:
+                                item.session_report = refreshed_dict
+                                trace.add(
+                                    "provider.session",
+                                    flow_id,
+                                    "",
+                                    detail={
+                                        **refreshed_dict,
+                                        "phase": "close",
+                                        **(extra or {}),
+                                    },
+                                )
         if error_message is None and control.continued_failures:
             categories = {item.get("category") for item in control.continued_failures}
             non_assertion = sorted(
@@ -775,6 +859,7 @@ class FlowRunner:
                 close_error=item.close_error,
                 failure_capture=item.failure_capture,
                 artifacts=None if legacy_close else context_artifacts_path(item.context.name),
+                session_report=item.session_report,
             )
             for item in opened
         )
@@ -921,6 +1006,27 @@ class FlowRunner:
             except Exception as caught:
                 cleanup_error = run_step_finally()
                 try:
+                    self._capture_screenshots(
+                        step.get("screenshot"),
+                        "failure",
+                        environment,
+                        flow_id,
+                        pointer,
+                        trace,
+                        session,
+                        step_control,
+                        context_override=step.get("context"),
+                        step_id=node_id,
+                    )
+                except Exception as screenshot_error:
+                    trace.add(
+                        "screenshot.error",
+                        flow_id,
+                        pointer,
+                        status="error",
+                        detail={"error": str(screenshot_error), **step_detail},
+                    )
+                try:
                     self._capture_evidence(
                         step.get("evidence"),
                         "failure",
@@ -992,6 +1098,18 @@ class FlowRunner:
                     )
                     raise cleanup_error
                 try:
+                    self._capture_screenshots(
+                        step.get("screenshot"),
+                        "success",
+                        environment,
+                        flow_id,
+                        pointer,
+                        trace,
+                        session,
+                        step_control,
+                        context_override=step.get("context"),
+                        step_id=node_id,
+                    )
                     self._capture_evidence(
                         step.get("evidence"),
                         "success",
@@ -1313,6 +1431,205 @@ class FlowRunner:
         value = evaluate_value(step.get("value"), environment)
         environment[name] = value
         trace.add("let", flow_id, pointer, detail={"name": name})
+
+    def _capture_screenshots(
+        self,
+        value: Any,
+        event: str,
+        environment: dict[str, Any],
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+        session: Any,
+        control: _RunControl,
+        *,
+        context_override: str | None = None,
+        step_id: str | None = None,
+    ) -> None:
+        if value is None:
+            return
+        if not isinstance(value, (Mapping, list)):
+            raise ExecutionError(f"{pointer}/screenshot: must be an object or list of objects")
+        specs = value if isinstance(value, list) else [value]
+        if not specs:
+            raise ExecutionError(f"{pointer}/screenshot: list must not be empty")
+        for index, spec in enumerate(specs):
+            if not isinstance(spec, Mapping):
+                raise ExecutionError(f"{pointer}/screenshot: must be an object or list of objects")
+            spec_pointer = (
+                f"{pointer}/screenshot/{index}" if isinstance(value, list) else f"{pointer}/screenshot"
+            )
+            when = spec.get("when", "always")
+            if when not in ("success", "failure", "always"):
+                raise ExecutionError(
+                    f"{spec_pointer}/when: must be 'success', 'failure' or 'always'"
+                )
+            if when != "always" and when != event:
+                continue
+            self._capture_one_screenshot(
+                spec,
+                spec_pointer,
+                index,
+                event,
+                flow_id,
+                pointer,
+                trace,
+                session,
+                context_override=context_override,
+                step_id=step_id,
+            )
+
+    def _capture_one_screenshot(
+        self,
+        spec: Mapping[str, Any],
+        spec_pointer: str,
+        index: int,
+        event: str,
+        flow_id: str,
+        pointer: str,
+        trace: TraceWriter,
+        session: Any,
+        *,
+        context_override: str | None,
+        step_id: str | None,
+    ) -> None:
+        raw_name = spec.get("name")
+        if raw_name is None:
+            raw_name = _default_screenshot_name(step_id, pointer, index)
+        if not isinstance(raw_name, str) or not ir.STEP_ID_PATTERN.fullmatch(raw_name):
+            raise ExecutionError(f"{spec_pointer}/name: invalid screenshot name {raw_name!r}")
+        name = raw_name
+        label = spec.get("label", name)
+        if not isinstance(label, str):
+            raise ExecutionError(f"{spec_pointer}/label: must be a string")
+        role = spec.get("role", "screenshot")
+        if not isinstance(role, str) or not role.strip():
+            raise ExecutionError(f"{spec_pointer}/role: must be a non-empty string")
+        full_page = spec.get("full_page", False)
+        if not isinstance(full_page, bool):
+            raise ExecutionError(f"{spec_pointer}/full_page: must be a boolean")
+        if self.artifacts is None:
+            raise ActionError(
+                "environment",
+                f"{spec_pointer}: screenshot capture requires a run artifacts directory",
+            )
+        opened = None
+        if isinstance(session, _ContextSessions):
+            selector = {"context": context_override} if context_override else {}
+            opened = session.resolve(selector, pointer)
+        context_name = opened.context.name if opened is not None else "default"
+        provider = opened.provider if opened is not None else None
+        provider_session = opened.session if opened is not None else None
+        if (
+            provider is None
+            or getattr(provider, "supports_screenshots", False) is not True
+            or not callable(getattr(provider, "capture_screenshot", None))
+        ):
+            raise ActionError(
+                "environment",
+                f"{spec_pointer}: provider does not support screenshots (supports_screenshots)",
+            )
+        root = Path(self.artifacts).resolve()
+        legacy = getattr(session, "legacy", True)
+        default_name = getattr(session, "_default", "default")
+        target_dir = root
+        if not legacy and context_name != default_name:
+            target_dir = root / context_artifacts_path(context_name)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = (target_dir / f"{name}.png").resolve()
+        try:
+            target.relative_to(root)
+        except ValueError as error:
+            raise ActionError(
+                "environment",
+                f"{spec_pointer}: screenshot path must stay inside artifacts directory {root}",
+            ) from error
+        request = ScreenshotRequest(
+            name=name,
+            label=label,
+            role=role,
+            when=event,
+            flow_id=flow_id,
+            pointer=spec_pointer,
+            path=target,
+            context=context_name,
+            step_id=step_id,
+            full_page=full_page,
+            artifacts=self.artifacts,
+        )
+        result = provider.capture_screenshot(provider_session, request)
+        raw_path = target
+        metadata: dict[str, Any] = {}
+        if isinstance(result, Mapping):
+            metadata = dict(result)
+            override = result.get("path")
+            if isinstance(override, str) and override.strip():
+                candidate = Path(override.strip())
+                raw_path = candidate if candidate.is_absolute() else (root / candidate)
+        elif isinstance(result, (bytes, bytearray)):
+            try:
+                target.write_bytes(bytes(result))
+            except OSError as error:
+                raise ActionError(
+                    "environment", f"{spec_pointer}: cannot write screenshot {target}: {error}"
+                ) from error
+        elif isinstance(result, (str, Path)) and str(result).strip():
+            candidate = Path(str(result))
+            raw_path = candidate if candidate.is_absolute() else (root / candidate)
+        elif result is not None:
+            raise ActionError(
+                "infrastructure",
+                f"{spec_pointer}: capture_screenshot must return a mapping, path, bytes or None",
+            )
+        resolved = raw_path.resolve()
+        try:
+            relative = resolved.relative_to(root).as_posix()
+        except ValueError as error:
+            raise ActionError(
+                "environment",
+                f"{spec_pointer}: screenshot path must stay inside artifacts directory {root}",
+            ) from error
+        if not resolved.is_file():
+            raise ActionError(
+                "environment",
+                f"{spec_pointer}: capture_screenshot did not write {relative}",
+            )
+        digest = hashlib.sha256()
+        with resolved.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        media_type = {
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".webp": "image/webp",
+            ".bmp": "image/bmp",
+        }.get(resolved.suffix.lower(), "image/png")
+        entry: dict[str, Any] = {
+            "name": name,
+            "path": relative,
+            "media_type": media_type,
+            "role": role.strip(),
+            "label": label,
+            "context": context_name or "default",
+            "pointer": spec_pointer,
+            "size": resolved.stat().st_size,
+            "sha256": digest.hexdigest(),
+        }
+        if step_id is not None:
+            entry["step_id"] = step_id
+        trace.add("artifact", flow_id, spec_pointer, detail=dict(entry))
+        detail: dict[str, Any] = {
+            "name": name,
+            "when": spec.get("when", "always"),
+            "outcome": event,
+            "path": relative,
+        }
+        for key in ("width", "height"):
+            value = metadata.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                detail[key] = value
+        trace.add("screenshot", flow_id, spec_pointer, detail=detail)
 
     def _capture_evidence(
         self,

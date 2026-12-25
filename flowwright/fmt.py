@@ -44,6 +44,7 @@ STEP_ORDER = (
     "assert",
     "retry",
     "evidence",
+    "screenshot",
     "continue_on_failure",
     "finally",
 )
@@ -67,6 +68,7 @@ WAIT_ORDER = (
 AWAIT_ORDER = ("event", "filter", "timeout_s", "bind", "message", "fallback")
 AWAIT_FALLBACK_ORDER = ("call", "args", "until", "poll_ms", "max_backoff_ms", "jitter", "clock")
 EVIDENCE_ORDER = ("name", "label", "role", "bind", "when", "state", "capture", "provider")
+SCREENSHOT_ORDER = ("name", "label", "role", "when", "full_page")
 CAPTURE_ORDER = ("call", "args")
 CONTEXT_ORDER = ("provider", "target", "requirements")
 
@@ -84,6 +86,7 @@ ORDER = {
     "await": AWAIT_ORDER,
     "awaitFallback": AWAIT_FALLBACK_ORDER,
     "evidenceSpec": EVIDENCE_ORDER,
+    "screenshotSpec": SCREENSHOT_ORDER,
     "evidenceCapture": CAPTURE_ORDER,
     "free": (),
 }
@@ -113,6 +116,8 @@ def _child_context(context: str, key: str, value: Any) -> str:
             return "assert"
         if key == "retry":
             return "retry"
+        if key == "screenshot":
+            return "screenshot-many"
         if key == "parallel":
             return "parallel"
         if key == "wait":
@@ -174,6 +179,8 @@ def _canonical(value: Any, context: str) -> Any:
             value = ir.canonical_step(value)
         if context == "evidence-many":
             return _canonical(value, "evidenceSpec")
+        if context == "screenshot-many":
+            return _canonical(value, "screenshotSpec")
         if context == "contexts":
             return {
                 name: _canonical(entry, "context")
@@ -189,6 +196,8 @@ def _canonical(value: Any, context: str) -> Any:
     if isinstance(value, list):
         if context == "evidence-many":
             return [_canonical(item, "evidenceSpec") for item in value]
+        if context == "screenshot-many":
+            return [_canonical(item, "screenshotSpec") for item in value]
         if context == "step-list":
             return [_canonical(item, "step") for item in value]
         if context == "branch-list":

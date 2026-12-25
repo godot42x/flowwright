@@ -285,8 +285,11 @@ def _node(
         step_id = ir.step_id(step)
         if step_id is not None:
             row["step_id"] = step_id
-        if isinstance(step.get("description"), str):
-            row["description"] = step["description"]
+        description = step.get("description")
+        if isinstance(description, str):
+            row["description"] = description
+        elif isinstance(description, Mapping):
+            row["description"] = dict(description)
         assertion = step.get("assert")
         if isinstance(assertion, Mapping) and isinstance(assertion.get("message"), str):
             row["assert_message"] = assertion["message"]

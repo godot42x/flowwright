@@ -163,6 +163,7 @@ def context_outcomes_payload(outcomes: Iterable[Any] | None) -> list[dict[str, A
             close_error = outcome.get("close_error")
             failure_capture = outcome.get("failure_capture")
             artifacts = outcome.get("artifacts")
+            session_report = outcome.get("session_report")
         else:
             name = str(getattr(outcome, "name", ""))
             provider = str(getattr(outcome, "provider", ""))
@@ -170,6 +171,7 @@ def context_outcomes_payload(outcomes: Iterable[Any] | None) -> list[dict[str, A
             close_error = getattr(outcome, "close_error", None)
             failure_capture = getattr(outcome, "failure_capture", None)
             artifacts = getattr(outcome, "artifacts", None)
+            session_report = getattr(outcome, "session_report", None)
         row: dict[str, Any] = {"name": name, "provider": provider}
         if isinstance(artifacts, str) and artifacts:
             row["artifacts"] = artifacts
@@ -179,6 +181,10 @@ def context_outcomes_payload(outcomes: Iterable[Any] | None) -> list[dict[str, A
             row["close_error"] = str(close_error)
         if failure_capture is not None:
             row["failure_capture"] = dict(failure_capture) if isinstance(failure_capture, Mapping) else failure_capture
+        if session_report is not None:
+            row["session_report"] = (
+                dict(session_report) if isinstance(session_report, Mapping) else session_report
+            )
         rows.append(row)
     return rows
 

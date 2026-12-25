@@ -27,7 +27,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Assert the page has no console or page errors."
     },
     {
       "name": "browser.attribute",
@@ -110,7 +111,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Read an attribute value from an element."
     },
     {
       "name": "browser.click",
@@ -198,7 +200,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Click an element matching a selector."
     },
     {
       "name": "browser.console",
@@ -230,7 +233,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Read captured browser console entries and error counts."
     },
     {
       "name": "browser.count",
@@ -302,7 +306,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Count elements matching a selector."
     },
     {
       "name": "browser.fill",
@@ -384,7 +389,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Fill an input or textarea matched by a selector."
     },
     {
       "name": "browser.goto",
@@ -422,7 +428,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Navigate the current browser page to a URL."
     },
     {
       "name": "browser.hover",
@@ -498,7 +505,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Move the pointer over an element matched by a selector."
     },
     {
       "name": "browser.page_info",
@@ -516,7 +524,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Return the page URL, title and readiness state."
     },
     {
       "name": "browser.press",
@@ -572,7 +581,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Press a keyboard key or shortcut on an element or the page."
     },
     {
       "name": "browser.screenshot",
@@ -586,6 +596,17 @@
           },
           "full_page": {
             "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1
           },
           "timeout_s": {
             "type": "number",
@@ -602,7 +623,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Capture a PNG screenshot of the page and record it as a step artifact."
     },
     {
       "name": "browser.select_option",
@@ -695,7 +717,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Select one or more options in a native select element."
     },
     {
       "name": "browser.text",
@@ -774,7 +797,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Read the visible text content of an element."
     },
     {
       "name": "browser.wait_for",
@@ -858,7 +882,8 @@
       },
       "providers": [
         "browser"
-      ]
+      ],
+      "description": "Wait until an element matching a selector reaches the requested state."
     }
   ]
 }

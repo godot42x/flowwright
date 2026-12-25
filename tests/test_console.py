@@ -74,6 +74,7 @@ class ConsoleTests(unittest.TestCase):
             "registry_version": "console-1",
             "actions": [{
                 "name": "test.read",
+                "description": "Read a fixture value by path.",
                 "args": {"type": "object", "properties": {"path": {"type": "string"}},
                          "required": ["path"]},
                 "result": {"type": "object"},
@@ -117,6 +118,17 @@ class ConsoleTests(unittest.TestCase):
             "registry_hash": "b" * 64,
             "status": "passed",
             "exit_code": 0,
+            "artifact_index": [{
+                "name": "viewport",
+                "path": "shots/viewport.png",
+                "media_type": "image/png",
+                "role": "screenshot",
+                "label": "Viewport after step",
+                "context": "default",
+                "pointer": "/steps/0/screenshot",
+                "step_id": "read",
+                "size": len(PNG),
+            }],
         })
         write_json(evidence / "run-1" / "outcome.json", {
             "schema": "flowwright.outcome/v1",
@@ -229,6 +241,9 @@ class ConsoleTests(unittest.TestCase):
             actions = get_json(base + "/api/actions")
             self.assertEqual(actions["registry_version"], "console-1")
             self.assertEqual(actions["actions"][0]["name"], "test.read")
+            self.assertEqual(
+                actions["actions"][0]["description"], "Read a fixture value by path."
+            )
 
     def test_flow_detail_contains_graph(self):
         with running(self.root / "workspace.json") as base:
@@ -256,6 +271,13 @@ class ConsoleTests(unittest.TestCase):
             self.assertEqual(detail["outcome"]["status"], "passed")
             self.assertEqual(len(detail["trace"]), 1)
             self.assertIn("shots/viewport.png", [file["path"] for file in detail["files"]])
+            self.assertEqual(len(detail["screenshots"]), 1)
+            shot = detail["screenshots"][0]
+            self.assertEqual(shot["path"], "shots/viewport.png")
+            self.assertEqual(shot["label"], "Viewport after step")
+            self.assertEqual(shot["pointer"], "/steps/0/screenshot")
+            self.assertEqual(shot["step_id"], "read")
+            self.assertEqual(shot["role"], "screenshot")
 
             with urllib.request.urlopen(base + "/api/runs/run-1/file/shots/viewport.png", timeout=5) as response:
                 self.assertEqual(response.headers["Content-Type"], "image/png")
@@ -308,6 +330,73 @@ class ConsoleTests(unittest.TestCase):
         self.assertIn("Authorization: Bearer [REDACTED]", log_text)
         self.assertNotIn("abc999", trace_text)
         self.assertIn("[REDACTED]", trace_text)
+
+    def test_history_scan_and_prune_api(self):
+        import os
+
+        old_run = self.root / "evidence" / "old-run"
+        write_json(old_run / "outcome.json", {
+            "schema": "flowwright.outcome/v1",
+            "flow_id": "console.root",
+            "status": "failed",
+            "exit_code": 1,
+        })
+        (old_run / "old.png").write_bytes(b"z" * 64)
+        old_time = time.time() - 30 * 86400
+        for target in [old_run, *old_run.rglob("*")]:
+            os.utime(target, (old_time, old_time))
+        with running(self.root / "workspace.json") as base:
+            history = get_json(base + "/api/history")
+            self.assertEqual(history["schema"], "flowwright.history/v1")
+            names = {row["name"] for row in history["entries"]}
+            self.assertIn("old-run", names)
+            self.assertIn("run-1", names)
+            self.assertIn("matrix-1", names)
+            old_row = next(row for row in history["entries"] if row["name"] == "old-run")
+            self.assertEqual(old_row["kind"], "run")
+            self.assertEqual(old_row["flow_id"], "console.root")
+
+            status, preview = post_json(base + "/api/history/prune", {
+                "keep": 1, "kinds": ["run"], "dry_run": True,
+            })
+            self.assertEqual(status, 200)
+            self.assertTrue(preview["dry_run"])
+            self.assertEqual([row["name"] for row in preview["candidates"]], ["old-run"])
+            self.assertTrue(old_run.is_dir())
+
+            status, report = post_json(base + "/api/history/prune", {
+                "keep": 1, "kinds": ["run"],
+            })
+            self.assertEqual(status, 200)
+            self.assertEqual([row["name"] for row in report["deleted"]], ["old-run"])
+            self.assertFalse(old_run.exists())
+            self.assertTrue((self.root / "evidence" / "run-1").is_dir())
+            remaining = {row["name"] for row in get_json(base + "/api/history")["entries"]}
+            self.assertNotIn("old-run", remaining)
+
+    def test_history_prune_api_validation(self):
+        with running(self.root / "workspace.json") as base:
+            status, error = post_json(base + "/api/history/prune", {})
+            self.assertEqual(status, 400)
+            self.assertIn("older_than_days or keep", error["error"])
+            status, _error = post_json(base + "/api/history/prune", {"keep": -1})
+            self.assertEqual(status, 400)
+            status, _error = post_json(base + "/api/history/prune", {"keep": 1, "bogus": 1})
+            self.assertEqual(status, 400)
+            status, _error = post_json(base + "/api/history/prune", {"kinds": "run"})
+            self.assertEqual(status, 400)
+            status, _error = post_json(base + "/api/history/prune", {"keep": 1, "kinds": ["bogus"]})
+            self.assertEqual(status, 400)
+            status, _error = post_json(base + "/api/history/prune", {"keep": 1, "dry_run": "yes"})
+            self.assertEqual(status, 400)
+            status, _error = post_json(
+                base + "/api/history/prune", {"keep": 1}, content_type="text/plain"
+            )
+            self.assertEqual(status, 415)
+            status, _error = post_json(base + "/api/history/prune", b"[]")
+            self.assertEqual(status, 400)
+            status, _error = post_json(base + "/api/history/prune", b"not json")
+            self.assertEqual(status, 400)
 
     def test_matrix_and_suite_result_views(self):
         write_json(self.root / "evidence" / "matrix-1" / "summary.json", {

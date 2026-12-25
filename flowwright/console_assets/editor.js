@@ -28,6 +28,66 @@
     return node;
   }
 
+  var EDITOR_LANG = (function () {
+    try {
+      var saved = localStorage.getItem("flowwright.console.lang");
+      if (saved === "zh" || saved === "en") return saved;
+    } catch (_error) {
+      // localStorage can be unavailable; fall back to the browser language.
+    }
+    return String(navigator.language || "en").toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
+  })();
+
+  function localizeText(value) {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value;
+    if (typeof value === "object" && !Array.isArray(value)) {
+      var entries = Object.keys(value)
+        .filter(function (key) { return typeof value[key] === "string"; })
+        .map(function (key) { return [key.replace(/_/g, "-").toLowerCase(), value[key]]; });
+      if (!entries.length) return "";
+      var wanted = EDITOR_LANG.toLowerCase();
+      var exact = entries.filter(function (item) { return item[0] === wanted; })[0];
+      if (exact && exact[1].trim()) return exact[1];
+      var base = wanted.split("-")[0];
+      var baseExact = entries.filter(function (item) { return item[0] === base; })[0];
+      if (baseExact && baseExact[1].trim()) return baseExact[1];
+      var prefixed = entries.filter(function (item) { return item[0].split("-")[0] === base && item[1]; })[0];
+      if (prefixed && prefixed[1].trim()) return prefixed[1];
+      var fallback = entries.filter(function (item) { return item[0] === "default"; })[0];
+      if (fallback && fallback[1].trim()) return fallback[1];
+      var any = entries.filter(function (item) { return item[1]; })[0];
+      return any && any[1].trim() ? any[1] : "";
+    }
+    return String(value);
+  }
+
+  function localizedField(label, holder, key, placeholder) {
+    var input = el("input", { type: "text", spellcheck: "false" });
+    input.value = localizeText(holder[key]);
+    if (placeholder) input.placeholder = placeholder;
+    input.addEventListener("input", function () {
+      var current = holder[key];
+      if (current && typeof current === "object" && !Array.isArray(current)) {
+        var wanted = EDITOR_LANG.toLowerCase();
+        var targetKey = Object.keys(current).filter(function (item) {
+          var normalized = item.replace(/_/g, "-").toLowerCase();
+          return normalized === wanted || normalized.indexOf(wanted + "-") === 0;
+        })[0];
+        if (!targetKey) targetKey = EDITOR_LANG === "zh" ? "zh-CN" : "en";
+        if (input.value.trim()) current[targetKey] = input.value;
+        else delete current[targetKey];
+        if (!Object.keys(current).length) delete holder[key];
+      } else {
+        setOrDelete(holder, key, input.value);
+      }
+    });
+    return el("div", { className: "ed-field" }, [
+      el("label", { text: label }),
+      input,
+    ]);
+  }
+
   var state = {
     schema: null,
     actions: {},
@@ -418,11 +478,7 @@
     idInput.addEventListener("input", function () {
       setOrDelete(step, "id", idInput.value.trim());
     });
-    var description = el("input", { type: "text", placeholder: "description" });
-    description.value = step.description || "";
-    description.addEventListener("input", function () {
-      step.description = description.value;
-    });
+    var description = localizedField("description", step, "description", "description");
     var head = el("div", { className: "ed-card-head" }, [
       el("span", { className: "ed-index", text: "#" + index }),
       kindSelect,
@@ -500,12 +556,8 @@
         el("span", { className: "ed-status", text: state.path || "" }),
       ]),
       el("div", { className: "ed-grid" }, [
-        textField("title", doc.title, function (value) {
-          setOrDelete(doc, "title", value);
-        }),
-        textField("description", doc.description, function (value) {
-          setOrDelete(doc, "description", value);
-        }),
+        localizedField("title", doc, "title"),
+        localizedField("description", doc, "description"),
         textField("tags (comma separated)", (doc.tags || []).join(", "), function (value) {
           var tags = value.split(",").map(function (item) { return item.trim(); }).filter(Boolean);
           setOrDelete(doc, "tags", tags.length ? tags : undefined);

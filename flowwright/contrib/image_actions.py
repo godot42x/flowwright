@@ -70,6 +70,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "image.assert_baseline",
         assert_baseline,
+        description='Compare a PNG against a baseline image within tolerance, optionally writing a diff heatmap.',
         args_schema={
             "type": "object",
             "additionalProperties": False,

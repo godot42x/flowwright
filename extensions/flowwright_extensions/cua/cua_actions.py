@@ -323,8 +323,28 @@ def _desktop_screenshot_path(
     )
 
 
+def _record_screenshot_artifact(
+    context: ActionContext | None, path: Path, action: str
+) -> dict[str, Any] | None:
+    if context is None or context.artifacts is None:
+        return None
+    root = Path(context.artifacts).resolve()
+    try:
+        path.resolve().relative_to(root)
+    except (OSError, ValueError):
+        return None
+    name = path.stem or f"cua-{action}"
+    return context.record_artifact(
+        name, path, media_type="image/png", role="screenshot", label=name
+    )
+
+
 def _finish_screenshot(
-    result: dict[str, Any], *, path: Path | None, action: str
+    result: dict[str, Any],
+    *,
+    path: Path | None,
+    action: str,
+    context: ActionContext | None = None,
 ) -> dict[str, Any]:
     if path is None:
         return result
@@ -364,6 +384,9 @@ def _finish_screenshot(
         if source in result and result[source] is not None:
             screenshot[target] = result[source]
     updated["screenshot"] = screenshot
+    artifact = _record_screenshot_artifact(context, path, action)
+    if artifact is not None:
+        updated["artifact"] = artifact
     return updated
 
 
@@ -455,7 +478,7 @@ def desktop_state(context: ActionContext, args: dict[str, Any]) -> dict[str, Any
         args,
         screenshot_out_file=path,
     )
-    return _finish_screenshot(result, path=path, action="desktop_state")
+    return _finish_screenshot(result, path=path, action="desktop_state", context=context)
 
 
 def launch_app(context: ActionContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -547,7 +570,7 @@ def state(context: ActionContext, args: dict[str, Any]) -> dict[str, Any]:
         session.remember_snapshot(scope["pid"], scope["window_id"], snapshot_id)
     else:
         session.forget_snapshot(scope["pid"], scope["window_id"])
-    return _finish_screenshot(result, path=path if requested else None, action="state")
+    return _finish_screenshot(result, path=path if requested else None, action="state", context=context)
 
 
 def wait(context: ActionContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -597,7 +620,7 @@ def wait(context: ActionContext, args: dict[str, Any]) -> dict[str, Any]:
         raise AssertionFailure(
             f"cua.wait did not satisfy verify_state predicates: status={status}{suffix}"
         )
-    return _finish_screenshot(result, path=path if requested else None, action="wait")
+    return _finish_screenshot(result, path=path if requested else None, action="wait", context=context)
 
 
 def click(context: ActionContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -839,6 +862,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.health_report",
         health_report,
+        description='Return the cua-driver daemon health and capability report.',
         args_schema=_schema(
             {"include": _STRING_LIST, "skip": _STRING_LIST}
         ),
@@ -849,6 +873,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.check_permissions",
         check_permissions,
+        description='Check desktop accessibility and screen permissions for the cua-driver.',
         args_schema=_schema(
             {
                 "prompt": {"type": "boolean"},
@@ -862,6 +887,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.list_apps",
         list_apps,
+        description='List applications known to cua-driver.',
         args_schema=_schema(),
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -870,6 +896,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.list_windows",
         list_windows,
+        description='List top-level windows visible to cua-driver.',
         args_schema=_schema(
             {"pid": _PID, "on_screen_only": {"type": "boolean"}}
         ),
@@ -880,6 +907,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.accessibility_tree",
         accessibility_tree,
+        description='Read the desktop accessibility tree.',
         args_schema=_schema(),
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -888,6 +916,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.screen_size",
         screen_size,
+        description='Return the current desktop screen size.',
         args_schema=_schema(),
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -896,6 +925,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.desktop_state",
         desktop_state,
+        description='Capture the desktop state with a screenshot artifact.',
         args_schema=_schema({"path": _NONEMPTY}),
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -904,6 +934,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.launch_app",
         launch_app,
+        description='Launch an application through cua-driver.',
         args_schema=_schema(
             {
                 "bundle_id": _NONEMPTY,
@@ -925,6 +956,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.kill_app",
         kill_app,
+        description='Terminate an application process (guarded).',
         args_schema=_schema(pid=True),
         result_schema=RESULT_OBJECT,
         effects=("external",),
@@ -934,6 +966,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.bring_to_front",
         bring_to_front,
+        description='Bring a window or application to the foreground.',
         args_schema=_schema(pid=True, window=True),
         result_schema=RESULT_OBJECT,
         effects=("external",),
@@ -942,6 +975,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.set_window_frame",
         set_window_frame,
+        description='Move or resize a window to the requested frame.',
         args_schema=_schema(
             {
                 "x": _NUMBER,
@@ -960,6 +994,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.state",
         state,
+        description="Read a window's accessibility snapshot and optional screenshot.",
         args_schema=_schema(
             {
                 "query": _NONEMPTY,
@@ -978,6 +1013,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.wait",
         wait,
+        description='Wait until verify_state predicates are satisfied on a window.',
         args_schema=_schema(
             {
                 "expect": {
@@ -1010,6 +1046,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.click",
         click,
+        description='Click an element or pixel position in a window or desktop.',
         args_schema=_schema(
             {
                 **_ELEMENT_PROPERTIES,
@@ -1031,6 +1068,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.double_click",
         double_click,
+        description='Double-click an element or pixel position.',
         args_schema=_schema(
             {
                 **_ELEMENT_PROPERTIES,
@@ -1046,6 +1084,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.right_click",
         right_click,
+        description='Right-click an element or pixel position.',
         args_schema=_schema(
             {
                 **_ELEMENT_PROPERTIES,
@@ -1062,6 +1101,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.drag",
         drag,
+        description='Drag from one point to another in a window or desktop.',
         args_schema=_schema(
             {
                 "from_x": _NUMBER,
@@ -1087,6 +1127,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.type_text",
         type_text,
+        description='Type text into the focused element or window.',
         args_schema=_schema(
             {
                 "text": _STRING,
@@ -1106,6 +1147,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.press_key",
         press_key,
+        description='Press a single key with optional modifiers.',
         args_schema=_schema(
             {
                 "key": _NONEMPTY,
@@ -1125,6 +1167,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.hotkey",
         hotkey,
+        description='Press a key combination (for example ctrl+c).',
         args_schema=_schema(
             {
                 "keys": {
@@ -1147,6 +1190,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.set_value",
         set_value,
+        description='Set the value of an accessibility element directly.',
         args_schema=_schema(
             {
                 "value": _STRING,
@@ -1165,6 +1209,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.scroll",
         scroll,
+        description='Scroll a window or element by a delta.',
         args_schema=_schema(
             {
                 "direction": {"enum": ["up", "down", "left", "right"]},
@@ -1189,6 +1234,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.invoke_menu",
         invoke_menu,
+        description='Invoke a menu item in the focused application.',
         args_schema=_schema(
             {
                 "path": {
@@ -1209,6 +1255,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.clipboard_read",
         clipboard_read,
+        description='Read the desktop clipboard as text.',
         args_schema=_schema({"include_text": {"type": "boolean"}}),
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -1217,6 +1264,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.clipboard_write",
         clipboard_write,
+        description='Write text to the desktop clipboard.',
         args_schema=_schema(
             {
                 "text": _STRING,
@@ -1236,6 +1284,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "cua.move_cursor",
         move_cursor,
+        description='Move the pointer to a screen coordinate.',
         args_schema=_schema(
             {
                 "x": _NUMBER,

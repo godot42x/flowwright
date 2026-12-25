@@ -14,7 +14,13 @@
     }
   },
   "$defs": {
-    "action": {
+    "localizedText": {
+      "oneOf": [
+        {"type": "string"},
+        {"type": "object", "additionalProperties": {"type": "string"}}
+      ]
+    },
+        "action": {
       "type": "object",
       "additionalProperties": false,
       "required": ["name"],
@@ -24,7 +30,7 @@
           "minLength": 3,
           "pattern": "^[a-z0-9][a-z0-9_-]*\\.[a-z0-9][a-z0-9._-]*$"
         },
-        "description": {"type": "string"},
+        "description": {"$ref": "#/$defs/localizedText"},
         "args": {"type": "object"},
         "result": {"type": "object"},
         "effects": {

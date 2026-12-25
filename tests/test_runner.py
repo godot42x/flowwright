@@ -1069,5 +1069,120 @@ class RequirementTests(unittest.TestCase):
         self.assertIn("invalid requirement", result.error)
 
 
+class ProviderLifecycleHookTests(unittest.TestCase):
+    def test_prepare_runs_after_open_before_steps_and_session_report_is_recorded(self):
+        events = []
+
+        class PreparedProvider(FakeProvider):
+            def open(self, run):
+                events.append("open")
+                return super().open(run)
+
+            def prepare(self, session, run):
+                events.append(("prepare", session.identifier))
+
+            def session_report(self, session):
+                return {
+                    "reused": True,
+                    "endpoint": "http://127.0.0.1:8731",
+                    "pid": 42,
+                    "ownership": "external",
+                    "keep_alive": True,
+                    "idle_deadline_s": 600,
+                }
+
+            def close(self, session):
+                events.append("close")
+                return super().close(session)
+
+        actions = FakeActionRegistry()
+
+        def record(_context, _args):
+            events.append("step")
+            return "ok"
+
+        actions.register("test.record", record, description="Record the step event.")
+        result, _actions, _provider = run_flow(
+            [{"call": "test.record"}],
+            actions=actions,
+            provider=PreparedProvider(),
+        )
+        self.assertTrue(result.passed, result.error)
+        self.assertEqual(events, ["open", ("prepare", 1), "step", "close"])
+        sessions = [event for event in result.trace if event.kind == "provider.session"]
+        self.assertEqual(len(sessions), 1)
+        self.assertEqual(sessions[0].detail["reused"], True)
+        self.assertEqual(sessions[0].detail["pid"], 42)
+        self.assertEqual(sessions[0].detail["ownership"], "external")
+        self.assertEqual(result.contexts[0].session_report["keep_alive"], True)
+        kinds = [event.kind for event in result.trace]
+        self.assertLess(kinds.index("provider.open"), kinds.index("provider.prepare"))
+        self.assertLess(kinds.index("provider.prepare"), kinds.index("provider.session"))
+        self.assertLess(kinds.index("provider.session"), kinds.index("step.start"))
+
+    def test_session_report_is_refreshed_after_close_for_final_idle_deadline(self):
+        class ReleasingProvider(FakeProvider):
+            def session_report(self, session):
+                return {
+                    "pid": 7,
+                    "lease_released": bool(getattr(session, "released", False)),
+                    "idle_deadline_unix": getattr(session, "deadline", None),
+                }
+
+            def close(self, session):
+                session.released = True
+                session.deadline = 1234.5
+                return super().close(session)
+
+        result, _actions, _provider = run_flow(
+            [{"call": "fake.echo", "args": {"value": 1}}],
+            provider=ReleasingProvider(),
+        )
+        self.assertTrue(result.passed, result.error)
+        self.assertEqual(result.contexts[0].session_report["lease_released"], True)
+        self.assertEqual(result.contexts[0].session_report["idle_deadline_unix"], 1234.5)
+        sessions = [event for event in result.trace if event.kind == "provider.session"]
+        self.assertEqual(len(sessions), 2)
+        self.assertFalse(sessions[0].detail["lease_released"])
+        self.assertEqual(sessions[1].detail["phase"], "close")
+        self.assertEqual(sessions[1].detail["idle_deadline_unix"], 1234.5)
+
+
+        events = []
+
+        class FailingPrepare(FakeProvider):
+            def prepare(self, session, run):
+                events.append("prepare")
+                raise ActionError("environment", "reset failed")
+
+            def close(self, session):
+                events.append("close")
+                return super().close(session)
+
+        result, actions, provider = run_flow(
+            [{"call": "fake.record", "args": {"value": "must-not-run"}}],
+            provider=FailingPrepare(),
+        )
+        self.assertEqual(result.status, "error")
+        self.assertEqual(result.error_category, "environment")
+        self.assertIn("reset failed", result.error)
+        self.assertEqual(actions.records, [])
+        self.assertEqual(events, ["prepare", "close"])
+        self.assertIsNotNone(result.close)
+        self.assertTrue(result.close.clean)
+        prepare_events = [e for e in result.trace if e.kind == "provider.prepare"]
+        self.assertEqual(prepare_events[-1].status, "error")
+        self.assertIn("reset failed", prepare_events[-1].detail["error"])
+
+    def test_provider_without_hooks_keeps_default_noop_behavior(self):
+        result, _actions, _provider = run_flow([
+            {"call": "fake.echo", "args": {"value": 1}},
+        ])
+        self.assertTrue(result.passed, result.error)
+        self.assertEqual(
+            [event.kind for event in result.trace if event.kind == "provider.session"], []
+        )
+        self.assertIsNone(result.contexts[0].session_report)
+
 if __name__ == "__main__":
     unittest.main()

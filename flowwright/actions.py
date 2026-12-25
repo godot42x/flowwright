@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from . import schema
+from . import i18n, schema
 from .errors import ActionError, ActionTimeout, ConfigurationError, ExecutionError
 from .redaction import Redactor
 from .trace import TraceWriter
@@ -145,6 +145,7 @@ class ActionSpec:
     providers: tuple[str, ...] = ()
     idempotent: bool | None = None
     metadata: dict[str, Any] | None = None
+    description: str | dict[str, str] = ""
 
 
 class ActionRegistry:
@@ -164,6 +165,7 @@ class ActionRegistry:
         providers: tuple[str, ...] = (),
         idempotent: bool | None = None,
         metadata: Mapping[str, Any] | None = None,
+        description: str | Mapping[str, str] = "",
     ) -> None:
         if name in self._actions:
             raise ExecutionError(f"duplicate Action {name!r}")
@@ -171,6 +173,12 @@ class ActionRegistry:
             raise ConfigurationError(f"Action {name!r} idempotent must be a boolean")
         if metadata is not None and not isinstance(metadata, Mapping):
             raise ConfigurationError(f"Action {name!r} metadata must be an object")
+        try:
+            normalized_description = i18n.normalize_text(
+                description, label=f"Action {name!r} description"
+            )
+        except ValueError as error:
+            raise ConfigurationError(str(error)) from error
         for label, value in (("args", args_schema), ("result", result_schema)):
             if value is None:
                 continue
@@ -187,6 +195,7 @@ class ActionRegistry:
             providers,
             idempotent,
             dict(metadata) if metadata is not None else None,
+            normalized_description,
         )
 
     def merge(self, other: "ActionRegistry") -> None:
@@ -215,6 +224,12 @@ class ActionRegistry:
                 row["idempotent"] = spec.idempotent
             if spec.metadata is not None:
                 row["metadata"] = dict(spec.metadata)
+            if spec.description:
+                row["description"] = (
+                    dict(spec.description)
+                    if isinstance(spec.description, Mapping)
+                    else spec.description
+                )
             actions.append(row)
         return {
             "schema": "flowwright.actions/v1",

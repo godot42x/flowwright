@@ -5,6 +5,7 @@ They are generic framework test doubles: no engine, no I/O, no project knowledge
 
 from __future__ import annotations
 
+import base64
 import os
 import time
 from typing import Any, Mapping
@@ -12,6 +13,10 @@ from typing import Any, Mapping
 from .actions import ActionContext, ActionRegistry
 from .errors import ActionError
 from .provider import BaseProvider, CloseOutcome
+
+_FAKE_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4H6ABRAwQCgAsbgXdBmoXvwAAAABJRU5ErkJggg=="
+)
 
 
 class FakeSession:
@@ -30,13 +35,16 @@ class FakeProvider(BaseProvider):
         supports_events: bool = False,
         events: list[Any] | None = None,
         supports_evidence: bool = False,
+        supports_screenshots: bool = False,
     ) -> None:
         self.close_clean = close_clean
         self.supports_events = supports_events
         self.supports_evidence = supports_evidence
+        self.supports_screenshots = supports_screenshots
         self.events: list[Any] = list(events or [])
         self.event_requests: list[Any] = []
         self.evidence_requests: list[Any] = []
+        self.screenshot_requests: list[Any] = []
         self.calls: list[str] = []
         self.session: FakeSession | None = None
         self._next_session = 1
@@ -50,6 +58,12 @@ class FakeProvider(BaseProvider):
     def capture_evidence(self, session: Any, request: Any) -> Any:
         self.evidence_requests.append(request)
         return {"fake_provider": request.name}
+
+    def capture_screenshot(self, session: Any, request: Any) -> Any:
+        self.screenshot_requests.append(request)
+        request.path.parent.mkdir(parents=True, exist_ok=True)
+        request.path.write_bytes(_FAKE_PNG)
+        return {"width": 2, "height": 2}
 
     def build(self, run: Mapping[str, Any]) -> None:
         self.calls.append("build")
@@ -76,14 +90,14 @@ class FakeActionRegistry(ActionRegistry):
         super().__init__()
         self.records: list[Any] = []
         self._flaky_counts: dict[str, int] = {}
-        self.register("fake.echo", self._echo)
-        self.register("fake.list", self._list)
-        self.register("fake.add", self._add)
-        self.register("fake.record", self._record)
-        self.register("fake.fail", self._fail)
-        self.register("fake.flaky", self._flaky)
-        self.register("fake.sleep", self._sleep)
-        self.register("fake.env", self._env)
+        self.register("fake.echo", self._echo, description="Return args.value unchanged for runner assertions.")
+        self.register("fake.list", self._list, description="Return args.items (or an empty list).")
+        self.register("fake.add", self._add, description="Add numeric args.a and args.b.")
+        self.register("fake.record", self._record, description="Record args.value in the fake registry and return it.")
+        self.register("fake.fail", self._fail, description="Raise an ActionError with args.category and args.message.")
+        self.register("fake.flaky", self._flaky, description="Fail the first args.failures calls, then return args.value.")
+        self.register("fake.sleep", self._sleep, description="Sleep for args.seconds without blocking fake semantics.")
+        self.register("fake.env", self._env, description="Read an environment variable named by args.name.")
 
     def _echo(self, _context: ActionContext, args: dict[str, Any]) -> Any:
         return args.get("value")

@@ -36,6 +36,7 @@ def make_repo(root: Path) -> None:
         "registry_version": "hook-1",
         "actions": [{
             "name": "hook.wait",
+            "description": "Wait for the staged-flow hook fixture.",
             "args": {"type": "object"},
             "effects": ["read"],
             "danger": "none",
@@ -97,6 +98,28 @@ class StagedFlowHookTests(unittest.TestCase):
         checked, findings = check_staged_flow_descriptions(root=self.root)
         self.assertEqual(checked, 1)
         self.assertEqual(findings, [])
+
+    def test_hook_reports_undescribed_actions_used_by_staged_flow(self):
+        (self.root / "actions.json").write_text(json.dumps({
+            "schema": "flowwright.actions/v1",
+            "registry_version": "hook-1",
+            "actions": [{
+                "name": "hook.wait",
+                "args": {"type": "object"},
+                "effects": ["read"],
+                "danger": "none",
+            }],
+        }), encoding="utf-8")
+        legacy = self.root / "flows" / "legacy.flow.json"
+        write_flow(legacy, {
+            "schema": "flowwright.flow/v1",
+            "id": "hook.legacy",
+            "steps": [{"description": "Wait in the hook fixture", "call": "hook.wait", "args": {}}],
+        })
+        git(self.root, "add", "flows/legacy.flow.json")
+        checked, findings = check_staged_flow_descriptions(root=self.root)
+        self.assertEqual(checked, 1)
+        self.assertIn("FLOW-046", {finding.code for finding in findings})
 
     def test_cli_reports_yaml_new_flow_and_missing_workspace(self):
         yaml_flow = self.root / "flows" / "new.flow.yaml"

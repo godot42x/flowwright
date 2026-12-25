@@ -376,15 +376,21 @@ class ContextsLintTests(unittest.TestCase):
                 "actions": [
                     {
                         "name": "ue.echo",
+                        "description": "Echo through the UE context fixture.",
                         "args": {"type": "object"},
                         "providers": ["ue"],
                     },
                     {
                         "name": "web.echo",
+                        "description": "Echo through the web context fixture.",
                         "args": {"type": "object"},
                         "providers": ["web"],
                     },
-                    {"name": "file.write", "args": {"type": "object"}},
+                    {
+                        "name": "file.write",
+                        "description": "Write a file in the default context fixture.",
+                        "args": {"type": "object"},
+                    },
                 ],
             }
             (root / "actions.json").write_text(json.dumps(actions), encoding="utf-8")
@@ -470,6 +476,7 @@ class ContextsLintTests(unittest.TestCase):
                 "schema": "flowwright.actions/v1",
                 "actions": [{
                     "name": "rpg.echo",
+                    "description": "Echo through a legacy provider-labelled Action.",
                     "args": {"type": "object"},
                     "providers": ["rpg"],
                 }],
@@ -501,7 +508,12 @@ class ContextsLintTests(unittest.TestCase):
             )
             actions = {
                 "schema": "flowwright.actions/v1",
-                "actions": [{"name": "ue.echo", "args": {"type": "object"}, "providers": ["ue"]}],
+                "actions": [{
+                    "name": "ue.echo",
+                    "description": "Echo through a reusable Flow UE context.",
+                    "args": {"type": "object"},
+                    "providers": ["ue"],
+                }],
             }
             from flowwright.workspace import ActionCatalog
 

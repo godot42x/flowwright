@@ -118,6 +118,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "process.exit_code",
         exit_code,
+        description='Read the exit code of the managed process provider session.',
         args_schema={"type": "object", "additionalProperties": False, "properties": {}},
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -126,6 +127,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "process.wait",
         wait,
+        description='Wait for the managed process to exit within a timeout.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -138,6 +140,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "process.signal",
         signal_action,
+        description='Send a signal to the managed process (guarded).',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -152,6 +155,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "process.log_text",
         log_text,
+        description='Return recent lines from the managed process output log.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -164,6 +168,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "process.log_contains",
         log_contains,
+        description='Wait until the managed process log matches a substring or regex.',
         args_schema={
             "type": "object",
             "additionalProperties": False,

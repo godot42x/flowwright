@@ -10,7 +10,8 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from flowwright.errors import ActionError
-from flowwright.provider import BaseProvider, CloseOutcome
+from flowwright.image import ImageError, read_png_bytes
+from flowwright.provider import BaseProvider, CloseOutcome, ScreenshotRequest
 
 from . import playwright_driver
 
@@ -32,6 +33,7 @@ _TARGET_KEYS = {
 
 class BrowserProvider(BaseProvider):
     capabilities = frozenset({"browser", "playwright"})
+    supports_screenshots = True
 
     def __init__(self, options: Mapping[str, Any] | None = None) -> None:
         self.options = dict(options or {})
@@ -73,6 +75,23 @@ class BrowserProvider(BaseProvider):
         self, session: playwright_driver.PlaywrightBrowserSession, failure: Any
     ) -> Mapping[str, Any] | None:
         return session.capture_failure(failure)
+
+    def capture_screenshot(
+        self, session: playwright_driver.PlaywrightBrowserSession, request: ScreenshotRequest
+    ) -> Mapping[str, Any] | None:
+        png = session.screenshot(None, full_page=bool(request.full_page))
+        try:
+            request.path.parent.mkdir(parents=True, exist_ok=True)
+            request.path.write_bytes(png)
+        except OSError as error:
+            raise ActionError(
+                "environment", f"cannot write screenshot {request.path}: {error}"
+            ) from error
+        try:
+            image = read_png_bytes(png, str(request.path))
+        except ImageError:
+            return None
+        return {"width": image.width, "height": image.height}
 
     @staticmethod
     def _target(run: Mapping[str, Any]) -> dict[str, Any]:

@@ -11,9 +11,14 @@
       "result": {
         "type": "string"
       },
-      "effects": ["read"],
+      "effects": [
+        "read"
+      ],
       "danger": "none",
-      "providers": ["demo"]
+      "providers": [
+        "demo"
+      ],
+      "description": "Return the active demo scene id."
     },
     {
       "name": "demo.scene.load",
@@ -21,14 +26,25 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "path": {"type": "string"}
+          "path": {
+            "type": "string"
+          }
         },
-        "required": ["path"]
+        "required": [
+          "path"
+        ]
       },
-      "result": {"type": "object"},
-      "effects": ["mutate"],
+      "result": {
+        "type": "object"
+      },
+      "effects": [
+        "mutate"
+      ],
       "danger": "none",
-      "providers": ["demo"]
+      "providers": [
+        "demo"
+      ],
+      "description": "Load a demo scene from disk."
     },
     {
       "name": "demo.ui.click",
@@ -36,15 +52,29 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "entry": {"type": "string"},
-          "widget": {"type": "string"}
+          "entry": {
+            "type": "string"
+          },
+          "widget": {
+            "type": "string"
+          }
         },
-        "required": ["entry", "widget"]
+        "required": [
+          "entry",
+          "widget"
+        ]
       },
-      "result": {"type": "object"},
-      "effects": ["mutate"],
+      "result": {
+        "type": "object"
+      },
+      "effects": [
+        "mutate"
+      ],
       "danger": "none",
-      "providers": ["demo"]
+      "providers": [
+        "demo"
+      ],
+      "description": "Click a UI widget in the demo scene."
     },
     {
       "name": "demo.ui.dump",
@@ -52,14 +82,25 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "entry": {"type": "string"}
+          "entry": {
+            "type": "string"
+          }
         },
-        "required": ["entry"]
+        "required": [
+          "entry"
+        ]
       },
-      "result": {"type": "object"},
-      "effects": ["read"],
+      "result": {
+        "type": "object"
+      },
+      "effects": [
+        "read"
+      ],
       "danger": "none",
-      "providers": ["demo"]
+      "providers": [
+        "demo"
+      ],
+      "description": "Dump demo UI state for assertions."
     },
     {
       "name": "demo.wait.frames",
@@ -67,14 +108,25 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "frames": {"type": "integer"}
+          "frames": {
+            "type": "integer"
+          }
         },
-        "required": ["frames"]
+        "required": [
+          "frames"
+        ]
       },
-      "result": {"type": "object"},
-      "effects": ["read"],
+      "result": {
+        "type": "object"
+      },
+      "effects": [
+        "read"
+      ],
       "danger": "none",
-      "providers": ["demo"]
+      "providers": [
+        "demo"
+      ],
+      "description": "Wait for N demo frames to advance."
     }
   ]
 }

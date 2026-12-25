@@ -29,7 +29,9 @@ listed in `flowwright.PUBLIC_MODULES` / `flowwright.PUBLIC_SYMBOLS`.
   one release before removal.
 
 0.4.0 adds Flow IR fields and optional provider hooks only, so `API_VERSION` remains
-`"5"`. The 0.2.0 → 0.3.0 bump from 4 to 5 happened before this policy was written; it is
+`"5"`. Post-0.4.0 additions (step `screenshot` modifier, `ScreenshotRequest` and the
+optional `capture_screenshot` hook, `ActionSpec.description` including locale maps)
+are additive for the same reason and keep `API_VERSION` at `"5"`. The 0.2.0 → 0.3.0 bump from 4 to 5 happened before this policy was written; it is
 not repeated for additive-only releases.
 
 ## Configuration surface

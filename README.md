@@ -53,6 +53,8 @@ flowwright report artifacts/flowwright/<run-dir> --report-dir artifacts/flowwrig
 flowwright report artifacts/flowwright/<run-dir> --annotations github
 flowwright adapter-template path/to/new-adapter --id my-adapter
 flowwright otel-check artifacts/flowwright/example.otel.json
+flowwright prune --workspace path/to/flowwright.workspace.json --older-than-days 14 --keep 5 --dry-run
+flowwright prune --workspace path/to/flowwright.workspace.json --keep 10
 flowwright console --workspace path/to/flowwright.workspace.json --port 8765 --open
 ```
 
@@ -454,9 +456,9 @@ A step is a tagged node: `kind` names its payload key (`call`, `select`, `if`,
 `foreach`, `parallel`, `call_flow`, `wait`, `let`, `expect`, `await`), an optional
 `id` anchors the node in traces, failure context, evidence and graph rows, and
 modifiers (`assert`, `retry`, `timeout_s`, `continue_on_failure`, `finally`,
-`evidence`) are runner-level semantics that work for any provider without requiring
-provider support. Legacy Steps without `kind` remain readable; `fmt` writes the
-canonical form with explicit `kind`.
+`evidence`, `screenshot`) are runner-level semantics that work for any provider without
+requiring provider support. Legacy Steps without `kind` remain readable; `fmt` writes
+the canonical form with explicit `kind`.
 
 - `assert` accepts the legacy single-check object or `checks: [...]`; each check may
   set its own `message`/`soft`, and failures name the failing check index.
@@ -486,6 +488,33 @@ canonical form with explicit `kind`.
   configured) into the Flow environment; `provider: true` uses an optional
   `capture_evidence(session, EvidenceRequest)` hook (`supports_evidence = True`).
   Runner-level state recording never requires provider support.
+- `screenshot` annotations on any step (`name`, `label`, `role`, `when`
+  (`success`/`failure`/`always`, default `always`), `full_page`) capture a PNG at the
+  step boundary and register it in the manifest `artifact_index` with `pointer`,
+  `step_id`, `role` and `label`; the trace also records a `screenshot` event with
+  dimensions when available. `name` defaults to the step `id` (or a pointer-derived
+  name such as `steps-1`) and lists append `-2`, `-3`, ... Providers opt in with
+  `supports_screenshots = True` and `capture_screenshot(session, ScreenshotRequest)`:
+  write the image to `request.path` (or return bytes/path/a metadata mapping). Failure
+  captures are attempted before `failure` evidence and never mask the original error;
+  browser and cua extensions implement the hook, and GhostTown maps it to live PIE
+  screenshots. Action-level screenshots (`browser.screenshot`, `cua.state`,
+  `cua.wait`, `cua.desktop_state`, `ghosttown.pie.screenshot`) also call
+  `ActionContext.record_artifact` so they appear in the same index.
+- `ActionSpec.description` (snapshot `description`) documents each Action; a string or a
+  locale map such as `{"zh-CN": "读取数据", "en": "Read data"}` is accepted. `lint` emits
+  `FLOW-046` when a Flow references an Action whose snapshot has no non-blank text in
+  any locale, so the commit hook covers it as well. The console Actions view shows the
+  description for the active UI language and searches every locale.
+- **Localized titles and descriptions.** Flow `title`, Flow `description`, step/branch
+  `description`, suite `title`/`description` and Action `description` accept either a
+  plain string or an object mapping language tags to strings (for example
+  `{"zh-CN": "...", "en": "..."}`; `default` is also accepted). Resolution prefers the
+  active language, then its base language (`zh` matches `zh-CN`, `en-US` matches `en`),
+  then `default`, then the first non-blank value. The console resolves these values in
+  JavaScript for the selected English/中文 language (including the language toggle and
+  `?lang=zh|en` deep-link parameter), and `fmt`, `catalog graph`, `lint` (`FLOW-035`,
+  `FLOW-046`) and `flow_hash` keep the localized map intact.
 - `ActionSpec.metadata` (snapshot `metadata`) drives generic lint rules: `dynamic_args`
   (required `${...}` expressions), `optional_dynamic_args`, `paired_args` (`FLOW-044`),
   and `forbidden` / `forbidden_arg_substrings` (`FLOW-045`).
@@ -601,6 +630,14 @@ the runner invokes it while the session is still open (before `finally`), record
 `provider.capture_failure` trace event and stores a returned metadata mapping as
 `failure_capture` in the outcome. Hook errors are traced without masking the Flow error.
 
+Providers may also implement optional warm-session lifecycle hooks. `prepare(session,
+run)` runs once after `open` and before the first Flow step, so an adopted or warm host
+can be reset to a known starting state; an exception fails the run before any step
+executes. `session_report(session)` supplies provider-owned metadata (for example reused
+vs launched, endpoint/pid, ownership and keep-alive/idle information) that is recorded in
+the `provider.session` trace event and the context outcome. Providers without these hooks
+keep their previous behavior.
+
 `run.timeout_s` bounds the whole run and a step's `timeout_s` bounds that step's subtree,
 including its retries. The effective deadline is the earliest active budget. Actions
 receive `ActionContext.deadline` (a monotonic timestamp), `ActionContext.cancel` (a
@@ -670,7 +707,12 @@ either leaves the host idle or disposes it; an idle or expired lease is swept by
 operations. `HostManager.stop(key)` disposes one host and refuses an active lease unless
 `force=True`. Business reset and page navigation remain
 Flow responsibilities; the registry only prevents concurrent clients and keeps hosts
-alive between Flows.
+alive between Flows. Before stopping an owned host (explicit stop, release with
+`keep_alive=False`, idle/expired sweep or replacement), `HostManager` consults the
+optional `HostDriver.pre_stop(record)` guard. A non-empty reason keeps the record with
+`keep_reason`; returning `(reason, True)` also sets `keep_permanent` so automatic sweeps
+stop retrying, while `HostLease.last_release_reason` exposes why a stop-on-release kept
+the host. External hosts are detached and never consult the guard.
 
 `host_registry_directory("project", project_root=...)` resolves
 `<project_root>/.flowwright/hosts` for workspace-local isolation;
@@ -889,11 +931,18 @@ validates against the workspace inventory and allows only one active batch;
 `POST /api/executions/<id>/cancel` stops the running child and cancels pending items.
 Mutating endpoints require a loopback client, `Content-Type: application/json`, bounded
 JSON bodies and explicit destructive approvals; execution is unavailable without an
-`artifact_root`. History presents Runs, Matrix results and Suite results in separate
-tabs with detail and compare pages. Actions groups the registry by Action namespace into
-collapsible groups (collapsed by default), with search across names/arguments/effects/
-providers, expand/collapse all, and compact cards; multi-family namespaces such as `rpg`
-also expose collapsible subgroups. There is still no Flow editing. The topbar exposes a theme button that cycles System →
+`artifact_root`. History presents Runs, Test plan results and Cleanup in separate
+tabs with detail and compare pages. Cleanup calls `GET /api/history` and
+`POST /api/history/prune` (JSON body `older_than_days`, `keep`, optional `kinds`,
+`dry_run`): it previews matching run/suite/matrix result directories under
+`artifact_root`, then deletes them only after confirmation; the same logic is exposed
+as `flowwright prune` (`--older-than-days`, `--keep`, `--kind`, `--dry-run`). Actions
+groups the registry by Action namespace into collapsible groups (collapsed by default),
+with search across names/descriptions/arguments/effects/providers, expand/collapse
+all, and compact cards showing each Action's description; multi-family namespaces such
+as `rpg` also expose collapsible subgroups. There is still no Flow editing. Deep links
+(`?flow=ID`, `?run=NAME`, `?view=actions`, `?view=history&tab=cleanup`, `?plan=ID`)
+open a specific view directly. The topbar exposes a theme button that cycles System →
 Light → Dark (persisted in `flowwright.console.theme`; System follows the OS color
 scheme) and a language button that toggles English/中文 (persisted in
 `flowwright.console.lang`, defaulting to the browser language). Theme colors are CSS
@@ -901,8 +950,10 @@ variables on `:root`/`:root[data-theme="light"]`; static text uses `data-i18n`
 attributes and all views translate through one dictionary, rerendering the current view
 and history detail on language switch.
 
-A run detail also shows per-context outcome rows (provider, close, failure capture and
-evidence path) when contexts are named, includes a context column on trace events, and
+A run detail also shows a Screenshots panel grouped from manifest screenshot/image
+artifacts (with pointer, step id, context and label, falling back to unindexed image
+files), per-context outcome rows (provider, close, failure capture and evidence path)
+when contexts are named, includes a context column on trace events, and
 exposes a recording when one is stored in the run directory or named by the manifest
 inside the workspace, and OTel spans either from an OTel JSON artifact or
 derived from the trace (`/api/runs/<name>/otel` returns the full document and structural
@@ -1043,7 +1094,7 @@ docs/             agent-quickstart.md task recipes and setup guidance
 flowwright/
   cli.py          fmt / lint / hook-step-descriptions / actions / snapshot / catalog /
                   coverage / graph / run / replay / matrix / suite / report /
-                  adapter-template / otel-check / console
+                  adapter-template / otel-check / prune / console
   console.py      HTTP server, JSON views and serial execution queue
   console_assets/ index.html, app.css, app.js, editor.html, editor.js, editor.css (no external assets)
   recording.py    Action-stream recorder, no-engine replayer, outcome checks
@@ -1070,6 +1121,7 @@ flowwright/
   evidence.py     canonical flow/registry hash and manifest/trace/outcome writer
   redaction.py    structured/text credential redaction policy for all artifacts
   artifacts.py    evidence retention/truncation policy and UTF-8 text truncation
+  history.py      artifact result scanning and safe run/suite/matrix pruning
   reports.py      JUnit XML, Markdown, HTML and GitHub annotation renderers
   descriptor.py   provider descriptor loader and target/options schema validation
   sdk.py          adapter contract checks, conformance mixin and template scaffold
@@ -1161,7 +1213,10 @@ python scripts/check_release.py --dist dist
 
 `scripts/check_release.py` runs the boundary/portability gates with their mutation
 self-tests, the core and extension unit tests, and — when `--dist DIR` names a directory
-containing both wheels — installs and checks both wheels. Individual commands remain
+containing both wheels — installs and checks both wheels. Core tests include real
+headless-browser console smoke tests (`tests/test_console_browser.py`, deep links for
+Explore/History/Actions/Cleanup) that discover Chrome/Chromium/Edge locally or through
+`FLOWWRIGHT_BROWSER` and skip when no browser is installed. Individual commands remain
 available:
 ```bash
 python scripts/check_boundary.py --self-test

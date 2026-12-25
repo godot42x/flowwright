@@ -3,6 +3,63 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
+## [Unreleased]
+
+### Added
+
+- Step-level `screenshot` modifier (`name`, `label`, `role`, `when`
+  `success`/`failure`/`always`, `full_page`) available on every node: the runner calls
+  the optional provider hook `capture_screenshot(session, ScreenshotRequest)`
+  (`supports_screenshots = True`), records the image in the manifest `artifact_index`
+  with `pointer`/`step_id`/`role`/`label`, and emits a `screenshot` trace event.
+  `ScreenshotRequest` is an additive public provider symbol (`API_VERSION` stays `5`).
+- Action descriptions: `ActionSpec.description` round-trips into the `actions.json`
+  snapshot and the console Actions view renders/searches it; lint rule `FLOW-046`
+  reports referenced Actions without a non-blank description, including via
+  `flowwright hook-step-descriptions`. All core contrib and extension Actions ship
+  descriptions.
+- History pruning: `flowwright/history.py`, `flowwright prune` (`--older-than-days`,
+  `--keep` per kind, `--kind`, `--dry-run`), and console `GET /api/history` /
+  `POST /api/history/prune` with a History → Cleanup tab that previews before deleting
+  recognized run/suite/matrix directories directly under `artifact_root`.
+- Console deep links (`?flow=`, `?run=`, `?plan=`, `?view=actions`,
+  `?view=history&tab=cleanup`) and a visible in-page fatal error banner.
+- Real-browser console smoke tests (`tests/test_console_browser.py`) enforcing the
+  shipped UI's Explore preview, run detail screenshots, Action descriptions and
+  History cleanup controls in headless Chrome/Chromium/Edge.
+- Description i18n: Flow/suite `title` and `description`, step/branch `description` and
+  `ActionSpec.description` accept either a string or a locale map
+  (`{"zh-CN": "...", "en": "..."}`). The console resolves localized text for the active
+  English/中文 language (toggle or `?lang=zh|en`), searches all locales, and the editor
+  prototype edits the active locale without dropping other translations. `FLOW-035` and
+  `FLOW-046` require at least one non-blank locale.
+
+- Provider lifecycle hooks for warm hosts: optional `prepare(session, run)` runs once
+  after open and before the first Flow step (reset an adopted/warm host to a known
+  starting position; failure fails the run without executing steps) and
+  `session_report(session)` records reused/launched, endpoint/pid, ownership,
+  keep-alive/idle deadline in `provider.session` trace and context outcome. Providers
+  without the hooks keep their previous behavior.
+- HostManager pre-stop guard: optional `HostDriver.pre_stop(record)` can veto an owned
+  host stop/release/sweep with a reason; `HostRecord` persists `keep_reason` and
+  `keep_permanent` (permanent handoffs skip automatic retries), and
+  `HostLease.last_release_reason` exposes why a stop-on-release kept the host. External
+  hosts remain detach-only and never call the guard.
+
+### Fixed
+
+- `session_report` is refreshed after `provider.close()` and a changed report is
+  emitted as a second `provider.session` trace event (`phase: "close"`), so providers
+  that release a warm host can report the final lease release and actual idle deadline
+  instead of a pre-run estimate.
+- Console Explore flow preview no longer throws `.for is not iterable` when a Flow has
+  no named contexts (`kv` now skips null rows and non-array entries).
+- `browser.screenshot`, `cua.state`, `cua.wait` and `cua.desktop_state` now register
+  their PNG files through `ActionContext.record_artifact` so screenshots appear in the
+  manifest index and console; browser and cua providers implement `capture_screenshot`.
+- Console History cleanup removes accumulated runs/suites/matrix results safely without
+  touching unrelated directories or files outside `artifact_root`.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

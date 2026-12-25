@@ -271,12 +271,37 @@ def screenshot(context: ActionContext, args: dict[str, Any]) -> dict[str, Any]:
         image = read_png_bytes(png, str(path))
     except ImageError as error:
         raise ActionError("environment", f"browser.screenshot returned an unreadable PNG: {error}") from error
-    return {
+    result: dict[str, Any] = {
         "path": str(path),
         "width": image.width,
         "height": image.height,
         "bytes": len(png),
     }
+    artifact = _record_screenshot_artifact(context, path, args)
+    if artifact is not None:
+        result["artifact"] = artifact
+    return result
+
+
+def _record_screenshot_artifact(
+    context: ActionContext, path: Path, args: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    if context.artifacts is None:
+        return None
+    root = Path(context.artifacts).resolve()
+    try:
+        path.resolve().relative_to(root)
+    except (OSError, ValueError):
+        return None
+    raw_name = args.get("name")
+    name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else path.stem
+    raw_label = args.get("label")
+    label = raw_label.strip() if isinstance(raw_label, str) and raw_label.strip() else name
+    raw_role = args.get("role")
+    role = raw_role.strip() if isinstance(raw_role, str) and raw_role.strip() else "screenshot"
+    return context.record_artifact(
+        name, path, media_type="image/png", role=role, label=label
+    )
 
 
 def console(context: ActionContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -350,6 +375,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.goto",
         goto,
+        description='Navigate the current browser page to a URL.',
         args_schema=_args_schema(
             {
                 "url": {"type": "string", "minLength": 1},
@@ -365,6 +391,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.page_info",
         page_info,
+        description='Return the page URL, title and readiness state.',
         args_schema=_args_schema(),
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -373,6 +400,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.wait_for",
         wait_for,
+        description='Wait until an element matching a selector reaches the requested state.',
         args_schema=_args_schema(
             {
                 "state": {"enum": ["attached", "detached", "visible", "hidden"]},
@@ -387,6 +415,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.click",
         click,
+        description='Click an element matching a selector.',
         args_schema=_args_schema(
             {
                 "button": {"enum": ["left", "right", "middle"]},
@@ -402,6 +431,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.fill",
         fill,
+        description='Fill an input or textarea matched by a selector.',
         args_schema=_args_schema(
             {"value": {"type": "string"}, **target_timeout},
             required=("value",),
@@ -414,6 +444,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.press",
         press,
+        description='Press a keyboard key or shortcut on an element or the page.',
         args_schema=_args_schema(
             {"key": {"type": "string", "minLength": 1}, **target_timeout},
             required=("key",),
@@ -426,6 +457,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.hover",
         hover,
+        description='Move the pointer over an element matched by a selector.',
         args_schema=_args_schema(target_timeout, target=True),
         result_schema=RESULT_OBJECT,
         effects=("external",),
@@ -434,6 +466,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.select_option",
         select_option,
+        description='Select one or more options in a native select element.',
         args_schema=_args_schema(
             {
                 "value": {
@@ -458,6 +491,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.text",
         text,
+        description='Read the visible text content of an element.',
         args_schema=_args_schema(
             {"trim": {"type": "boolean"}, **target_timeout},
             target=True,
@@ -469,6 +503,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.attribute",
         attribute,
+        description='Read an attribute value from an element.',
         args_schema=_args_schema(
             {"attribute": {"type": "string", "minLength": 1}, **target_timeout},
             required=("attribute",),
@@ -481,6 +516,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.count",
         count,
+        description='Count elements matching a selector.',
         args_schema=_args_schema(target=True),
         result_schema=RESULT_OBJECT,
         effects=("read",),
@@ -489,10 +525,14 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.screenshot",
         screenshot,
+        description='Capture a PNG screenshot of the page and record it as a step artifact.',
         args_schema=_args_schema(
             {
                 "path": {"type": "string", "minLength": 1},
                 "full_page": {"type": "boolean"},
+                "name": {"type": "string", "minLength": 1},
+                "label": {"type": "string"},
+                "role": {"type": "string", "minLength": 1},
                 **_TIMEOUT_PROPERTIES,
             }
         ),
@@ -503,6 +543,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.console",
         console,
+        description='Read captured browser console entries and error counts.',
         args_schema=_args_schema(
             {
                 "level": {"enum": ["error", "warning", "info", "log", "debug"]},
@@ -516,6 +557,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "browser.assert_clean",
         assert_clean,
+        description='Assert the page has no console or page errors.',
         args_schema=_args_schema(
             {
                 "max_console_errors": {"type": "integer", "minimum": 0},

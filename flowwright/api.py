@@ -148,7 +148,7 @@ PUBLIC_SYMBOLS: Final = {
     ),
     "flowwright.provider": (
         "Provider", "BaseProvider", "CloseOutcome", "FailureContext", "EventRequest",
-        "EvidenceRequest",
+        "EvidenceRequest", "ScreenshotRequest",
     ),
     "flowwright.redaction": ("Redactor", "DEFAULT_KEYS", "DEFAULT_PATTERNS", "DEFAULT_REPLACEMENT"),
     "flowwright.runner": ("FlowRunner", "RunResult"),

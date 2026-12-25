@@ -2,8 +2,9 @@
 
 A step is a tagged object: ``kind`` names the node payload key (``call``, ``if``, ...),
 ``id`` optionally anchors the node in traces, failure contexts and evidence, and
-modifiers (``assert``, ``retry``, ``timeout_s``, ``context``, ``evidence``) are
-runner-level semantics available to nodes without requiring provider support.
+modifiers (``assert``, ``retry``, ``timeout_s``, ``context``, ``evidence``,
+``screenshot``) are runner-level semantics available to nodes without requiring
+provider support.
 
 Legacy 0.3 Flows without ``kind`` remain readable: the kind is inferred from the single
 present payload key and ``fmt`` writes the canonical form with an explicit ``kind``.

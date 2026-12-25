@@ -27,6 +27,7 @@ class ConsoleEditorTests(unittest.TestCase):
             "registry_version": "editor-1",
             "actions": [{
                 "name": "test.read",
+                "description": "Read a fixture marker for the console editor.",
                 "args": {
                     "type": "object",
                     "additionalProperties": False,

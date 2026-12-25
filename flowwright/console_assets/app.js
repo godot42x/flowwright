@@ -441,6 +441,42 @@ const ZH = {
   "[{count} items]": "[{count} 项]",
   "{count} keys": "{count} 个键",
   "+{count} more": "+{count} 项",
+  "Screenshots": "截图",
+  "step-attached visuals": "附在步骤上的视觉信息",
+  "{count} screenshot(s) · attached to steps": "{count} 张截图 · 附在步骤上",
+  "History cleanup": "历史记录清理",
+  "preview first, then delete": "先预览，再删除",
+  "Cleanup rule": "清理规则",
+  "runs, suites and matrix results under artifact_root": "artifact_root 下的 run、suite 与 matrix 结果",
+  "Combined rules keep the newest N per kind and only remove entries older than the age threshold. Nothing outside artifact_root is touched.": "组合规则会按类型保留最新的 N 条，并且只删除超过天数阈值的记录。不会触碰 artifact_root 之外的任何文件。",
+  "Older than days": "超过天数",
+  "Keep newest per kind": "每类保留最新数量",
+  "Kinds": "类型",
+  "run": "run",
+  "suite": "suite",
+  "matrix": "matrix",
+  "Preview cleanup": "预览清理",
+  "Artifact root": "产物根目录",
+  "Stored results": "已存结果",
+  "Stored size": "占用空间",
+  "By kind": "按类型",
+  "Name": "名称",
+  "Age": "时间",
+  "Size": "大小",
+  "Modified": "修改时间",
+  "{days} d": "{days} 天",
+  "Would delete {count} result(s) ({bytes})": "将删除 {count} 条结果（{bytes}）",
+  "Delete {count} result(s)": "删除 {count} 条结果",
+  "Delete stored results {rule}? This cannot be undone.": "确认删除{rule}的已存结果？此操作不可撤销。",
+  "Deleted {count} result(s), freed {bytes}.": "已删除 {count} 条结果，释放 {bytes}。",
+  "No result directories match these filters.": "没有符合条件的结果目录。",
+  "Older than days must be a positive number.": "超过天数必须是正数。",
+  "Keep newest per kind must be a non-negative integer.": "每类保留数量必须是非负整数。",
+  "Set an age or keep count.": "请设置超过天数或保留数量。",
+  "Select at least one result kind.": "至少选择一种结果类型。",
+  "older than {days} day(s)": "超过 {days} 天",
+  "outside the newest {keep} per kind": "不在每类最新 {keep} 条内",
+  "No description": "暂无说明",
 };
 
 
@@ -452,6 +488,39 @@ function t(text, vars) {
     value = value.replace(/\{(\w+)\}/g, (match, key) => (Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : match));
   }
   return value;
+}
+
+function localizeText(value) {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value)
+      .filter((item) => typeof item[1] === "string")
+      .map((item) => [String(item[0]).replace(/_/g, "-").toLowerCase(), item[1]]);
+    if (!entries.length) return "";
+    const wanted = String(state.lang || "zh").toLowerCase();
+    const exact = entries.find((item) => item[0] === wanted);
+    if (exact && exact[1].trim()) return exact[1];
+    const base = wanted.split("-")[0];
+    const baseExact = entries.find((item) => item[0] === base);
+    if (baseExact && baseExact[1].trim()) return baseExact[1];
+    const prefixed = entries.find((item) => item[0].split("-")[0] === base && item[1]);
+    if (prefixed && prefixed[1].trim()) return prefixed[1];
+    const fallback = entries.find((item) => item[0] === "default");
+    if (fallback && fallback[1].trim()) return fallback[1];
+    const any = entries.find((item) => item[1]);
+    return any && any[1].trim() ? any[1] : "";
+  }
+  return String(value);
+}
+
+function localizedSearchText(value) {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "object" && !Array.isArray(value)) {
+    return Object.values(value).filter((item) => typeof item === "string").join(" ");
+  }
+  return String(value);
 }
 
 function applyStaticI18n() {
@@ -679,7 +748,9 @@ function chipList(values, className) {
 
 function kv(rows) {
   const list = h("dl", { class: "kv" });
-  for (const [key, value] of rows) {
+  for (const row of rows || []) {
+    if (!Array.isArray(row)) continue;
+    const [key, value] = row;
     if (value == null) continue;
     list.append(h("dt", {}, key), h("dd", {}, value));
   }
@@ -795,7 +866,7 @@ function flowById(flowId) {
 
 function flowTitle(flowId) {
   const flow = flowById(flowId);
-  return flow && flow.title ? flow.title : flowId;
+  return flow && localizeText(flow.title) ? localizeText(flow.title) : flowId;
 }
 
 function flowHasProvider(flow) {
@@ -853,7 +924,8 @@ function flowVisible(flow) {
     .join(" ");
   const searchable = [
     flow.id,
-    flow.title || "",
+    localizedSearchText(flow.title),
+    localizedSearchText(flow.description),
     flow.path || "",
     flow.suite || "",
     flow.provider || "",
@@ -1219,9 +1291,9 @@ function createTreeRenderer(host, options) {
                   options.onSelectFlow(flow.id);
                 },
               },
-              flow.title || flow.id
+              localizeText(flow.title) || flow.id
             ),
-            !flow.title || flow.title === flow.id
+            !localizeText(flow.title) || localizeText(flow.title) === flow.id
               ? h("span", { class: "flow-id" }, flow.id)
               : null
           ),
@@ -1643,7 +1715,7 @@ function renderFlowPreview(host, detail) {
     h(
       "div",
       { class: "preview-title-row" },
-      h("div", {}, h("h2", {}, flow.title || flow.id), h("div", { class: "id" }, flow.id)),
+      h("div", {}, h("h2", {}, localizeText(flow.title) || flow.id), h("div", { class: "id" }, flow.id)),
       h(
         "div",
         { class: "preview-actions" },
@@ -1653,7 +1725,7 @@ function renderFlowPreview(host, detail) {
           : null
       )
     ),
-    flow.description ? h("p", { class: "preview-desc" }, flow.description) : null,
+    localizeText(flow.description) ? h("p", { class: "preview-desc" }, localizeText(flow.description)) : null,
     badges
   );
   const stats = h(
@@ -1750,7 +1822,7 @@ function nodeCallText(node) {
 
 function nodeHeadline(node) {
   if (node.id === "$") return t("Flow start");
-  if (node.description) return node.description;
+  if (localizeText(node.description)) return localizeText(node.description);
   if (node.assert_message) return node.assert_message;
   if (node.action) return node.action;
   if (node.flow) {
@@ -1883,7 +1955,7 @@ function graphView(graph) {
     const title = [
       node.id,
       node.kind,
-      node.description,
+      localizeText(node.description),
       node.assert_message,
       node.action ? `${node.action}(${args})` : null,
       node.flow ? t("flow {id}", { id: node.flow }) : null,
@@ -1926,8 +1998,8 @@ function stepList(graph) {
           { class: "step-main", style: `padding-left:${indent * 12}px` },
           h("span", { class: "step-kind" }, t(node.kind)),
           h("span", { class: "step-name" }, node.action || node.flow || node.id),
-          node.description || node.assert_message
-            ? h("span", { class: "step-desc" }, node.description || node.assert_message)
+          localizeText(node.description) || node.assert_message
+            ? h("span", { class: "step-desc" }, localizeText(node.description) || node.assert_message)
             : null,
           args ? h("span", { class: "step-args" }, args) : null
         ),
@@ -2166,7 +2238,7 @@ function renderRunSelectionView(root, data) {
                     selectFlow(flow.id);
                   },
                 },
-                flow.title || flow.id
+                localizeText(flow.title) || flow.id
               ),
               h("span", { class: "id" }, flow.id)
             ),
@@ -2648,6 +2720,7 @@ async function startSelectedExecution() {
 const HISTORY_TABS = [
   { id: "runs", label: "Runs" },
   { id: "plans", label: "Test plan results" },
+  { id: "cleanup", label: "Cleanup" },
 ];
 
 function historyTabs(active) {
@@ -2682,16 +2755,20 @@ function showHistory(tab) {
   const source =
     activeTab === "runs"
       ? api("/api/runs")
-      : api("/api/test-plans");
+      : activeTab === "plans"
+        ? api("/api/test-plans")
+        : api("/api/history");
   source
     .then((data) => {
       if (state.view !== "history" || state.historyTab !== activeTab) return;
       if (activeTab === "runs") state.runs = data.runs;
+      if (activeTab === "cleanup") state.historyInfo = data;
       const root = viewRoot();
       root.replaceChildren();
       const badges = [];
       if (activeTab === "runs") badges.push(pill(t("{count} run(s)", { count: data.runs.length }), "blue"));
-      else badges.push(pill(t("{count} result(s)", { count: data.plans.length }), "blue"));
+      else if (activeTab === "plans") badges.push(pill(t("{count} result(s)", { count: data.plans.length }), "blue"));
+      else badges.push(pill(t("{count} result(s)", { count: data.total }), "blue"));
       root.append(
         pageHead(
           t("History"),
@@ -2709,6 +2786,10 @@ function showHistory(tab) {
         root.append(panel("Runs", "newest first", runsTable(data.runs), true));
         return;
       }
+      if (activeTab === "cleanup") {
+        renderHistoryCleanup(root, data);
+        return;
+      }
       if (activeTab === "plans") {
         root.append(panel("Test plan results", "newest first", testPlansTable(data.plans), true));
         return;
@@ -2720,6 +2801,215 @@ function showHistory(tab) {
       root.append(panel("Suite results", "newest first", suiteResultsTable(data.suites), true));
     })
     .catch(renderError);
+}
+
+function historyCleanupTable(rows) {
+  if (!rows || !rows.length) return h("div", { class: "empty" }, t("No result directories match these filters."));
+  const body = h("tbody");
+  for (const row of rows) {
+    body.append(
+      h(
+        "tr",
+        {},
+        h("td", { class: "mono" }, row.name),
+        h("td", {}, pill(t(row.kind), row.kind === "run" ? "blue" : "purple")),
+        h("td", { class: "mono" }, row.flow_id || "—"),
+        h("td", {}, t("{days} d", { days: row.age_days })),
+        h("td", { class: "num" }, formatBytes(row.bytes)),
+        h("td", { class: "num" }, row.files),
+        h("td", { class: "mono" }, formatTime(row.modified))
+      )
+    );
+  }
+  return h(
+    "table",
+    {},
+    h(
+      "thead",
+      {},
+      h(
+        "tr",
+        {},
+        h("th", {}, t("Name")),
+        h("th", {}, t("Kind")),
+        h("th", {}, "Flow"),
+        h("th", {}, t("Age")),
+        h("th", {}, t("Size")),
+        h("th", {}, t("Files")),
+        h("th", {}, t("Modified"))
+      )
+    ),
+    body
+  );
+}
+
+function renderHistoryCleanup(root, info) {
+  const byKind = info.by_kind || {};
+  const summary = kv([
+    [t("Artifact root"), h("span", { class: "mono" }, info.root || "—")],
+    [t("Stored results"), String(info.total ?? 0)],
+    [t("Stored size"), formatBytes(info.total_bytes || 0)],
+    [
+      t("By kind"),
+      ["run", "suite", "matrix"]
+        .filter((kind) => byKind[kind])
+        .map((kind) => `${kind}: ${byKind[kind].count} (${formatBytes(byKind[kind].bytes)})`)
+        .join(" · ") || t("none"),
+    ],
+  ]);
+  const days = h("input", {
+    type: "number",
+    min: "1",
+    step: "1",
+    inputmode: "numeric",
+    placeholder: "14",
+    id: "history-cleanup-days",
+    "aria-label": t("Older than days"),
+  });
+  const keep = h("input", {
+    type: "number",
+    min: "0",
+    step: "1",
+    inputmode: "numeric",
+    placeholder: "10",
+    id: "history-cleanup-keep",
+    "aria-label": t("Keep newest per kind"),
+  });
+  const kinds = ["run", "suite", "matrix"].map((kind) => ({
+    kind,
+    node: h("input", { type: "checkbox", checked: true, "data-cleanup-kind": kind }),
+  }));
+  const previewHost = h("div", { id: "history-cleanup-result" });
+  const readPayload = (dryRun) => {
+    const payload = { dry_run: dryRun };
+    const rawDays = String(days.value || "").trim();
+    const rawKeep = String(keep.value || "").trim();
+    if (rawDays) {
+      const value = Number(rawDays);
+      if (!Number.isFinite(value) || value <= 0) {
+        throw new Error(t("Older than days must be a positive number."));
+      }
+      payload.older_than_days = value;
+    }
+    if (rawKeep) {
+      const value = Number(rawKeep);
+      if (!Number.isInteger(value) || value < 0) {
+        throw new Error(t("Keep newest per kind must be a non-negative integer."));
+      }
+      payload.keep = value;
+    }
+    if (payload.older_than_days == null && payload.keep == null) {
+      throw new Error(t("Set an age or keep count."));
+    }
+    const selected = kinds.filter((item) => item.node.checked).map((item) => item.kind);
+    if (!selected.length) throw new Error(t("Select at least one result kind."));
+    if (selected.length < kinds.length) payload.kinds = selected;
+    return payload;
+  };
+  const runPrune = async (dryRun) => {
+    let payload;
+    try {
+      payload = readPayload(dryRun);
+    } catch (error) {
+      toast(String(error.message || error), "error");
+      return;
+    }
+    if (!dryRun) {
+      const scope = payload.older_than_days != null ? t("older than {days} day(s)", { days: payload.older_than_days }) : "";
+      const newest = payload.keep != null ? t("outside the newest {keep} per kind", { keep: payload.keep }) : "";
+      const rule = [scope, newest].filter(Boolean).join(", ");
+      if (!window.confirm(t("Delete stored results {rule}? This cannot be undone.", { rule }))) return;
+    }
+    try {
+      const report = await postJson("/api/history/prune", payload);
+      if (!dryRun) {
+        toast(
+          t("Deleted {count} result(s), freed {bytes}.", {
+            count: report.deleted_count,
+            bytes: formatBytes(report.bytes_freed),
+          })
+        );
+        showHistory("cleanup");
+        return;
+      }
+      const deleteButton = h(
+        "button",
+        {
+          type: "button",
+          class: "pill red",
+          id: "history-cleanup-delete",
+          disabled: !report.candidate_count,
+          onclick: () => runPrune(false),
+        },
+        t("Delete {count} result(s)", { count: report.candidate_count })
+      );
+      previewHost.replaceChildren(
+        h(
+          "div",
+          { class: "toolbar cleanup-summary", id: "history-cleanup-preview" },
+          pill(
+            t("Would delete {count} result(s) ({bytes})", {
+              count: report.candidate_count,
+              bytes: formatBytes(report.candidate_bytes),
+            }),
+            report.candidate_count ? "red" : "green"
+          ),
+          deleteButton
+        ),
+        (report.failures || []).length
+          ? h(
+              "div",
+              { class: "error-box" },
+              (report.failures || []).map((item) => `${item.name}: ${item.error}`).join(" · ")
+            )
+          : null,
+        historyCleanupTable(report.candidates)
+      );
+    } catch (error) {
+      toast(String(error.message || error), "error");
+    }
+  };
+  const controls = h(
+    "div",
+    { class: "cleanup-controls" },
+    h("label", {}, h("span", {}, t("Older than days")), days),
+    h("label", {}, h("span", {}, t("Keep newest per kind")), keep),
+    h(
+      "div",
+      { class: "cleanup-kinds" },
+      h("span", { class: "faint" }, t("Kinds")),
+      kinds.map((item) =>
+        h("label", { class: "check-label" }, item.node, h("span", {}, t(item.kind)))
+      )
+    ),
+    h(
+      "div",
+      { class: "toolbar" },
+      h(
+        "button",
+        { type: "button", class: "pill blue", id: "history-cleanup-preview-btn", onclick: () => runPrune(true) },
+        t("Preview cleanup")
+      )
+    )
+  );
+  root.append(panel("History cleanup", "preview first, then delete", summary));
+  root.append(
+    panel(
+      "Cleanup rule",
+      "runs, suites and matrix results under artifact_root",
+      h(
+        "div",
+        {},
+        h(
+          "p",
+          { class: "muted cleanup-hint" },
+          t("Combined rules keep the newest N per kind and only remove entries older than the age threshold. Nothing outside artifact_root is touched.")
+        ),
+        controls,
+        previewHost
+      )
+    )
+  );
 }
 
 function suitesTable(rows) {
@@ -2806,7 +3096,7 @@ function testPlansTable(rows) {
         h("td", {}, pill(t("exit {code}", { code: row.exit_code ?? "—" }), row.exit_code === 0 ? "green" : row.exit_code === 1 ? "red" : "yellow")),
         h("td", {}, legacy ? pill(t("legacy matrix"), "yellow") : pill(t("Test plan (suite)"), "blue")),
         h("td", { class: "mono" }, row.plan_id || "—"),
-        h("td", {}, row.title || "—"),
+        h("td", {}, localizeText(row.title) || "—"),
         h("td", {}, chipList(row.tags || [], "mono")),
         h("td", { class: "num" }, row.entry_count ?? 0),
         h("td", {}, totalsText(row.totals)),
@@ -2868,7 +3158,7 @@ function suiteResultsTable(rows) {
         { class: "clickable", onclick: () => showSuiteResult(row.name) },
         h("td", {}, pill(t("exit {code}", { code: row.exit_code ?? "—" }), row.exit_code === 0 ? "green" : row.exit_code === 1 ? "red" : "yellow")),
         h("td", { class: "mono" }, row.id || "—"),
-        h("td", {}, row.title || "—"),
+        h("td", {}, localizeText(row.title) || "—"),
         h("td", {}, chipList(row.tags || [], "mono")),
         h("td", { class: "num" }, row.entry_count ?? 0),
         h("td", {}, totalsText(row.totals)),
@@ -2909,6 +3199,7 @@ function actionCard(action) {
   const args = actionArgs(action);
   const required = new Set((action.args && action.args.required) || []);
   const dangerous = action.danger && action.danger !== "none";
+  const description = localizeText(action.description);
   return h(
     "article",
     { class: "action-card" },
@@ -2917,6 +3208,11 @@ function actionCard(action) {
       { class: "action-card-head" },
       h("code", { class: "action-name", title: action.name }, action.name),
       dangerous ? pill(action.danger, "red") : null
+    ),
+    h(
+      "p",
+      { class: `action-desc${description ? "" : " faint"}` },
+      description || t("No description")
     ),
     h(
       "div",
@@ -2952,6 +3248,7 @@ function actionMatches(action, query) {
   if (!query) return true;
   const haystack = [
     action.name,
+    localizedSearchText(action.description),
     action.danger,
     ...(action.effects || []),
     ...(action.providers || []),
@@ -3444,6 +3741,40 @@ function contextCloseText(context) {
   return detail ? `${state} · ${detail}` : state;
 }
 
+function renderScreenshots(runName, screenshots) {
+  if (!screenshots || !screenshots.length) return null;
+  const grid = h("div", { class: "screenshot-grid" });
+  for (const shot of screenshots) {
+    const url = fileUrl(runName, shot.path);
+    const meta = [shot.pointer, shot.step_id ? `id: ${shot.step_id}` : "", shot.context && shot.context !== "default" ? `context: ${shot.context}` : ""]
+      .filter(Boolean)
+      .join(" · ");
+    grid.append(
+      h(
+        "figure",
+        { class: "screenshot-card" },
+        h(
+          "a",
+          { href: url, target: "_blank", rel: "noopener" },
+          h("img", { src: url, alt: shot.label || shot.name || shot.path, loading: "lazy" })
+        ),
+        h(
+          "figcaption",
+          {},
+          h("span", { class: "screenshot-label" }, shot.label || shot.name || shot.path),
+          meta ? h("span", { class: "screenshot-meta mono" }, meta) : null,
+          h("span", { class: "screenshot-meta mono" }, `${shot.role || "screenshot"} · ${shot.path}`)
+        )
+      )
+    );
+  }
+  return panel(
+    "Screenshots",
+    t("{count} screenshot(s) · attached to steps", { count: screenshots.length }),
+    grid
+  );
+}
+
 function renderContexts(contexts) {
   const shown = namedContexts(contexts);
   if (!shown.length) return null;
@@ -3533,6 +3864,7 @@ function renderRun(detail) {
         t("provider {name}", { name: manifest.provider || "—" })
       ),
       stat("Events", detail.trace.length, "trace.jsonl"),
+      stat("Screenshots", (detail.screenshots || []).length, t("step-attached visuals")),
       stat("Files", detail.files.length, formatBytes(detail.files.reduce((sum, file) => sum + file.size, 0)))
     )
   );
@@ -3561,6 +3893,8 @@ function renderRun(detail) {
   );
   const contexts = renderContexts(outcome.contexts || manifest.contexts);
   if (contexts) root.append(contexts);
+  const screenshots = renderScreenshots(detail.name, detail.screenshots || []);
+  if (screenshots) root.append(screenshots);
   const recording = renderRecording(detail.recording);
   if (recording) root.append(recording);
   const otel = renderOtel(detail.otel, detail.name);
@@ -3799,7 +4133,66 @@ function renderError(error) {
   );
 }
 
+function reportConsoleError(error) {
+  const message = error && error.message ? error.message : String(error);
+  document.documentElement.dataset.consoleError = message;
+  const root = document.getElementById("view");
+  if (root && !root.querySelector(".fatal-error")) {
+    root.replaceChildren(
+      h("div", { class: "error-box fatal-error", id: "console-error", role: "alert" }, `Console UI error: ${message}`)
+    );
+  }
+}
+
+function applyDeepLink() {
+  const params = new URLSearchParams(window.location.search);
+  const view = params.get("view");
+  const run = params.get("run");
+  const plan = params.get("plan");
+  const flow = params.get("flow");
+  if (run) {
+    showRun(run);
+    return true;
+  }
+  if (plan) {
+    if (view === "matrix") showMatrix(plan);
+    else showSuiteResult(plan);
+    return true;
+  }
+  if (view === "history") {
+    showHistory(params.get("tab") || "runs");
+    return true;
+  }
+  if (view === "actions") {
+    showActions();
+    return true;
+  }
+  if (view === "run") {
+    showRunner(true);
+    return true;
+  }
+  if (flow) {
+    showExplore();
+    selectFlow(flow);
+    return true;
+  }
+  if (view === "explore") {
+    showExplore();
+    return true;
+  }
+  return false;
+}
+
 function boot() {
+  try {
+    const requestedLang = new URLSearchParams(window.location.search).get("lang");
+    if (requestedLang === "zh" || requestedLang === "en") {
+      state.lang = requestedLang;
+      writeStored("flowwright.console.lang", requestedLang);
+    }
+  } catch (_error) {
+    // URL parsing is best-effort; the stored/default language still applies.
+  }
   applyStaticI18n();
   applyTheme();
   const initialWorkspace = document.getElementById("workspace");
@@ -3829,7 +4222,7 @@ function boot() {
   loadAllData()
     .then(() => {
       renderWorkspace();
-      showExplore();
+      if (!applyDeepLink()) showExplore();
     })
     .catch(renderError);
 
@@ -3861,4 +4254,6 @@ function boot() {
   });
 }
 
+window.addEventListener("error", (event) => reportConsoleError(event.error || event.message));
+window.addEventListener("unhandledrejection", (event) => reportConsoleError(event.reason));
 boot();

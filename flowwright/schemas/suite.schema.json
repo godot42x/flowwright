@@ -12,8 +12,8 @@
       "minLength": 1,
       "pattern": "^[a-z0-9][a-z0-9._-]*$"
     },
-    "title": {"type": "string"},
-    "description": {"type": "string"},
+    "title": {"$ref": "#/$defs/localizedText"},
+    "description": {"$ref": "#/$defs/localizedText"},
     "tags": {
       "type": "array",
       "items": {"type": "string", "minLength": 1},
@@ -101,7 +101,13 @@
     }
   },
   "$defs": {
-    "axis": {
+    "localizedText": {
+      "oneOf": [
+        {"type": "string"},
+        {"type": "object", "additionalProperties": {"type": "string"}}
+      ]
+    },
+        "axis": {
       "type": "object",
       "additionalProperties": false,
       "required": ["name", "values"],

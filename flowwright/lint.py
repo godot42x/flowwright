@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from . import eval as flow_eval
-from . import expr, ir, schema, source
+from . import expr, i18n, ir, schema, source
 from .contexts import parse_run_contexts
 from .errors import Diagnostic, ExecutionError, InputError
 from .fmt import format_text
@@ -16,7 +16,7 @@ from .workspace import ActionCatalog
 
 COMMON_STEP_FIELDS = frozenset(
     {"id", "description", "kind", "timeout_s", "assert", "retry",
-     "continue_on_failure", "finally", "evidence"}
+     "continue_on_failure", "finally", "evidence", "screenshot"}
 )
 STEP_ALLOWED = {
     "call": COMMON_STEP_FIELDS | frozenset({"call", "context", "args", "bind"}),
@@ -302,7 +302,7 @@ class Linter:
                 continue
             step_pointer = f"{pointer}/{index}"
             description = step.get("description")
-            if not isinstance(description, str) or not description.strip():
+            if not i18n.has_text(description):
                 self._diag(
                     "FLOW-035",
                     "step is missing description; state what it does, why it exists, and what it expects",
@@ -521,6 +521,7 @@ class Linter:
         if isinstance(step_finally, list):
             self._lint_sequence(step_finally, scope.child(), f"{pointer}/finally")
         self._lint_evidence(step.get("evidence"), scope, pointer, step.get("context"))
+        self._lint_screenshots(step.get("screenshot"), pointer)
 
     def _lint_call(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
         action_name = step.get("call")
@@ -953,6 +954,51 @@ class Linter:
                             result_schema = action["result"]
                     scope.types[bind] = result_schema or {"type": "object"}
 
+    def _lint_screenshots(self, value: Any, pointer: str) -> None:
+        if value is None:
+            return
+        if not isinstance(value, (dict, list)):
+            self._diag(
+                "FLOW-041",
+                "screenshot must be an object or a non-empty list of objects",
+                f"{pointer}/screenshot",
+            )
+            return
+        specs = value if isinstance(value, list) else [value]
+        base = f"{pointer}/screenshot"
+        if not specs:
+            self._diag("FLOW-041", "screenshot list must not be empty", base)
+            return
+        for index, spec in enumerate(specs):
+            spec_pointer = f"{base}/{index}" if isinstance(value, list) else base
+            if not isinstance(spec, dict):
+                self._diag("FLOW-041", "screenshot entry must be an object", spec_pointer)
+                continue
+            if "name" in spec:
+                name = spec.get("name")
+                if not isinstance(name, str) or not ir.STEP_ID_PATTERN.fullmatch(name):
+                    self._diag(
+                        "FLOW-041",
+                        f"invalid screenshot name {name!r}; expected {ir.STEP_ID_PATTERN.pattern}",
+                        f"{spec_pointer}/name",
+                    )
+            if "label" in spec and not isinstance(spec.get("label"), str):
+                self._diag("FLOW-041", "screenshot label must be a string", f"{spec_pointer}/label")
+            if "role" in spec:
+                role = spec.get("role")
+                if not isinstance(role, str) or not role.strip():
+                    self._diag(
+                        "FLOW-041", "screenshot role must be a non-empty string", f"{spec_pointer}/role"
+                    )
+            if "when" in spec and spec.get("when") not in ("success", "failure", "always"):
+                self._diag(
+                    "FLOW-041",
+                    "screenshot when must be 'success', 'failure' or 'always'",
+                    f"{spec_pointer}/when",
+                )
+            if "full_page" in spec and not isinstance(spec.get("full_page"), bool):
+                self._diag("FLOW-041", "screenshot full_page must be a boolean", f"{spec_pointer}/full_page")
+
     def _lint_let(self, step: dict[str, Any], scope: Scope, pointer: str) -> None:
         name = step.get("let")
         if not isinstance(name, str):
@@ -1300,6 +1346,13 @@ class Linter:
     ) -> None:
         if action is None:
             return
+        description = action.get("description")
+        if not i18n.has_text(description):
+            self._diag(
+                "FLOW-046",
+                f"Action {action_name!r} has no description; declare ActionSpec description",
+                pointer,
+            )
         metadata = action.get("metadata")
         if not isinstance(metadata, dict):
             return

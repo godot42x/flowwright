@@ -286,6 +286,7 @@ class WaitLintTests(unittest.TestCase):
                 "actions": [
                     {
                         "name": "demo.read",
+                        "description": "Read demo state for wait polling.",
                         "args": {"type": "object"},
                         "result": {
                             "type": "object",
@@ -296,6 +297,7 @@ class WaitLintTests(unittest.TestCase):
                     },
                     {
                         "name": "demo.write",
+                        "description": "Write demo state without idempotency.",
                         "args": {"type": "object"},
                         "result": {"type": "object"},
                         "effects": ["mutate", "external"],
@@ -303,6 +305,7 @@ class WaitLintTests(unittest.TestCase):
                     },
                     {
                         "name": "demo.idempotent",
+                        "description": "Idempotent demo write used for retry tests.",
                         "args": {"type": "object"},
                         "result": {"type": "object"},
                         "effects": ["mutate", "external"],

@@ -121,6 +121,7 @@ def _template_files(adapter_id: str) -> dict[str, str]:
             "effects": [],
             "danger": "none",
             "result": value_schema,
+            "description": "Echo args.value back to the Flow as a starter Action.",
         }],
     }
     workspace = {
@@ -286,6 +287,7 @@ starting or stopping it ad hoc:
             "def create_registry(options: Any = None) -> ActionRegistry:\n"
             f"    registry = ActionRegistry({adapter_id + '-1'!r})\n"
             f"    registry.register({token + '.echo'!r}, echo,\n"
+            "        description='Echo args.value back to the Flow as a starter Action.',\n"
             "        args_schema={\n"
             "            'type': 'object', 'additionalProperties': False,\n"
             "            'required': ['value'],\n"

@@ -68,6 +68,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "log.count",
         count,
+        description='Count lines matching a pattern in a log file.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -80,6 +81,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "log.tail",
         tail,
+        description='Return the last N lines of a text log file.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
@@ -96,6 +98,7 @@ def register(registry: ActionRegistry) -> None:
     registry.register(
         "log.assert_contains",
         assert_contains,
+        description='Assert that a log file contains or omits lines matching a pattern.',
         args_schema={
             "type": "object",
             "additionalProperties": False,
