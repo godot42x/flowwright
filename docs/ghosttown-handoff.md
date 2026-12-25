@@ -1,19 +1,19 @@
-# GhostTown 0.4.0 integration checklist
+# GhostTown 0.4.1 integration checklist
 
 This checklist takes a GhostTown checkout from wheels to a first real UE feature Flow
-using Flowwright 0.4.0. UE-specific providers, editor/PIE/blueprint/config operations and
+using Flowwright 0.4.1. UE-specific providers, editor/PIE/blueprint/config operations and
 local debugger tooling (including lldb/cdb wrappers) stay in the GhostTown extension and
 local tools; Flowwright core provides the framework contracts only.
 
 ## 1. Install and verify
 
-1. Install both wheel artifacts built from the `0.4.0` release tree into the project/CI
-   Python environment: `flowwright-0.4.0-py3-none-any.whl` and
-   `flowwright_extensions-0.4.0-py3-none-any.whl` (the latter brings browser/cua optional
+1. Install both wheel artifacts built from the `0.4.1` release tree into the project/CI
+   Python environment: `flowwright-0.4.1-py3-none-any.whl` and
+   `flowwright_extensions-0.4.1-py3-none-any.whl` (the latter brings browser/cua optional
    bridges; only the core wheel is required if those are not used).
 2. Verify:
    ```sh
-   flowwright --version                 # flowwright 0.4.0
+   flowwright --version                 # flowwright 0.4.1
    python -c "import flowwright; print(flowwright.API_VERSION)"  # 5
    ```
 3. Record the Flowwright API version (`5`) and wheel hashes with the integration commit.
@@ -116,5 +116,4 @@ local tools; Flowwright core provides the framework contracts only.
 - Mobile/Android/iOS and additional browser capabilities are future extension work.
 - UE editor/PIE/blueprint/config details, local debugger tooling and UE host specifics
   are GhostTown extension responsibilities; Flowwright core remains provider-agnostic.
-- `0.4.0` wheels are built locally; tag/push/publish waits for explicit operator
-  authorization.
+- `0.4.1` wheels are published in the GitHub release `v0.4.1` (tag `v0.4.1`).

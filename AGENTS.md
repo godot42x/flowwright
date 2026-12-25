@@ -154,7 +154,7 @@ named-context files under `contexts/<name>/`).
   `API_VERSION` changes and why the workspace keeps separate config documents.
 - [Extension packages](extensions/README.md) — optional browser/CUA adapters and extension
   manifest rules.
-- [Changelog](CHANGELOG.md) and [0.4.0 release notes](docs/release-notes-0.4.0.md) —
+- [Changelog](CHANGELOG.md) and [0.4.1 release notes](docs/release-notes-0.4.1.md) —
   release history, version notes and known limits.
 - [GhostTown handoff checklist](docs/ghosttown-handoff.md) — integration steps for the
   first downstream project.

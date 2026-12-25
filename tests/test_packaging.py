@@ -56,6 +56,7 @@ class PackagingTests(unittest.TestCase):
             "docs/release-notes-0.2.0.md",
             "docs/release-notes-0.3.0.md",
             "docs/release-notes-0.4.0.md",
+            "docs/release-notes-0.4.1.md",
             "docs/api-version-policy.md",
             "docs/ghosttown-handoff.md",
             "README.md",

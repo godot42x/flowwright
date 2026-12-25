@@ -10,7 +10,7 @@ project paths.
 Agent start here: [AGENTS.md](AGENTS.md) gives the shortest path and invariants;
 [docs/agent-quickstart.md](docs/agent-quickstart.md) gives task recipes for workspace,
 provider/Action, Flow, suite, failure evidence, multi-context and host-conflict work.
-Current release: 0.4.0 with API 5 ([release notes](docs/release-notes-0.4.0.md);
+Current release: 0.4.1 with API 5 ([release notes](docs/release-notes-0.4.1.md);
 [API version policy](docs/api-version-policy.md);
 [GhostTown handoff checklist](docs/ghosttown-handoff.md); [CHANGELOG.md](CHANGELOG.md)).
 
@@ -1182,9 +1182,9 @@ source-tree imports), creates a fresh external project from `adapter-template`, 
 lint → snapshot check → run → suite → report; `scripts/check_release.py --dist dist` runs
 both wheel checks plus that gate, and CI invokes it after building wheels. `python -m
 flowwright` is equivalent. The supported interpreter range is Python 3.12–3.13; the only
-runtime dependency is PyYAML. Release history and the 0.4.0 verification summary live in
+runtime dependency is PyYAML. Release history and the 0.4.1 verification summary live in
 [CHANGELOG.md](CHANGELOG.md) and
-[docs/release-notes-0.4.0.md](docs/release-notes-0.4.0.md).
+[docs/release-notes-0.4.1.md](docs/release-notes-0.4.1.md).
 
 ```bash
 uv build --wheel --out-dir dist

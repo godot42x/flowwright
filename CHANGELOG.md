@@ -3,7 +3,7 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
-## [Unreleased]
+## [0.4.1] - 2026-12-26
 
 ### Added
 
@@ -59,6 +59,10 @@ optional `flowwright-extensions` package are released together from this reposit
   manifest index and console; browser and cua providers implement `capture_screenshot`.
 - Console History cleanup removes accumulated runs/suites/matrix results safely without
   touching unrelated directories or files outside `artifact_root`.
+- `scripts/check_portability.py` now also lints tests for writes to paths outside
+  temp/artifacts directories (the source of the POSIX-only screenshot escape test
+  failure); `.githooks/pre-push` runs the boundary/portability gates and core
+  unittest suite before push.
 
 ## [0.4.0] - 2026-12-24
 
