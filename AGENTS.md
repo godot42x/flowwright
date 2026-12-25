@@ -163,3 +163,9 @@ named-context files under `contexts/<name>/`).
   prune), `flowwright/hosting.py` (host ownership),
   `flowwright/suite.py` (test plans), `flowwright/matrix.py` (legacy compatibility),
   `flowwright/workspace.py` (manifests).
+
+Local pre-push gate: `git config core.hooksPath .githooks` runs boundary/portability
+gates and core unit tests. `scripts/check_portability.py` rejects test writes outside
+temporary/artifacts directories; negative escape tests must return the outside path
+without writing it (otherwise they depend on POSIX permissions and only fail on Linux CI).
+Set `git config flowwright.python <python>` when the default interpreter lacks PyYAML.

@@ -1235,3 +1235,11 @@ the core and extension wheels into the same `dist` directory so the extension wh
 runs against the real installed core wheel and default extension discovery.
 Project-specific verification belongs to the adapter README of the project adapter in
 that project's repository.
+
+Local pre-push hook: enable `.githooks/pre-push` once per clone with
+`git config core.hooksPath .githooks` (and optionally point it at a PyYAML-capable
+interpreter with `git config flowwright.python <python>`). The hook runs both static
+gates and the core unittest suite. `scripts/check_portability.py` also lints `tests/` for
+writes to paths that escape temporary/artifacts directories (e.g. root-absolute or
+parent-traversed paths) so negative tests return escaped paths without writing them;
+such tests otherwise depend on OS write permissions and can fail only on POSIX CI.

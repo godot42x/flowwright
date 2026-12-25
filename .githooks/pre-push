@@ -1,0 +1,36 @@
+#!/bin/sh
+# Local pre-push gate: static portability/boundary checks plus the core unit tests.
+# Cross-platform assumptions (e.g. POSIX permissions) are caught by the test-portability
+# lint in check_portability.py; the GitHub Actions matrix remains the full OS check.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+pick_python() {
+    configured=$(git config --get flowwright.python 2>/dev/null || true)
+    for candidate in "${configured:-}" "${FLOWWRIGHT_PYTHON:-}" ".venv/Scripts/python.exe" ".venv/bin/python" python3 python; do
+        [ -n "$candidate" ] || continue
+        if [ -x "$candidate" ] || command -v "$candidate" >/dev/null 2>&1; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+PY=$(pick_python) || {
+    echo "flowwright-pre-push: no Python interpreter found" >&2
+    exit 1
+}
+
+"$PY" scripts/check_boundary.py --self-test
+"$PY" scripts/check_boundary.py
+"$PY" scripts/check_portability.py --self-test
+"$PY" scripts/check_portability.py
+
+if "$PY" -c "import yaml" >/dev/null 2>&1; then
+    "$PY" -m unittest discover -s tests -t .
+else
+    echo "flowwright-pre-push: skipped core unit tests (Python has no PyYAML); set 'git config flowwright.python <python>' to a project interpreter"
+fi

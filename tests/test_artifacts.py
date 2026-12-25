@@ -351,8 +351,10 @@ class DeclaredFailureArtifactTests(unittest.TestCase):
             ],
         }
         with tempfile.TemporaryDirectory() as temporary:
-            directory = Path(temporary)
-            (directory.parent / "outside.png").write_bytes(b"must-not-index")
+            root = Path(temporary)
+            directory = root / "artifacts"
+            directory.mkdir()
+            (root / "outside.png").write_bytes(b"must-not-index")
             result = FlowRunner(
                 FakeActionRegistry(),
                 {"fake": ArtifactProvider()},
