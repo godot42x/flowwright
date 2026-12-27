@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -318,6 +319,11 @@ def _execute_flow_once(
             max_log_bytes=workspace.evidence_policy.max_log_bytes,
             max_value_bytes=workspace.evidence_policy.max_value_bytes,
             declared_capabilities=declared_capabilities,
+            execution_context={
+                "origin": "suite",
+                "pid": os.getpid(),
+                "job_id": suite.id,
+            },
         )
         result = runner.run(effective, inputs=inputs)
         write_evidence(

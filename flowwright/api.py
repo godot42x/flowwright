@@ -131,6 +131,7 @@ PUBLIC_SYMBOLS: Final = {
         "DEFAULT_LEASE_TTL_S", "DEFAULT_IDLE_TTL_S", "HOST_OWNERSHIP_OWNED",
         "HOST_OWNERSHIP_EXTERNAL", "HOST_OWNERSHIPS", "HOST_SCOPE_PROJECT",
         "HOST_SCOPE_MACHINE", "HOST_SCOPES", "host_registry_directory",
+        "format_lease_owner", "parse_lease_owner",
     ),
     "flowwright.image": (
         "Image", "ImageError", "Box", "Stats", "Diff", "SUPPORTED", "read_png",

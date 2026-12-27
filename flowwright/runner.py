@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import random
 import re
 import threading
@@ -186,6 +187,7 @@ class FlowRunner:
         max_value_bytes: int | None = None,
         declared_capabilities: Collection[str] | Mapping[str, Collection[str]] = (),
         on_trace: Callable[[TraceEvent], None] | None = None,
+        execution_context: Mapping[str, Any] | None = None,
     ) -> None:
         self.actions = actions
         self.providers = providers
@@ -204,6 +206,9 @@ class FlowRunner:
         else:
             self.declared_capabilities = frozenset(declared_capabilities)
         self.on_trace = on_trace
+        self.execution_context = dict(execution_context or {})
+        self.execution_context.setdefault("origin", "runtime")
+        self.execution_context.setdefault("pid", os.getpid())
 
     def _declared_for(self, provider_name: str) -> Collection[str]:
         if isinstance(self.declared_capabilities, Mapping):
@@ -552,6 +557,10 @@ class FlowRunner:
                 if provider is None:
                     raise ExecutionError(f"unknown provider {run_context.provider!r}")
                 provider_run = context_run_block(run_block, run_context)
+                provider_run["__flowwright_execution"] = {
+                    **self.execution_context,
+                    "flow_id": flow_id,
+                }
                 self._check_requirements(
                     provider,
                     flow_id,

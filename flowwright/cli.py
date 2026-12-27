@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import sys
 import threading
 from collections.abc import Iterable, Mapping
@@ -587,6 +588,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         max_log_bytes=policy.max_log_bytes,
         max_value_bytes=policy.max_value_bytes,
         declared_capabilities=declared_capabilities,
+        execution_context={"origin": "cli", "pid": os.getpid()},
     )
     inputs = _parse_inputs(args.inputs)
     progress_stream = None

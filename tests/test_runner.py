@@ -1070,6 +1070,39 @@ class RequirementTests(unittest.TestCase):
 
 
 class ProviderLifecycleHookTests(unittest.TestCase):
+    def test_execution_context_is_injected_into_provider_run(self):
+        captured = []
+
+        class CapturingProvider(FakeProvider):
+            def open(self, run):
+                captured.append(run.get("__flowwright_execution"))
+                return super().open(run)
+
+        actions = FakeActionRegistry()
+        actions.register("test.noop", lambda _context, _args: "ok", description="No-op.")
+        runner = FlowRunner(
+            actions,
+            {"fake": CapturingProvider()},
+            {},
+            execution_context={
+                "origin": "console",
+                "pid": 4321,
+                "job_id": "batch-1",
+                "flow_index": 2,
+                "flow_total": 5,
+            },
+        )
+        result = runner.run(make_flow([{"call": "test.noop"}]))
+        self.assertTrue(result.passed, result.error)
+        self.assertEqual(captured, [{
+            "origin": "console",
+            "pid": 4321,
+            "job_id": "batch-1",
+            "flow_index": 2,
+            "flow_total": 5,
+            "flow_id": "test.flow",
+        }])
+
     def test_prepare_runs_after_open_before_steps_and_session_report_is_recorded(self):
         events = []
 

@@ -22,7 +22,9 @@ from flowwright.hosting import (
     HostEndpoint,
     HostError,
     HostManager,
+    format_lease_owner,
     host_registry_directory,
+    parse_lease_owner,
 )
 
 
@@ -607,6 +609,45 @@ class PreStopGuardTests(unittest.TestCase):
         self.assertIn(77, [record.pid for record in swept])
         self.assertEqual(self.state["stopped"], [])
         self.assertIn(77, self.state["alive"])
+
+
+class LeaseOwnerTests(unittest.TestCase):
+    def test_formats_cli_and_batch_owners_with_pid_and_flow(self):
+        self.assertEqual(
+            format_lease_owner("cli", 1234, "console.root"),
+            "cli:pid=1234:flow=console.root",
+        )
+        self.assertEqual(
+            format_lease_owner(
+                "console", 4321, "console.live",
+                job_id="batch-1", flow_index=2, flow_total=5,
+            ),
+            "console:pid=4321:job=batch-1:flow=2/5:console.live",
+        )
+        self.assertEqual(
+            format_lease_owner("console", 4321, manual=True),
+            "console:pid=4321:manual",
+        )
+
+    def test_parses_structured_owner_fields(self):
+        parsed = parse_lease_owner(
+            "console:pid=4321:job=batch-1:flow=2/5:console.live"
+        )
+        self.assertEqual(parsed, {
+            "origin": "console",
+            "raw": "console:pid=4321:job=batch-1:flow=2/5:console.live",
+            "pid": 4321,
+            "job_id": "batch-1",
+            "flow_index": 2,
+            "flow_total": 5,
+            "flow_id": "console.live",
+        })
+        self.assertEqual(parse_lease_owner("worker-1"), {
+            "origin": "worker-1", "raw": "worker-1",
+        })
+        self.assertIsNone(parse_lease_owner(None))
+        self.assertIsNone(parse_lease_owner("  "))
+
 
 if __name__ == "__main__":
     unittest.main()

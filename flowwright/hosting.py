@@ -43,6 +43,79 @@ HOST_SCOPE_PROJECT = "project"
 HOST_SCOPE_MACHINE = "machine"
 HOST_SCOPES = (HOST_SCOPE_PROJECT, HOST_SCOPE_MACHINE)
 
+def format_lease_owner(
+    origin: str,
+    pid: int | os.PathLike[str] | None = None,
+    flow_id: str | None = None,
+    *,
+    job_id: str | None = None,
+    flow_index: int | None = None,
+    flow_total: int | None = None,
+    manual: bool = False,
+) -> str:
+    """Canonical lease owner label with origin, PID, batch and Flow identity.
+
+    Examples: ``cli:pid=1234:flow=console.root`` and
+    ``console:pid=4321:job=abc123:flow=2/5:console.live``. The owner is attached to
+    the per-Flow lease, so a serial batch shows its job id and position alongside the
+    current worker PID and Flow id. A manual prewarm has no Flow: ``console:pid=...:manual``.
+    """
+    resolved_pid = os.getpid() if pid is None else int(pid)
+    parts = [str(origin or "runtime"), f"pid={resolved_pid}"]
+    if manual:
+        parts.append("manual")
+    if job_id:
+        parts.append(f"job={job_id}")
+    if flow_id:
+        if flow_index is not None and flow_total is not None:
+            parts.append(f"flow={int(flow_index)}/{int(flow_total)}:{flow_id}")
+        else:
+            parts.append(f"flow={flow_id}")
+    return ":".join(parts)
+
+
+def parse_lease_owner(value: str | None) -> dict[str, Any] | None:
+    """Best-effort structured view of a lease owner label (never exposes tokens)."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    head, _, rest = value.partition(":")
+    parsed: dict[str, Any] = {"origin": head, "raw": value}
+    tokens = rest.split(":") if rest else []
+    index = 0
+    while index < len(tokens):
+        part = tokens[index]
+        index += 1
+        if part == "manual":
+            parsed["manual"] = True
+            continue
+        key, sep, item = part.partition("=")
+        if not sep:
+            continue
+        if key == "pid":
+            try:
+                parsed["pid"] = int(item)
+            except ValueError:
+                parsed["pid"] = item
+        elif key == "job":
+            parsed["job_id"] = item
+        elif key == "flow":
+            if "/" in item:
+                position, _, total_text = item.partition("/")
+                try:
+                    parsed["flow_index"] = int(position)
+                    parsed["flow_total"] = int(total_text)
+                except ValueError:
+                    pass
+                flow_id = tokens[index] if index < len(tokens) else ""
+                if flow_id and "=" not in flow_id:
+                    parsed["flow_id"] = flow_id
+                    index += 1
+            else:
+                parsed["flow_id"] = item
+        else:
+            parsed[key] = item
+    return parsed
+
 _LOCAL_LOCKS: dict[str, threading.Lock] = {}
 _LOCAL_LOCKS_GUARD = threading.Lock()
 
