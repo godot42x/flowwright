@@ -66,9 +66,9 @@ def inspect_wheel(wheel: Path) -> str:
             raise SystemExit(f"{wheel}: missing console script flowwright = flowwright.cli:main")
         required = (
             "flowwright/api.py",
-            "flowwright/console_assets/index.html",
-            "flowwright/console_assets/app.js",
-            "flowwright/console_assets/app.css",
+            "flowwright/console_assets/editor.html",
+            "flowwright/console_assets/editor.js",
+            "flowwright/console_assets/editor.css",
             "flowwright/contrib/process.provider.json",
         )
         for name in required:
@@ -145,8 +145,10 @@ from flowwright.contrib.process_provider import ProcessProvider
 root = resources.files("flowwright")
 for name in schema.SCHEMA_NAMES:
     schema.load_schema(name)
-assert root.joinpath("console_assets/app.js").is_file()
-assert root.joinpath("console_assets/index.html").is_file()
+assert root.joinpath("console_assets/editor.js").is_file()
+assert root.joinpath("console_assets/editor.html").is_file()
+assert not root.joinpath("console_assets/app.js").exists()
+assert not root.joinpath("console_assets/index.html").exists()
 assert root.joinpath("contrib/process.provider.json").is_file()
 assert not root.joinpath("contrib/browser.provider.json").exists()
 assert not root.joinpath("contrib/cua.provider.json").exists()

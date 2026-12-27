@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -19,6 +20,16 @@ def _run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None) ->
         raise SystemExit(
             f"release check failed ({completed.returncode}): {' '.join(command)}"
         )
+
+
+def _build_frontend() -> None:
+    web = ROOT / "web"
+    npm = shutil.which("npm")
+    if not npm:
+        raise SystemExit("npm is required to build the console frontend in web/")
+    if not (web / "node_modules").is_dir():
+        _run([npm, "ci"], cwd=web)
+    _run([npm, "run", "build"], cwd=web)
 
 
 def _extension_environment() -> dict[str, str]:
@@ -37,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     python = sys.executable
 
+    _build_frontend()
     for script, *arguments in (
         ("scripts/check_boundary.py", "--self-test"),
         ("scripts/check_boundary.py",),

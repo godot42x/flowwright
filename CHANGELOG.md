@@ -3,6 +3,70 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
+## [Unreleased]
+
+### Added
+
+- Console React migration: the browser UI is now a componentized React + TypeScript +
+  Vite app under `web/` (built to `web/dist/` and served by Python at `/`), covering
+  Explore (with a distinct runnable vs reusable Flow section and callers), Run
+  (runnable-only selection, queue, approvals, live/completed views),
+  Run detail (merged OTel/Trace tree, inline screenshot lightbox, single file grid/list
+  view), Compare runs, History (Runs, Test plan results, Cleanup preview/prune),
+  Matrix/Suite result detail and Actions (localized cards, namespace groups, search).
+  Deep links exist for every view, including `?view=compare&left=&right=` and
+  `?view=matrix&plan=`.
+- Console service layer: `flowwright/console/` separates workspace/history
+  queries, routed HTTP handlers and execution state; executions run in a managed worker
+  subprocess (`python -m flowwright.console.worker`) that uses the Flowwright runtime
+  library and streams structured trace/result messages for progress and cancellation.
+- Console Instances view (`?view=instances`): `GET /api/instances` merges the
+  file-backed HostManager registry (never lease tokens) with provider snapshots from a
+  `python -m flowwright.console.instance_worker` subprocess; optional workspace-provider
+  hooks `instances_snapshot`, `instances_start`, `instances_stop` and `instances_sweep`
+  back launch/prewarm, adopt, stop/detach and sweep-idle actions through
+  `POST /api/instances/start|stop|sweep` (409 for busy/conflict, external hosts are
+  detach-only, owned stops use `HostDriver.pre_stop`). The Unreal adapter implements
+  these hooks for UE Editor hosts.
+- Lease owner identity: public `format_lease_owner` / `parse_lease_owner` helpers and
+  execution context injection through CLI, suites, console workers and `FlowRunner`
+  record origin, PID, job id and Flow id/position in `lease_owner`
+  (`cli:pid=...:flow=...`, `console:pid=...:job=...:flow=2/5:...`). Leases remain per
+  Flow, so a serial batch shows the active Flow's worker PID, position and Flow id while
+  idle gaps have no lease holder.
+- Console live execution visibility: progress snapshots now include total/phase elapsed
+  time and idle time since the last event, Flow call path for reused `call_flow` Flows,
+  localized step descriptions resolved from workspace Flow metadata (including nested
+  `/flows/<id>/steps/...` pointers), a running step timeline, per-Flow progress rows and
+  recent trace events. The live view renders these as a phase strip with a stalled
+  warning, a call-path breadcrumb, the active step description, Step timeline, Flows in
+  this run and Recent events panels, and adds the missing `preparing provider` phase.
+- Console i18n coverage tests: `tests/test_i18n.py` checks that every literal
+  `t("...")` key in `web/src/**/*.ts{,x}` has a Chinese entry in
+  `web/src/i18n/zh.ts`, and the real-browser suite asserts localized Flow graph labels
+  plus Actions/History/Plan detail text in both 中文 and English.
+
+### Changed
+
+- Console package renamed from `flowwright/console_server/` to `flowwright/console/`;
+  the HTTP server class is `ConsoleHTTPServer` and `console.py` facade is gone (public
+  imports remain `from flowwright.console import create_server, serve, ...`). Instance
+  API moved from `/api/hosts` to `/api/instances` (old endpoint returns 404).
+- Lease owner labels now include origin, PID and Flow identity instead of a static
+  provider name.
+
+### Removed
+
+- Legacy single-file Console frontend assets (`flowwright/console_assets/index.html`,
+  `app.js`, `app.css`) and the temporary `/next` preview route; `/` now serves the built
+  React frontend and `/editor` retains its prototype assets (`editor.html`, `editor.js`,
+  `editor.css`).
+
+### Fixed
+
+- Console UI i18n gaps: added missing Chinese entries for matrix/collection labels,
+  artifact/event counts, the top-bar `Edit` link and the fatal UI error banner.
+
 ## [0.4.1] - 2026-12-26
 
 ### Added

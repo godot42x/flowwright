@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -221,6 +222,50 @@ class LocalizedActionRegistryTests(unittest.TestCase):
             "demo.blank", lambda _c, _a: None, description={"zh-CN": " ", "en": ""}
         )
         self.assertNotIn("description", registry.snapshot()["actions"][0])
+
+
+class ConsoleI18nCoverageTests(unittest.TestCase):
+    """Keep React console literal translations from drifting from the ZH dictionary."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.web_src = Path(__file__).resolve().parent.parent / "web" / "src"
+        cls.zh_source = (cls.web_src / "i18n" / "zh.ts").read_text(encoding="utf-8")
+        cls.zh_keys = set(
+            re.findall(
+                r'^\s*"((?:\\.|[^"\\])*)":',
+                cls.zh_source,
+                flags=re.MULTILINE,
+            )
+        )
+
+    def test_every_literal_console_translation_has_a_chinese_entry(self):
+        literals: set[str] = set()
+        for path in sorted(self.web_src.rglob("*")):
+            if path.suffix not in (".ts", ".tsx"):
+                continue
+            source = path.read_text(encoding="utf-8")
+            literals.update(
+                re.findall(
+                    r'(?<![\w.])t\(\s*"((?:\\.|[^"\\])*)"',
+                    source,
+                )
+            )
+            literals.update(
+                re.findall(
+                    r"(?<![\w.])t\(\s*'((?:[^'\\]|\\.)*)'",
+                    source,
+                )
+            )
+        missing = sorted(literals - self.zh_keys)
+        self.assertEqual([], missing)
+
+    def test_react_console_index_mounts_react_root(self):
+        index = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('id="root"', index)
+        self.assertIn("/src/main.tsx", index)
 
 
 if __name__ == "__main__":

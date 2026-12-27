@@ -17,9 +17,10 @@ Current release: 0.4.1 with API 5 ([release notes](docs/release-notes-0.4.1.md);
 The `flowwright` console script (also available as `python -m flowwright`) exposes
 `fmt`/`lint`/`hook-step-descriptions`/`actions`/`snapshot`, `catalog`/`coverage`/`graph`,
 `run`, `replay`, `matrix`, `suite`, `report`, `adapter-template`, `otel-check`, and
-`console`. The standalone package depends only on Python 3.12/3.13 and PyYAML; project
-capabilities are registered through workspace-discovered adapters, the bundled generic
-contrib Actions, or an optional external extension package.
+`console`. The standalone package's runtime dependencies are only Python 3.12/3.13 and
+PyYAML (building the React Console frontend additionally uses Node/npm as a build-time
+tool); project capabilities are registered through workspace-discovered adapters, the
+bundled generic contrib Actions, or an optional external extension package.
 
 ## Commands
 
@@ -714,6 +715,14 @@ optional `HostDriver.pre_stop(record)` guard. A non-empty reason keeps the recor
 stop retrying, while `HostLease.last_release_reason` exposes why a stop-on-release kept
 the host. External hosts are detached and never consult the guard.
 
+`format_lease_owner(...)` / `parse_lease_owner(...)` (both public) build and parse the
+lease owner label stored in the registry (`lease_owner`): `cli:pid=<pid>:flow=<flow_id>`
+for CLI runs, `console:pid=<worker_pid>:job=<job_id>:flow=<index>/<total>:<flow_id>` for
+the active Flow in a serial console batch, `suite:pid=<pid>:job=<suite_id>:flow=<flow_id>`
+for suites, and `console:pid=<pid>:manual` for a manual prewarm. A lease is acquired and
+released per Flow, so every item of a serial batch gets its own lease; between items the
+host stays idle without an active lease.
+
 `host_registry_directory("project", project_root=...)` resolves
 `<project_root>/.flowwright/hosts` for workspace-local isolation;
 `host_registry_directory("machine", home=...)` resolves
@@ -889,12 +898,15 @@ escaped. All report output passes through the workspace redactor.
 
 ## Console
 
-`flowwright console` serves a local single-page workbench from the standard library:
-Flows and their static graph, the Action snapshot, every evidence run under
-`artifact_root` (manifest/outcome, trace events, screenshots and other files), and a
-human-triggered execution view. It binds loopback by default and refuses paths outside a
-run directory. No Node or CDN is involved; the console server itself uses only the
-standard library (Flow YAML decoding uses PyYAML).
+`flowwright console` serves a local single-page workbench: Flows and their static graph,
+the Action snapshot, every evidence run under `artifact_root` (manifest/outcome, trace
+events, screenshots and other files), and a human-triggered execution view. The browser
+UI is a React + TypeScript + Vite app in `web/`, built into `web/dist/` and served by the
+Python server; build it before starting the console with
+`cd web && npm ci && npm run build`. Node/npm are build-time tools only — the running
+console needs neither Node nor any CDN, and the server itself uses only the standard
+library (Flow YAML decoding uses PyYAML). It binds loopback by default and refuses paths
+outside a run directory.
 
 The workbench is split into four top-level modes: Explore (preview Flows, groups and
 graphs), Run (select and monitor a batch), History (runs and test plan results) and
@@ -907,8 +919,10 @@ text filters combine. Collections use a compact select instead of wrapping chip 
 empty tag groups are omitted, and tree rows are dense single-line entries with small
 indentation. Grouping supports dot-separated Flow id namespace, tag and collection;
 every group with children or direct Flows can collapse, checkboxes are tri-state
-(selecting all selectable descendants, indeterminate ancestors), reusable Flows stay
-disabled, and toolbar actions select shown, invert shown or clear. The preview shows a
+(selecting all selectable descendants, indeterminate ancestors), toolbar actions select
+shown, invert shown or clear, and reusable Flows are shown in a separate
+`Reusable flows (not directly runnable)` section without run checkboxes and with their
+callers (`Called by: ...`) while remaining previewable. The preview shows a
 Flow's top-down graph, steps, details, raw document, quick batch selection and a
 single-Flow Run button. The graph layout consumes sequential `next`, `branch`, `finally`
 and `call_flow` edges instead of a root fan-out; each node shows a readable headline
@@ -920,13 +934,36 @@ in preview badges/details, and graph and step rows label each step's context.
 The Run mode has explicit selection, live and completed phases. A person selects
 runnable Flows in the same filtered tree, reviews the serial queue, explicitly approves
 destructive Actions when needed, and starts one batch. While running, the live view
-shows the current Flow, active step pointer/context/action/elapsed time (with a
-long-step warning and parallel active steps), per-Flow state and a Stop control. Each Flow runs
-through the `flowwright run` CLI child process with `--progress FILE`, which streams
-redacted trace events to JSONL; the console tails that file and exposes per-item
-`progress` through `GET /api/executions` / `GET /api/executions/<id>`. The console
-process never imports project provider modules; it writes normal evidence under
-`artifact_root`. `POST /api/executions` (JSON body `flows` plus optional `approvals`)
+shows the current Flow, its call path through reused Flows, a phase strip with total Flow
+elapsed, current-phase elapsed and time since the last trace event (with a stalled
+warning when no new event arrives for 8 seconds), the active step's localized description,
+pointer/context/action/elapsed time, a step timeline, a per-Flow progress summary and
+recent trace events. Parallel active steps and per-Flow batch state remain visible, and
+a Stop control cancels the batch. Each Flow runs in a server-managed worker subprocess
+(`python -m flowwright.console.worker`) that loads the workspace with the
+Flowwright runtime library, streams redacted trace events over stdout JSONL, and writes
+normal evidence under `artifact_root`. The server consumes those messages to build
+per-item progress snapshots (resolving pointers against workspace Flow metadata,
+including `/flows/<id>/steps/...` pointers emitted by `call_flow`) and exposes them
+through `GET /api/executions` / `GET /api/executions/<id>`; cancel terminates the worker
+process tree. The console process never imports project provider modules and remains the
+long-running authority for queue, job, progress and cancellation state. The Instances
+view (`?view=instances`) shows registered and discovered hosts across workspace providers.
+`GET /api/instances` merges HostManager's file registry (including stale records and
+owner metadata, never lease tokens) with a provider snapshot produced by a subprocess
+(`python -m flowwright.console.instance_worker`) loading workspace providers, so the
+console process itself still never imports project code. Workspace providers can
+implement optional `instances_snapshot()`, `instances_start(*, key=None, spec=None)`,
+`instances_stop(key, *, force=False)` and `instances_sweep()` hooks; the view exposes
+launch/prewarm, adopt discovered external instances, stop/detach and sweep-idle controls
+through `POST /api/instances/start`, `POST /api/instances/stop` and
+`POST /api/instances/sweep` (JSON body, loopback-only; `HostBusyError` and
+`HostConflictError` return 409). External instances are detach-only and owned stops go
+through `HostDriver.pre_stop`; the bundled Unreal adapter implements these hooks for UE
+Editor hosts, and browser/packaged-game providers can opt in with the same contract and a
+`HostDriver`. Lease owner labels include origin, PID and Flow identity (for example
+`console:pid=4321:job=<job_id>:flow=2/5:<flow_id>`); because leases are per Flow, the UI
+shows the current worker PID, batch job id, queue position and Flow id. `POST /api/executions` (JSON body `flows` plus optional `approvals`)
 validates against the workspace inventory and allows only one active batch;
 `POST /api/executions/<id>/cancel` stops the running child and cancels pending items.
 Mutating endpoints require a loopback client, `Content-Type: application/json`, bounded
@@ -940,15 +977,19 @@ as `flowwright prune` (`--older-than-days`, `--keep`, `--kind`, `--dry-run`). Ac
 groups the registry by Action namespace into collapsible groups (collapsed by default),
 with search across names/descriptions/arguments/effects/providers, expand/collapse
 all, and compact cards showing each Action's description; multi-family namespaces such
-as `rpg` also expose collapsible subgroups. There is still no Flow editing. Deep links
-(`?flow=ID`, `?run=NAME`, `?view=actions`, `?view=history&tab=cleanup`, `?plan=ID`)
-open a specific view directly. The topbar exposes a theme button that cycles System →
-Light → Dark (persisted in `flowwright.console.theme`; System follows the OS color
-scheme) and a language button that toggles English/中文 (persisted in
-`flowwright.console.lang`, defaulting to the browser language). Theme colors are CSS
-variables on `:root`/`:root[data-theme="light"]`; static text uses `data-i18n`
-attributes and all views translate through one dictionary, rerendering the current view
-and history detail on language switch.
+as `rpg` also expose collapsible subgroups. The top-bar Edit link opens the separate
+`/editor` prototype; the main console itself has no embedded inline Flow editing. Deep
+links (`?flow=ID`, `?run=NAME`, `?view=actions`, `?view=instances`,
+`?view=history&tab=cleanup`, `?plan=ID`, `?view=matrix&plan=ID`,
+`?view=compare&left=NAME&right=NAME`) open a specific view directly. The topbar exposes a
+theme button that cycles System → Light → Dark (persisted in
+`flowwright.console.theme`; System follows the OS color scheme) and a language button
+that toggles English/中文 (persisted in `flowwright.console.lang`, defaulting to the
+browser language). Theme colors are CSS variables on `:root`/`:root[data-theme="light"]`;
+React components translate through the shared `ZH` dictionary in
+`web/src/i18n/zh.ts`, rerendering the current view and history detail on language
+switch. The old single-file `console_assets/app.js` frontend and the temporary `/next`
+preview path were removed; only the React build is served at `/`.
 
 A run detail also shows a Screenshots panel grouped from manifest screenshot/image
 artifacts (with pointer, step id, context and label, falling back to unindexed image
@@ -1078,7 +1119,7 @@ or symbol change; the bundled browser/CUA extension manifests declare the curren
 | Execution entries | `flowwright.matrix.execute_matrix` (legacy matrix compatibility input; `flowwright.cli.execute_matrix` is the alias), `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `SuiteCase`, `load_suite`, `resolve_suite`, `expand`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
 | Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
-| Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostDiscovery`, `HostError`, `HostBusyError`, `HostConflictError`, `host_registry_directory`, ownership/scope constants, `HOSTS_SCHEMA`) |
+| Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostDiscovery`, `HostError`, `HostBusyError`, `HostConflictError`, `host_registry_directory`, `format_lease_owner`, `parse_lease_owner`, ownership/scope constants, `HOSTS_SCHEMA`) |
 | Runtime and evidence helpers | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control` (`terminate_process_id`, process-group helpers), `flowwright.image`, `flowwright.web_driver` |
 
 `flowwright.matrix.execute_matrix(workspace, matrix, ..., on_cell=callback)` executes a
@@ -1095,8 +1136,11 @@ flowwright/
   cli.py          fmt / lint / hook-step-descriptions / actions / snapshot / catalog /
                   coverage / graph / run / replay / matrix / suite / report /
                   adapter-template / otel-check / prune / console
-  console.py      HTTP server, JSON views and serial execution queue
-  console_assets/ index.html, app.css, app.js, editor.html, editor.js, editor.css (no external assets)
+  console/        HTTP routing, workspace/history queries, managed execution and
+                  instance workers, registry/instance service (provider hooks stay in
+                  workspace providers, never imported by the console process)
+  console_assets/ editor.html, editor.js, editor.css (prototype editor only; no external assets)
+  ../web/         React + TypeScript + Vite Console source (build output web/dist, no runtime Node)
   recording.py    Action-stream recorder, no-engine replayer, outcome checks
   faults.py       deterministic per-Action fault registry
   matrix.py       legacy matrix compatibility input, sharding, summary merge, flake budget
@@ -1174,9 +1218,12 @@ replay and smoke Flow entries.
 This repository is the standalone `flowwright` core package plus the separate
 `flowwright-extensions` package under `extensions/`. The core version is declared
 statically in `pyproject.toml` and checked against `flowwright/__init__.py` by the
-packaging tests; wheels include the schemas, console assets and the contrib process
-descriptor as package data, and the `flowwright` console script dispatches to
-`flowwright.cli:main`. `scripts/check_external_project.py dist` is the wheel-only
+packaging tests; wheels include the schemas, editor prototype assets and the contrib
+process descriptor as package data, and the `flowwright` console script dispatches to
+`flowwright.cli:main`. The React Console frontend is a source-tree build under `web/`
+(`npm ci && npm run build` produces `web/dist/`); Node/npm are only needed for that build
+and for development (`npm run dev` proxies `/api` to `FLOWWRIGHT_CONSOLE_URL`, default
+`http://127.0.0.1:25331`). `scripts/check_external_project.py dist` is the wheel-only
 integration gate: it installs both built wheels into a clean temporary venv (without
 source-tree imports), creates a fresh external project from `adapter-template`, and runs
 lint → snapshot check → run → suite → report; `scripts/check_release.py --dist dist` runs
@@ -1206,19 +1253,24 @@ its adapter guide alongside its workspace and Flow definitions.
 From the repository root (or an installed wheel):
 
 ```bash
+cd web && npm ci && npm run build && cd ..
 python scripts/check_release.py
 # build both wheels into dist/, then include install checks:
 python scripts/check_release.py --dist dist
 ```
 
-`scripts/check_release.py` runs the boundary/portability gates with their mutation
-self-tests, the core and extension unit tests, and — when `--dist DIR` names a directory
-containing both wheels — installs and checks both wheels. Core tests include real
+`scripts/check_release.py` builds the React Console frontend first (`npm ci` when
+`web/node_modules` is missing, then `npm run build`), then runs the
+boundary/portability gates with their mutation self-tests, the core and extension unit
+tests, and — when `--dist DIR` names a directory containing both wheels — installs and
+checks both wheels. The real-browser smoke tests also run `npm run build` in
+`ConsoleBrowserSmokeTests.setUpClass` when npm is available. Core tests include real
 headless-browser console smoke tests (`tests/test_console_browser.py`, deep links for
 Explore/History/Actions/Cleanup) that discover Chrome/Chromium/Edge locally or through
 `FLOWWRIGHT_BROWSER` and skip when no browser is installed. Individual commands remain
 available:
 ```bash
+cd web && npm ci && npm run build && cd ..
 python scripts/check_boundary.py --self-test
 python scripts/check_boundary.py
 python scripts/check_portability.py --self-test
@@ -1228,9 +1280,10 @@ python -m flowwright --version
 python scripts/check_wheel.py dist
 ```
 
-`.github/workflows/ci.yml` runs the boundary and portability gates (including their
-self-tests), core and extension unit tests, and both wheel install checks on Ubuntu,
-Windows and macOS for Python 3.12 and 3.13, plus the optional Playwright job. It builds
+`.github/workflows/ci.yml` sets up Node 22, runs `npm ci && npm run build` in `web/`,
+then runs the boundary and portability gates (including their self-tests), core and
+extension unit tests, and both wheel install checks on Ubuntu, Windows and macOS for
+Python 3.12 and 3.13, plus the optional Playwright job. It builds
 the core and extension wheels into the same `dist` directory so the extension wheel check
 runs against the real installed core wheel and default extension discovery.
 Project-specific verification belongs to the adapter README of the project adapter in

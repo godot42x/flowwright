@@ -37,6 +37,7 @@ flowwright suite suites/smoke.suite.json --workspace flowwright.workspace.json \
 flowwright report artifacts/suite-*/summary.json --report-dir artifacts/report-check
 flowwright replay artifacts/run-*/recording.json --workspace flowwright.workspace.json --artifacts artifacts-replay
 flowwright prune --workspace flowwright.workspace.json --keep 10 --dry-run
+(cd web && npm ci && npm run build)   # React Console frontend; required before console / UI tests
 flowwright console --workspace flowwright.workspace.json --port 8765
 ```
 
@@ -77,7 +78,18 @@ named-context files under `contexts/<name>/`).
   scope deliberately. Optional provider `prepare(session, run)` / `session_report(session)`
   hooks reset warm sessions and report lifecycle metadata; optional `HostDriver.pre_stop`
   guards owned stops (return a reason to keep, `(reason, True)` for a permanent handoff)
-  and external hosts remain detach-only.
+  and external hosts remain detach-only. Lease owner labels use `format_lease_owner`
+  (origin + PID + Flow id, plus `job=<id>:flow=<index>/<total>:<flow_id>` for console
+  batch items); parse them with `parse_lease_owner` and never expose lease tokens.
+  Leases are per Flow, so serial batches acquire/release separately for every item.
+- **Console instance management goes through a provider worker.** The long-running
+  `flowwright.console` process only reads the HostManager file registry and spawns
+  `python -m flowwright.console.instance_worker` to load workspace providers and call
+  optional `instances_snapshot()`, `instances_start(*, key=None, spec=None)`,
+  `instances_stop(key, *, force=False)` and `instances_sweep()` hooks. Console provider
+  actions must preserve the same ownership rules (external detach-only, owned stops via
+  `pre_stop`), and `GET/POST /api/instances*` is the only instance API (`/api/hosts` was
+  removed).
 - **Multi-context Flows are one Flow, many sessions.** `run.contexts` opens providers in
   declaration order and closes them in reverse; step `context` (or the default context)
   routes calls. Failure capture runs for every opened context before `finally`, and named
@@ -127,12 +139,24 @@ named-context files under `contexts/<name>/`).
   `description` and `ActionSpec.description` accept a string or a locale map such as
   `{"zh-CN": "...", "en": "..."}` (`flowwright/i18n.py`; console resolves against its
   language toggle / `?lang=`). `FLOW-035`/`FLOW-046` require at least one non-blank
-  locale; `fmt`, graph, hash and lint keep the map intact.
-- **Console UI changes need real-browser coverage.** `tests/test_console_browser.py`
+  locale; `fmt`, graph, hash and lint keep the map intact. Console Flow graph labels use
+  the localized step description; add the matching Chinese entry to
+  `web/src/i18n/zh.ts` for every new literal `t("...")` string in `web/src`
+  (`tests/test_i18n.py` enforces this statically). Runtime strings outside description
+  fields (assertion/wait messages, artifact labels, prototype editor chrome, reports/CLI
+  output) are not localized.
+- **Console UI is the React frontend under `web/`.** Source lives in `web/src`
+  (React + TypeScript + Vite components); `npm run build` produces `web/dist`, which the
+  Python server serves at `/` (plus `/assets/*`). Node/npm are build-time tools only —
+  runtime needs neither Node nor a CDN, and `web/dist` is required before starting the
+  console or running Console tests. `/editor` still serves the separate prototype
+  `console_assets/editor.*`; there is no `/next` route or legacy `console_assets/app.js`.
+  **Console UI changes need real-browser coverage.** `tests/test_console_browser.py`
   drives the shipped console through deep links (`?flow=`, `?run=`, `?view=actions`,
-  `?view=history&tab=cleanup`) in headless Chrome/Chromium/Edge and asserts the rendered
-  DOM. Update it when adding or changing views; pure static/API assertions alone do not
-  catch frontend template errors.
+  `?view=history&tab=cleanup`, `?view=compare&left=&right=`, `?plan=`,
+  `?view=matrix&plan=`) in headless Chrome/Chromium/Edge and asserts the rendered DOM.
+  Update it when adding or changing views; pure static/API assertions alone do not catch
+  frontend template errors.
 - **Action metadata drives project constraints.** Declare forbidden Actions/argument
   substrings or runtime-derived/paired arguments via `ActionSpec.metadata` so `lint`
   enforces `FLOW-044`/`FLOW-045`; do not add project-specific text scans to Flows or
@@ -156,6 +180,8 @@ named-context files under `contexts/<name>/`).
   manifest rules.
 - [Changelog](CHANGELOG.md) and [0.4.1 release notes](docs/release-notes-0.4.1.md) —
   release history, version notes and known limits.
+- [i18n coverage](docs/i18n-coverage.md) — localized description fields, console
+  surfaces, static/browser coverage checks and known unlocalized runtime text.
 - [GhostTown handoff checklist](docs/ghosttown-handoff.md) — integration steps for the
   first downstream project.
 - Source entry points: `flowwright/sdk.py` (adapter starter/conformance),

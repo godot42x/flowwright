@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 import urllib.request
@@ -75,7 +76,12 @@ class ConsoleEditorTests(unittest.TestCase):
             self.assertIn("Flow editor", page)
             with urllib.request.urlopen(base + "/", timeout=5) as index_response:
                 index = index_response.read().decode("utf-8")
-            self.assertIn('href="/editor"', index)
+            self.assertIn('id="root"', index)
+            asset = re.search(r'src="(/assets/[^"]+\.js)"', index)
+            self.assertIsNotNone(asset)
+            with urllib.request.urlopen(base + asset.group(1), timeout=5) as bundle_response:
+                bundle = bundle_response.read().decode("utf-8")
+            self.assertIn("/editor", bundle)
             with urllib.request.urlopen(base + "/editor.js", timeout=5) as script_response:
                 script = script_response.read().decode("utf-8")
             self.assertIn("/api/editor/schema", script)

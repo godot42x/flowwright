@@ -74,12 +74,16 @@ local tools; Flowwright core provides the framework contracts only.
 
 ## 5. Console, evidence and host conflicts
 
-1. Start `flowwright console --workspace flowwright.workspace.json --port 8765` and check
-   Explore (flow/plan/tag filters, graph preview), Run (manual batch + approvals), History
-   (Runs and Test plan results) and Actions. `/editor` serves the prototype schema-driven
-   Flow editor (loopback-only writes, `*.flow.json` within workspace roots, lint-gated
-   canonical save; nested branch bodies remain JSON text in this prototype). The console
-   is loopback-only; do not expose it publicly.
+1. Build the React Console frontend once (`cd web && npm ci && npm run build`; Node/npm
+   are build-time tools only) then start
+   `flowwright console --workspace flowwright.workspace.json --port 8765` and check
+   Explore (flow/plan/tag filters, graph preview, runnable vs reusable Flows), Run
+   (manual batch + approvals for the current Flow), Instances (registered/discovered
+   hosts, lease owner with PID/Flow/batch position, launch/prewarm, adopt, stop/detach and
+   sweep-idle), History (Runs, Test plan results and Cleanup) and Actions. `/editor` serves the prototype schema-driven Flow editor
+   (loopback-only writes, `*.flow.json` within workspace roots, lint-gated canonical
+   save; nested branch bodies remain JSON text in this prototype). The console is
+   loopback-only; do not expose it publicly.
 2. On failures inspect `outcome.json` first, then `trace.jsonl`, then provider artifacts;
    confirm per-context close/capture entries under `artifacts/contexts/<name>/` and soft
    failures/cleanup errors.
@@ -90,7 +94,12 @@ local tools; Flowwright core provides the framework contracts only.
      host, or `adoptable=False` so `HostConflictError` rejects a duplicate launch;
    - never kill an external occupant; external dispose paths only `driver.detach`;
    - surface `HostConflictError(key/pid/reason)` to the operator with the occupied host
-     instructions.
+     instructions;
+   - optionally implement provider instance hooks (`instances_snapshot`,
+     `instances_start`, `instances_stop`, `instances_sweep`) so the Console Instances view
+     can list and manage the host alongside HostManager records; console-side calls run
+     in `python -m flowwright.console.instance_worker`, never inside the long-running
+     console process.
 4. Verify two concurrent Flowwright processes against the same host key wait/reuse or
    report busy/conflict cleanly, and that an owned host stops while an external host stays
    alive after release/sweep.

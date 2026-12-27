@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import threading
 import time
@@ -10,7 +11,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
-from flowwright.console import create_server
+from flowwright.console import _ProgressTracker, _present_progress, create_server
 from flowwright.otel import build_document
 from flowwright.trace import TraceEvent
 from flowwright.workspace import load_workspace
@@ -51,6 +52,16 @@ def post_json(url: str, body, content_type: str = "application/json"):
     except urllib.error.HTTPError as error:
         return error.code, json.loads(error.read().decode("utf-8"))
 
+
+
+def react_assets(base: str) -> tuple[str, str, str]:
+    with urllib.request.urlopen(base + "/", timeout=5) as response:
+        index = response.read().decode("utf-8")
+    script = re.search(r'src="(/assets/[^"]+\.js)"', index)
+    style = re.search(r'href="(/assets/[^"]+\.css)"', index)
+    if not script or not style:
+        raise AssertionError(f"built React index has no asset links: {index!r}")
+    return index, script.group(1), style.group(1)
 
 def wait_for_execution(base: str, timeout: float = 10.0) -> dict:
     deadline = time.monotonic() + timeout
@@ -174,13 +185,17 @@ class ConsoleTests(unittest.TestCase):
 
     def test_index_and_assets_are_served(self):
         with running(self.root / "workspace.json") as base:
-            with urllib.request.urlopen(base + "/", timeout=5) as response:
-                self.assertIn("text/html", response.headers["Content-Type"])
-                self.assertIn("Flowwright", response.read().decode("utf-8"))
-            with urllib.request.urlopen(base + "/app.css", timeout=5) as response:
+            index, script_path, style_path = react_assets(base)
+            self.assertIn("Flowwright", index)
+            self.assertIn('id="root"', index)
+            with urllib.request.urlopen(base + style_path, timeout=5) as response:
                 self.assertIn("text/css", response.headers["Content-Type"])
-            with urllib.request.urlopen(base + "/app.js", timeout=5) as response:
+            with urllib.request.urlopen(base + script_path, timeout=5) as response:
                 self.assertIn("javascript", response.headers["Content-Type"])
+            for removed in ("/next/", "/app.js", "/app.css"):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(base + removed, timeout=5)
+                self.assertEqual(caught.exception.code, 404, removed)
 
     def test_theme_and_language_controls_are_wired(self):
         with running(self.root / "workspace.json") as base:
@@ -188,18 +203,15 @@ class ConsoleTests(unittest.TestCase):
                 with urllib.request.urlopen(base + path, timeout=5) as response:
                     return response.read().decode("utf-8")
 
-            index = read("/")
-            self.assertIn('id="theme-toggle"', index)
-            self.assertIn('id="lang-toggle"', index)
+            index, script_path, style_path = react_assets(base)
             self.assertIn("dataset.theme", index)
-            self.assertGreaterEqual(index.count("data-i18n"), 8)
-            style = read("/app.css")
-            self.assertIn(':root[data-theme="light"]', style)
-            script = read("/app.js")
-            self.assertIn("const ZH =", script)
+            style = read(style_path)
+            self.assertIn(':root[data-theme=light]', style)
+            script = read(script_path)
             self.assertIn("flowwright.console.theme", script)
             self.assertIn("flowwright.console.lang", script)
-            self.assertIn("function setLanguage", script)
+            self.assertIn("theme-toggle", script)
+            self.assertIn("lang-toggle", script)
 
     def test_overview_flows_and_actions(self):
         with running(self.root / "workspace.json") as base:
@@ -244,6 +256,271 @@ class ConsoleTests(unittest.TestCase):
             self.assertEqual(
                 actions["actions"][0]["description"], "Read a fixture value by path."
             )
+
+    def test_instances_endpoint_reads_registry_and_owner_metadata(self):
+        now = time.time()
+        write_json(self.root / ".flowwright" / "hosts" / "hosts.json", {
+            "schema": "flowwright.hosts/v1",
+            "records": {
+                "ue-editor:proj": {
+                    "id": "h1",
+                    "key": "ue-editor:proj",
+                    "provider": "ghosttown",
+                    "fingerprint": "fp-1",
+                    "state": "ready",
+                    "pid": 4242,
+                    "data": {"endpoint": "http://127.0.0.1:8731", "port": 8731},
+                    "ownership": "owned",
+                    "created_at": now - 20,
+                    "last_used_at": now - 1,
+                    "idle_ttl_s": 600,
+                    "lease_owner": "console:pid=4321:job=batch-1:flow=2/5:console.live",
+                    "lease_token": "secret-token",
+                    "lease_expires_at": now + 120,
+                    "keep_reason": "",
+                    "keep_permanent": False,
+                },
+                "ue-editor:external": {
+                    "id": "h2",
+                    "key": "ue-editor:external",
+                    "provider": "ghosttown",
+                    "fingerprint": "fp-2",
+                    "state": "ready",
+                    "pid": 5151,
+                    "data": {},
+                    "ownership": "external",
+                    "created_at": now - 30,
+                    "last_used_at": now - 2,
+                    "idle_ttl_s": 600,
+                    "lease_owner": "cli:pid=777:flow=console.root",
+                    "lease_token": "old-token",
+                    "lease_expires_at": now - 5,
+                    "keep_reason": "user editor",
+                    "keep_permanent": True,
+                },
+            },
+        })
+        write_json(self.root / ".flowwright" / "hosts" / "extra.json", {"ignored": True})
+        with running(self.root / "workspace.json") as base:
+            report = get_json(base + "/api/instances")
+            status = self._read_status(base + "/api/hosts")
+        self.assertEqual(report["schema"], "flowwright.console.instances/v1")
+        self.assertFalse(report["management"]["available"])
+        instances = {row["key"]: row for row in report["instances"]}
+        self.assertEqual(set(instances), {"ue-editor:proj", "ue-editor:external"})
+        owned = instances["ue-editor:proj"]
+        self.assertEqual(owned["ownership"], "owned")
+        self.assertEqual(owned["pid"], 4242)
+        self.assertTrue(owned["lease_active"])
+        self.assertEqual(
+            owned["lease_owner"],
+            "console:pid=4321:job=batch-1:flow=2/5:console.live",
+        )
+        self.assertEqual(owned["lease_owner_meta"]["origin"], "console")
+        self.assertEqual(owned["lease_owner_meta"]["pid"], 4321)
+        self.assertEqual(owned["lease_owner_meta"]["job_id"], "batch-1")
+        self.assertEqual(owned["lease_owner_meta"]["flow_index"], 2)
+        self.assertEqual(owned["lease_owner_meta"]["flow_total"], 5)
+        self.assertEqual(owned["lease_owner_meta"]["flow_id"], "console.live")
+        self.assertEqual(owned["endpoint"], "http://127.0.0.1:8731")
+        self.assertEqual(owned["protocol"], "")
+        self.assertNotIn("lease_token", owned)
+        self.assertNotIn("secret-token", str(report))
+        external = instances["ue-editor:external"]
+        self.assertEqual(external["ownership"], "external")
+        self.assertFalse(external["lease_active"])
+        self.assertTrue(external["keep_permanent"])
+        self.assertEqual(external["keep_reason"], "user editor")
+        self.assertEqual(len(report["directories"]), 1)
+        self.assertTrue(report["directories"][0]["exists"])
+        self.assertEqual(status, 404)
+
+    def test_instances_provider_actions(self):
+        provider_source = """import json
+from pathlib import Path
+
+from flowwright.hosting import format_lease_owner
+
+
+class InstanceProvider:
+    def __init__(self, options=None):
+        self.options = dict(options or {})
+        self.path = Path(self.options["state_file"])
+
+    def _read(self):
+        if self.path.is_file():
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        return {"kinds": [self._kind()], "instances": [], "directories": []}
+
+    def _write(self, data):
+        self.path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    @staticmethod
+    def _kind():
+        return {
+            "kind": "fake-editor",
+            "title": "Fake Editor",
+            "driver": "fake-editor-driver",
+            "protocol": "agent_bridge_http",
+            "modes": ["editor", "headless"],
+            "can_launch": True,
+            "can_stop": True,
+            "can_sweep": True,
+            "registry_dir": "fake-registry",
+        }
+
+    def instances_snapshot(self):
+        return self._read()
+
+    def instances_start(self, *, key=None, spec=None):
+        data = self._read()
+        key = key or "fake:editor:0"
+        spec = dict(spec or {})
+        instance = {
+            "id": "started-1",
+            "key": key,
+            "driver": "fake-editor-driver",
+            "kind": "fake-editor",
+            "mode": str(spec.get("mode") or "editor"),
+            "ownership": "owned",
+            "state": "ready",
+            "pid": 9001,
+            "alive": True,
+            "registered": True,
+            "endpoint": "http://127.0.0.1:9999",
+            "port": 9999,
+            "protocol": "agent_bridge_http",
+            "lease_active": False,
+            "lease_owner": None,
+            "data": {"spec": spec},
+        }
+        data["instances"] = [item for item in data["instances"] if item.get("key") != key]
+        data["instances"].append(instance)
+        self._write(data)
+        return {
+            "key": key,
+            "launched": True,
+            "reused": False,
+            "pid": 9001,
+            "endpoint": instance["endpoint"],
+        }
+
+    def instances_stop(self, key, *, force=False):
+        data = self._read()
+        before = len(data["instances"])
+        data["instances"] = [item for item in data["instances"] if item.get("key") != key]
+        self._write(data)
+        return {"key": key, "stopped": before != len(data["instances"]), "detached": False,
+                "ownership": "owned", "keep_reason": ""}
+
+    def instances_sweep(self):
+        data = self._read()
+        count = len(data["instances"])
+        data["instances"] = []
+        self._write(data)
+        return {"stopped_count": count, "stopped": []}
+
+
+def create_provider(options=None):
+    return InstanceProvider(options)
+"""
+        (self.root / "instance_provider.py").write_text(provider_source, encoding="utf-8")
+        write_json(self.root / "instance.provider.json", {
+            "schema": "flowwright.provider/v1",
+            "id": "instance-demo",
+            "capabilities": ["instance-demo"],
+            "target": {"type": "object"},
+            "options": {
+                "type": "object",
+                "properties": {"state_file": {"type": "string"}},
+            },
+        })
+        state_file = self.root / "instances-state.json"
+        write_json(state_file, {
+            "kinds": [{
+                "kind": "fake-editor",
+                "title": "Fake Editor",
+                "driver": "fake-editor-driver",
+                "protocol": "agent_bridge_http",
+                "modes": ["editor", "headless"],
+                "can_launch": True,
+                "can_stop": True,
+                "can_sweep": True,
+                "registry_dir": "fake-registry",
+            }],
+            "instances": [{
+                "id": "lease-1",
+                "key": "fake:leased",
+                "driver": "fake-editor-driver",
+                "kind": "fake-editor",
+                "ownership": "owned",
+                "state": "ready",
+                "pid": 1111,
+                "alive": True,
+                "registered": True,
+                "endpoint": "http://127.0.0.1:9000",
+                "port": 9000,
+                "protocol": "agent_bridge_http",
+                "lease_active": True,
+                "lease_owner": "console:pid=4321:job=batch-1:flow=2/5:fake.flow",
+            }],
+            "directories": [{"path": "fake-registry", "exists": True, "count": 1}],
+        })
+        write_json(self.root / "workspace-instances.json", {
+            "schema": "flowwright.workspace/v1",
+            "roots": ["flows"],
+            "providers": [{
+                "id": "instance-demo",
+                "descriptor": "instance.provider.json",
+                "module": "instance_provider",
+                "path": ".",
+                "options": {"state_file": str(state_file)},
+            }],
+            "actions": [{"manifest": "actions.json"}],
+            "artifact_root": "evidence",
+        })
+        with running(self.root / "workspace-instances.json") as base:
+            snapshot = get_json(base + "/api/instances")
+            self.assertTrue(snapshot["management"]["available"])
+            self.assertEqual(snapshot["kinds"][0]["provider"], "instance-demo")
+            leased = next(row for row in snapshot["instances"] if row["key"] == "fake:leased")
+            self.assertEqual(leased["lease_owner_meta"]["job_id"], "batch-1")
+            self.assertEqual(leased["lease_owner_meta"]["flow_index"], 2)
+            self.assertEqual(leased["lease_owner_meta"]["flow_total"], 5)
+
+            status, started = post_json(base + "/api/instances/start", {
+                "provider": "instance-demo",
+                "spec": {"mode": "headless", "map": "DemoMap"},
+            })
+            self.assertEqual(status, 200, started)
+            self.assertEqual(started["action"], "start")
+            self.assertEqual(started["result"]["key"], "fake:editor:0")
+            self.assertTrue(started["result"]["launched"])
+            keys = {row["key"] for row in started["snapshot"]["instances"]}
+            self.assertIn("fake:editor:0", keys)
+
+            status, stopped = post_json(base + "/api/instances/stop", {
+                "provider": "instance-demo",
+                "key": "fake:editor:0",
+            })
+            self.assertEqual(status, 200, stopped)
+            self.assertTrue(stopped["result"]["stopped"])
+            self.assertNotIn(
+                "fake:editor:0",
+                {row["key"] for row in stopped["snapshot"]["instances"]},
+            )
+
+            status, swept = post_json(base + "/api/instances/sweep", {})
+            self.assertEqual(status, 200, swept)
+            self.assertEqual(swept["result"]["providers"]["instance-demo"]["stopped_count"], 1)
+
+    @staticmethod
+    def _read_status(url: str) -> int:
+        try:
+            with urllib.request.urlopen(url, timeout=5) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
 
     def test_flow_detail_contains_graph(self):
         with running(self.root / "workspace.json") as base:
@@ -764,6 +1041,171 @@ class ConsoleExecutionTests(unittest.TestCase):
             final = wait_for_execution(base)
             self.assertEqual(final["items"][0]["status"], "passed")
 
+    def test_execution_reports_nested_flow_path_timeline_and_events(self):
+        child_description = {"zh-CN": "子流程里等待一秒", "en": "Sleep inside the child Flow"}
+        via_description = {"zh-CN": "复用子流程完成收尾", "en": "Reuse the child Flow"}
+        self.write_workspace({
+            "run.nested.root": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.nested.root",
+                "title": {"zh-CN": "嵌套根流程", "en": "Nested root"},
+                "run": {"provider": "fake"},
+                "steps": [
+                    {
+                        "description": {"zh-CN": "先读一个标记", "en": "Read a marker first"},
+                        "call": "fake.echo",
+                        "args": {"value": 1},
+                    },
+                    {
+                        "description": via_description,
+                        "call_flow": "run.nested.child",
+                    },
+                ],
+            },
+            "run.nested.child": {
+                "schema": "flowwright.flow/v1",
+                "id": "run.nested.child",
+                "title": {"zh-CN": "嵌套子流程", "en": "Nested child"},
+                "steps": [
+                    {
+                        "description": child_description,
+                        "call": "fake.sleep",
+                        "args": {"seconds": 1.0},
+                    },
+                    {
+                        "description": "Child finish",
+                        "call": "fake.echo",
+                        "args": {"value": 2},
+                    },
+                ],
+            },
+        })
+        with running(self.root / "workspace.json") as base:
+            status, payload = post_json(base + "/api/executions", {"flows": ["run.nested.root"]})
+            self.assertEqual(status, 202)
+            job_id = payload["execution"]["id"]
+            observed = None
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                detail = get_json(base + f"/api/executions/{job_id}")
+                item = detail["execution"]["items"][0]
+                progress = item.get("progress")
+                current = progress.get("current") if progress else None
+                if (
+                    item["status"] == "running"
+                    and current
+                    and current.get("pointer") == "/flows/run.nested.child/steps/0"
+                ):
+                    observed = progress
+                    break
+                if item["status"] not in ("running", "pending"):
+                    break
+                time.sleep(0.1)
+            self.assertIsNotNone(observed, "nested Flow progress did not expose the child step")
+            self.assertEqual(observed["phase"], "running steps")
+            self.assertEqual(observed["root_flow_id"], "run.nested.root")
+            self.assertEqual(observed["current"]["flow_id"], "run.nested.child")
+            self.assertEqual(observed["current"]["action"], "fake.sleep")
+            self.assertEqual(observed["current"]["description"], child_description)
+
+            flow_path = observed["flow_path"]
+            self.assertEqual(flow_path["flow_id"], "run.nested.child")
+            self.assertEqual(
+                [frame["flow_id"] for frame in flow_path["frames"]],
+                ["run.nested.root", "run.nested.child"],
+            )
+            self.assertEqual(flow_path["frames"][1]["via"]["pointer"], "/steps/1")
+            self.assertEqual(flow_path["frames"][1]["via"]["description"], via_description)
+            child_progress = next(
+                row for row in observed["flow_progress"]
+                if row["flow_id"] == "run.nested.child"
+            )
+            self.assertTrue(child_progress["active"])
+            self.assertEqual(child_progress["steps_started"], 1)
+            self.assertEqual(child_progress["current"]["description"], child_description)
+
+            timeline = {record["pointer"]: record for record in observed["steps"]}
+            self.assertEqual(timeline["/steps/0"]["status"], "ok")
+            self.assertEqual(timeline["/steps/1"]["status"], "running")
+            self.assertEqual(timeline["/steps/1"]["description"], via_description)
+            self.assertEqual(
+                timeline["/flows/run.nested.child/steps/0"]["description"],
+                child_description,
+            )
+            event_kinds = [event["kind"] for event in observed["recent_events"]]
+            self.assertIn("call_flow.start", event_kinds)
+            self.assertIn("step.start", event_kinds)
+            self.assertIsInstance(observed["elapsed_s"], (int, float))
+            self.assertIsInstance(observed["phase_elapsed_s"], (int, float))
+            self.assertIsInstance(observed["last_activity_s"], (int, float))
+            final = wait_for_execution(base)
+            self.assertEqual(final["items"][0]["status"], "passed")
+
+    def test_progress_tracker_keeps_phase_timing_when_no_new_events_arrive(self):
+        metadata = {
+            "flow.root": {
+                "title": "Root Flow",
+                "description": None,
+                "steps": {
+                    "/steps/0": {
+                        "kind": "call",
+                        "description": {"zh-CN": "打开 Provider 会话", "en": "Open the provider session"},
+                        "action": "fake.open",
+                        "call_flow": None,
+                        "step_id": None,
+                        "context": None,
+                        "event": None,
+                    },
+                },
+            },
+        }
+        base = 1_700_000_000.0
+        tracker = _ProgressTracker(base, metadata)
+        tracker.consume({
+            "kind": "flow.start",
+            "flow_id": "flow.root",
+            "pointer": "",
+            "time_unix_nano": int(base * 1_000_000_000),
+        })
+        tracker.consume({
+            "kind": "provider.open",
+            "flow_id": "flow.root",
+            "pointer": "",
+            "detail": {"context": "default"},
+            "time_unix_nano": int((base + 1) * 1_000_000_000),
+        })
+        stalled = tracker.snapshot(now=base + 46)
+        self.assertEqual(stalled["phase"], "opening provider")
+        self.assertEqual(stalled["phase_elapsed_s"], 45.0)
+        self.assertEqual(stalled["last_activity_s"], 45.0)
+        self.assertIsNone(stalled["current"])
+        self.assertEqual(stalled["steps_started"], 0)
+        self.assertEqual(stalled["flow_path"]["frames"][0]["flow_id"], "flow.root")
+
+        # The executor stores the presented snapshot and re-presents it on every API poll.
+        polled = _present_progress(stalled, base + 50)
+        self.assertEqual(polled["phase_elapsed_s"], 49.0)
+        self.assertEqual(polled["last_activity_s"], 49.0)
+
+        tracker.consume({
+            "kind": "step.start",
+            "flow_id": "flow.root",
+            "pointer": "/steps/0",
+            "time_unix_nano": int((base + 46) * 1_000_000_000),
+        })
+        tracker.consume({
+            "kind": "action",
+            "flow_id": "flow.root",
+            "pointer": "/steps/0",
+            "action": "fake.open",
+            "time_unix_nano": int((base + 46.1) * 1_000_000_000),
+        })
+        active = tracker.snapshot(now=base + 47)
+        self.assertEqual(active["phase"], "running steps")
+        self.assertEqual(active["phase_elapsed_s"], 1.0)
+        self.assertEqual(active["current"]["description"]["zh-CN"], "打开 Provider 会话")
+        self.assertEqual(active["current"]["action"], "fake.open")
+
     def test_execution_rejects_bad_requests_and_serializes_one_active_batch(self):
         self.write_workspace({
             "run.ok": {
@@ -962,11 +1404,11 @@ class ConsoleExecutionTests(unittest.TestCase):
             nodes = {node["id"]: node for node in detail["graph"]["nodes"]}
             self.assertEqual(nodes["/steps/0"]["context"], "ue")
 
-            with urllib.request.urlopen(base + "/app.js", timeout=5) as response:
+            _index, script_path, _style_path = react_assets(base)
+            with urllib.request.urlopen(base + script_path, timeout=5) as response:
                 script = response.read().decode("utf-8")
-            self.assertIn("function renderContexts", script)
-            self.assertIn("function flowHasProvider", script)
             self.assertIn("context {name}", script)
+            self.assertIn("context {name} · {provider}", script)
 
             status, payload = post_json(base + "/api/executions", {
                 "flows": ["ctx.run", "ctx.preview"],

@@ -29,6 +29,15 @@ PY=$(pick_python) || {
 "$PY" scripts/check_portability.py --self-test
 "$PY" scripts/check_portability.py
 
+if command -v npm >/dev/null 2>&1; then
+    if [ ! -d web/node_modules ]; then
+        (cd web && npm ci)
+    fi
+    (cd web && npm run build)
+else
+    echo "flowwright-pre-push: skipped frontend build (npm not found); web/dist must already exist"
+fi
+
 if "$PY" -c "import yaml" >/dev/null 2>&1; then
     "$PY" -m unittest discover -s tests -t .
 else
