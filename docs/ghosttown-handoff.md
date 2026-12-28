@@ -68,9 +68,6 @@ local tools; Flowwright core provides the framework contracts only.
    `summary.html` and annotations to CI.
 3. Use `flowwright report <suite-summary.json> --report-dir <dir>` for later rendering and
    verify axis values, modifiers, contexts and lifecycle entries appear in reports.
-4. Legacy matrix documents remain runnable through `flowwright matrix` during migration;
-   migrate new plans to suites and keep matrix only for shard/merge/repeat/flake-budget
-   consumers.
 
 ## 5. Console, evidence and host conflicts
 
@@ -117,7 +114,7 @@ local tools; Flowwright core provides the framework contracts only.
       processes, release/detach) exercised and documented in the adapter README.
 - [ ] Known limits accepted: single-machine serial execution, no mobile/provider expansion
       in core, no distributed/cloud/container scheduling, UE/debugger/local tools owned by
-      GhostTown, legacy matrix only compatibility.
+      GhostTown.
 
 ## Known limits for this handoff
 

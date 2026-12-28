@@ -8,9 +8,11 @@ the short invariant map.
 
 ## 1. Install and verify the tool
 
-Use Python 3.12 or 3.13. Install a released package (`python -m pip install flowwright`),
-a wheel (`python -m pip install path/to/flowwright-*.whl`), or an editable checkout
-(`python -m pip install .`). The console script and module entry are equivalent:
+Use Python 3.12 or 3.13. Flowwright is a private repository; do not install the
+`flowwright` name from PyPI. From a checkout, install the package (`python -m pip
+install .`), or build a wheel and install the local file (`python -m pip wheel . --no-deps
+-w dist` then `python -m pip install dist/flowwright-*.whl`). The console script and
+module entry are equivalent:
 
 ```sh
 flowwright --help
@@ -94,7 +96,7 @@ flowwright snapshot --workspace flowwright.workspace.json --out actions.json
 flowwright snapshot --workspace flowwright.workspace.json --out actions.json --check
 ```
 
-Rule: lint, catalog, graph and the console read only the snapshot and never import
+Rule: lint, catalog and the console read only the snapshot and never import
 project modules; keep the registry and snapshot byte-identical for CI.
 
 ## 4. Write a Flow and lint it
@@ -137,7 +139,7 @@ A minimal runnable Flow (`*.flow.json` or canonical `*.flow.yaml`/`*.flow.yml`):
 2. Run `flowwright lint <flow-or-dir> --workspace flowwright.workspace.json`. Lint checks
    schema, step shapes, bindings, Action references, target schemas, requirements,
    multi-context/action compatibility, call cycles and dangerous-action declarations.
-3. Use `flowwright graph <flow> --workspace ...` and `flowwright catalog --workspace ...`
+3. Use `flowwright catalog --graph <flow> --workspace ...` and `flowwright catalog --workspace ...`
    when you need the static graph, selection metadata or Action coverage.
 4. Reach for `wait` when a real-time system needs condition-based polling
    (`wait.call` + `wait.until` + `wait.timeout_s`, with wall/provider clock, backoff and
@@ -174,7 +176,7 @@ state dumps so the file is hashed into `manifest.json` `artifact_index`; provide
 and may return a structured `artifacts` list. Set `evidence.max_value_bytes` in the
 workspace to spill oversized trace values into `trace-values/` instead of MB-long lines.
 
-## 6. Suites, axes, reports and the legacy matrix entry
+## 6. Suites, axes and reports
 
 A suite (`flowwright.suite/v1`) is the one test-plan document. It selects runnable Flows
 with id globs/metadata/tags and owns defaults, variables, environment, lifecycle and
@@ -220,12 +222,6 @@ Reusable Flows without `run` can be listed directly when `defaults.provider` is 
 The suite summary records top-level `axes`, each cell's `id`/`index`/`axis_values` and
 effective status/exit code. Reports (JUnit/Markdown/HTML/annotations) carry axis values,
 modifiers/reasons, contexts and cleanup/failure fields.
-
-`flowwright matrix` remains for legacy `flowwright.matrix/v1` documents: it executes via
-the same suite plan engine and preserves only shard/merge/repeat/flake-budget and the
-legacy summary/cell shape. A referenced suite's lifecycle, modifiers, defaults, variables
-and environment now apply consistently to every cell; prefer migrating to a suite with
-`axes` for new plans.
 
 ## 7. Multi-context Flows
 

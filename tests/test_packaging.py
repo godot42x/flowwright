@@ -53,6 +53,8 @@ class PackagingTests(unittest.TestCase):
         for relative in (
             "AGENTS.md",
             "docs/agent-quickstart.md",
+            "docs/invariants.md",
+            "docs/i18n-coverage.md",
             "docs/release-notes-0.2.0.md",
             "docs/release-notes-0.3.0.md",
             "docs/release-notes-0.4.0.md",
@@ -60,6 +62,21 @@ class PackagingTests(unittest.TestCase):
             "docs/api-version-policy.md",
             "docs/ghosttown-handoff.md",
             "README.md",
+            "README.zh-CN.md",
+            "docs/reference/workspace.md",
+            "docs/reference/workspace.zh-CN.md",
+            "docs/reference/extensions.md",
+            "docs/reference/extensions.zh-CN.md",
+            "docs/reference/flows-runtime.md",
+            "docs/reference/flows-runtime.zh-CN.md",
+            "docs/reference/hosting.md",
+            "docs/reference/hosting.zh-CN.md",
+            "docs/reference/suites-reports.md",
+            "docs/reference/suites-reports.zh-CN.md",
+            "docs/reference/console.md",
+            "docs/reference/console.zh-CN.md",
+            "docs/reference/api-packaging.md",
+            "docs/reference/api-packaging.zh-CN.md",
         ):
             path = PACKAGE_ROOT / relative
             text = path.read_text(encoding="utf-8")

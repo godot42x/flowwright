@@ -20,10 +20,10 @@ Chinese is the default language when no locale is requested.
 
 | Document | Field | Schema | Runtime/static handling |
 |---|---|---|---|
-| Flow | `title`, `description` | `localizedText` | catalog/inventory/console/editor; `fmt`/lint/hash preserve maps |
+| Flow | `title`, `description` | `localizedText` | catalog/console/editor; `fmt`/lint/hash preserve maps |
 | Flow step (any nesting kind) | `description` | `localizedText` | catalog graph rows and step lists; `FLOW-035` (`--require-step-descriptions`) accepts any non-blank locale |
 | Parallel branch object | `description` | `localizedText` | schema accepts it; graph/step UI does not currently render branch-object descriptions (see gaps) |
-| Suite | `title`, `description` | `localizedText` | inventory, collection/test-plan views and reports summary data |
+| Suite | `title`, `description` | `localizedText` | catalog, collection/test-plan views and reports summary data |
 | Action manifest | `ActionSpec.description` (snapshot `description`) | `localizedText` | Actions view renders/searches all locales; `FLOW-046` requires a non-blank locale |
 
 Notes:

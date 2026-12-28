@@ -50,7 +50,6 @@ lifecycle:
 | Flow (`flow/v1`) | test author | Task document; schema + lint catch shape, binding and type problems statically. |
 | Suite (`suite/v1`) | test planner | Test-plan selection, axes/cases, lifecycle, groups and modifiers. |
 | Recording (`recording/v1`) | generated evidence | Records Action answers for replay without a provider. |
-| Matrix (`matrix/v1`) | legacy compatibility | Kept only for shard/merge and legacy summary consumers. |
 
 Low-risk consolidation is intentionally limited:
 
