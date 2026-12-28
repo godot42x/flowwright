@@ -6,7 +6,7 @@ This reference covers the adapter API contract, repository layout, cross-platfor
 
 ## Adapter API contract
 
-`flowwright.API_VERSION` (`flowwright.api.API_VERSION`) is currently `"5"`. It versions the stable Python surface for project adapters, external extension packages and embedded project runners. `flowwright.PUBLIC_MODULES` and `flowwright.PUBLIC_SYMBOLS` are the machine-readable contract. `tests/test_public_api.py` freezes them and proves every declared symbol imports. Change this surface with the API version and the contract test. Modules outside the list are implementation details.
+`flowwright.API_VERSION` (`flowwright.api.API_VERSION`) is currently `"6"`. It versions the stable Python surface for project adapters, external extension packages and embedded project runners. `flowwright.PUBLIC_MODULES` and `flowwright.PUBLIC_SYMBOLS` are the machine-readable contract. `tests/test_public_api.py` freezes them and proves every declared symbol imports. Change this surface with the API version and the contract test. Modules outside the list are implementation details.
 
 See [API version and configuration surface policy](../api-version-policy.md). Additive public changes keep `flowwright.API_VERSION`. Breaking changes bump it.
 
@@ -109,7 +109,7 @@ Verified on darwin/arm64: 371 core tests and 57 extension tests ran in roughly 1
 
 ## Packaging and install
 
-This repository contains the standalone `flowwright` core package and the separate `flowwright-extensions` package under `extensions/`. `pyproject.toml` declares the core version statically. Packaging tests check it against `flowwright/__init__.py`. Wheels include the schemas, editor prototype assets and contrib process descriptor as package data. The `flowwright` console script dispatches to `flowwright.cli:main`. `python -m flowwright` is equivalent. Supported interpreters are Python 3.12–3.13. The only runtime dependency is PyYAML. Release history is in [CHANGELOG.md](../../CHANGELOG.md) and [0.4.1 release notes](../release-notes-0.4.1.md).
+This repository contains the standalone `flowwright` core package and the separate `flowwright-extensions` package under `extensions/`. `pyproject.toml` declares the core version statically. Packaging tests check it against `flowwright/__init__.py`. Wheels include the schemas, editor prototype assets and contrib process descriptor as package data. The `flowwright` console script dispatches to `flowwright.cli:main`. `python -m flowwright` is equivalent. Supported interpreters are Python 3.12–3.13. The only runtime dependency is PyYAML. Release history is in [CHANGELOG.md](../../CHANGELOG.md) and [0.4.2 release notes](../release-notes-0.4.2.md).
 
 The React Console frontend is a source-tree build under `web/`. `npm ci && npm run build` produces `web/dist/`. Node/npm are needed only for that build and for development. `npm run dev` proxies `/api` to `FLOWWRIGHT_CONSOLE_URL` (default `http://127.0.0.1:25331`). Build `web/dist/` before starting the console or running Console tests.
 
@@ -159,7 +159,7 @@ python scripts/check_wheel.py dist
 
 Project-specific verification belongs to the adapter README of the project adapter in that project's repository.
 
-Local pre-push hook: enable `.githooks/pre-push` once per clone with `git config core.hooksPath .githooks`. Optionally, set a PyYAML-capable interpreter with `git config flowwright.python <python>`. The hook runs both static gates and the core unittest suite. The pre-commit hook rejects staged files over 5,000 estimated tokens (bytes / 4, about 20 KB). Split the file by feature and commit again. Lockfiles, generated snapshots, build artifacts and binary assets are skipped.
+Local pre-push hook: enable `.githooks/pre-push` once per clone with `git config core.hooksPath .githooks`. Optionally, set a PyYAML-capable interpreter with `git config flowwright.python <python>`. The hook runs both static gates and the core unittest suite. The pre-commit hook rejects staged files over 5,000 estimated tokens (bytes / 4, about 20 KB). Split the file by feature and commit again. Files already over the limit at HEAD, lockfiles, generated snapshots, build artifacts and binary assets are skipped.
 
 ## Related documents
 

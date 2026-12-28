@@ -76,12 +76,12 @@ def inspect_wheel(wheel: Path) -> str:
         for name in (
             "flowwright/contrib/browser.provider.json",
             "flowwright/contrib/cua.provider.json",
+            "flowwright/schemas/matrix.schema.json",
         ):
             if name in names:
                 raise SystemExit(f"{wheel}: core wheel must not ship {name}")
         for schema_name in (
-            "flow", "actions", "workspace", "recording", "matrix", "suite", "provider",
-            "extension",
+            "flow", "actions", "workspace", "recording", "suite", "provider", "extension",
         ):
             name = f"flowwright/schemas/{schema_name}.schema.json"
             if name not in names:
@@ -153,8 +153,8 @@ assert not root.joinpath("contrib/browser.provider.json").exists()
 assert not root.joinpath("contrib/cua.provider.json").exists()
 assert registry.create_registry().names()
 assert ProcessProvider().capabilities
-assert API_VERSION == "5"
-assert "flowwright.matrix" in PUBLIC_MODULES
+assert API_VERSION == "6"
+assert "flowwright.matrix" not in PUBLIC_MODULES
 print(flowwright.__file__)
 print(flowwright.__version__)
 """

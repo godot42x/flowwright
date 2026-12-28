@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from flowwright.api import check_api_compatibility
+from flowwright.api import API_VERSION, check_api_compatibility
 
 DOCS = Path(__file__).parent.parent / "docs"
 
@@ -16,11 +16,11 @@ class ApiPolicyTests(unittest.TestCase):
         self.assertIn("configuration surface", text.lower())
 
     def test_compatibility_range_semantics(self):
-        self.assertIsNone(check_api_compatibility("5", "5"))
-        self.assertIsNone(check_api_compatibility(min_api_version="5"))
-        self.assertIsNone(check_api_compatibility(api_version="5"))
-        self.assertIsNotNone(check_api_compatibility(api_version="6"))
-        self.assertIsNone(check_api_compatibility("5"))
+        self.assertIsNone(check_api_compatibility(API_VERSION, API_VERSION))
+        self.assertIsNone(check_api_compatibility(min_api_version=API_VERSION))
+        self.assertIsNone(check_api_compatibility(api_version=API_VERSION))
+        self.assertIsNotNone(check_api_compatibility(api_version=str(int(API_VERSION) + 1)))
+        self.assertIsNone(check_api_compatibility(API_VERSION))
         self.assertIsNotNone(check_api_compatibility("4"))
         self.assertIsNotNone(check_api_compatibility("4", "4"))
         self.assertIsNone(check_api_compatibility("6", "5", current="5"))

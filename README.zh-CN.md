@@ -6,8 +6,8 @@ Flowwright 是 E2E 运行器和静态校验器。Flow 是唯一的用例单位�
 
 Flowwright 核心不导入项目代码。项目能力由 Action 和 Provider 提供。Workspace 清单声明它们。快照（`actions.json`）向静态工具描述 Action。静态工具和 Console 只读取快照和 Workspace 元数据。Suite 负责测试计划、输入轴、生命周期、默认值、修饰块和报告。
 
-当前版本：0.4.1，API 版本 5。
-见[发布说明](docs/release-notes-0.4.1.md)和 [CHANGELOG.md](CHANGELOG.md)。
+当前版本：0.4.2，API 版本 6。
+见[发布说明](docs/release-notes-0.4.2.md)和 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 从这里开始
 

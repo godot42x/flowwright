@@ -6,7 +6,7 @@ import unittest
 import flowwright
 from flowwright import api, cli
 
-EXPECTED_API_VERSION = "5"
+EXPECTED_API_VERSION = "6"
 EXPECTED_PUBLIC_MODULES = {
     "flowwright",
     "flowwright.actions",

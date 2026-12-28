@@ -3,7 +3,7 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
-## [Unreleased]
+## [0.4.2] - 2026-12-28
 
 ### Added
 
@@ -13,9 +13,9 @@ optional `flowwright-extensions` package are released together from this reposit
   (runnable-only selection, queue, approvals, live/completed views),
   Run detail (merged OTel/Trace tree, inline screenshot lightbox, single file grid/list
   view), Compare runs, History (Runs, Test plan results, Cleanup preview/prune),
-  Matrix/Suite result detail and Actions (localized cards, namespace groups, search).
+  Test plan result detail and Actions (localized cards, namespace groups, search).
   Deep links exist for every view, including `?view=compare&left=&right=` and
-  `?view=matrix&plan=`.
+  `?plan=`.
 - Console service layer: `flowwright/console/` separates workspace/history
   queries, routed HTTP handlers and execution state; executions run in a managed worker
   subprocess (`python -m flowwright.console.worker`) that uses the Flowwright runtime
@@ -45,9 +45,29 @@ optional `flowwright-extensions` package are released together from this reposit
   `t("...")` key in `web/src/**/*.ts{,x}` has a Chinese entry in
   `web/src/i18n/zh.ts`, and the real-browser suite asserts localized Flow graph labels
   plus Actions/History/Plan detail text in both 中文 and English.
+- CLI command merge: `hook-step-descriptions` moves into `flowwright lint --staged`;
+  `actions`, `coverage` and `graph` move into `flowwright catalog` via `--actions`
+  (with optional `--manifest`), `--coverage`, `--check` and `--graph FLOW`. The
+  `inventory` alias and `--list-actions` compatibility flag are removed.
+- Documentation: `README.md` is rewritten in ASD-STE100 style and paired with a Chinese
+  `README.zh-CN.md`; detailed references split into 7 bilingual topics under
+  `docs/reference/`; `AGENTS.md` shrinks to 101 lines with long invariants moved to
+  `docs/invariants.md`.
+- Repository gates: `.githooks/pre-commit` rejects new staged files over 5,000 estimated
+  tokens (about 20 KB) and skips files already over the limit at HEAD, lockfiles,
+  generated snapshots, build artifacts and binary assets.
 
 ### Changed
 
+- `API_VERSION` changes from `"5"` to `"6"` because `flowwright.matrix` and
+  `flowwright.cli.execute_matrix` are removed from the public API. Adapters that declare
+  an exact `api_version: "5"` must update to `"6"` or use a `min_api_version` range; the
+  bundled browser/cua manifests declare `api_version: "6"`.
+- CLI command count drops from 17 to 12: `fmt`, `lint`, `snapshot`, `catalog`, `run`,
+  `suite`, `report`, `adapter-template`, `otel-check`, `prune`, `console`, `replay`.
+- Duplicated status bucketing, flake-budget accounting, run-control validation and
+  artifact-root resolution are consolidated in `flowwright/_execution.py`; unused
+  functions, imports and variables are removed.
 - Console package renamed from `flowwright/console_server/` to `flowwright/console/`;
   the HTTP server class is `ConsoleHTTPServer` and `console.py` facade is gone (public
   imports remain `from flowwright.console import create_server, serve, ...`). Instance
@@ -61,11 +81,19 @@ optional `flowwright-extensions` package are released together from this reposit
   `app.js`, `app.css`) and the temporary `/next` preview route; `/` now serves the built
   React frontend and `/editor` retains its prototype assets (`editor.html`, `editor.js`,
   `editor.css`).
+- Legacy matrix compatibility: `flowwright.matrix`, `flowwright/schemas/matrix.schema.json`,
+  the `flowwright matrix` command, `*.matrix.json` discovery and execution, matrix
+  history classification, `/api/matrices` and `/api/suite-results` endpoints, the
+  `legacy_matrix` fields and matrix UI branches.
+- Compatibility CLI commands and aliases: `matrix`, `hook-step-descriptions`, `actions`,
+  `coverage`, `graph`, `inventory` and `--list-actions`.
 
 ### Fixed
 
-- Console UI i18n gaps: added missing Chinese entries for matrix/collection labels,
+- Console UI i18n gaps: added missing Chinese entries for collection labels,
   artifact/event counts, the top-bar `Edit` link and the fatal UI error banner.
+- Console History cleanup now recognizes only run and suite result directories under
+  `artifact_root`.
 
 ## [0.4.1] - 2026-12-26
 

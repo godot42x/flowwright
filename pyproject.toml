@@ -1,6 +1,6 @@
 [project]
 name = "flowwright"
-version = "0.4.1"
+version = "0.4.2"
 description = "Standalone Flow runner and static validator for project-registered Actions."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

@@ -33,7 +33,15 @@ listed in `flowwright.PUBLIC_MODULES` / `flowwright.PUBLIC_SYMBOLS`.
 `capture_screenshot` hook), optional provider lifecycle hooks (`prepare`,
 `session_report`), the optional `HostDriver.pre_stop` guard, `ActionSpec.description`
 including locale maps, and the history-pruning/console additions; all of these are
-additive or optional and keep `API_VERSION` at `"5"`. The 0.2.0 → 0.3.0 bump from 4 to 5
+additive or optional and keep `API_VERSION` at `"5"`. 0.4.2 removes the `flowwright.matrix`
+public module and the `flowwright.cli.execute_matrix` export, removes the `flowwright
+matrix` command and legacy matrix input support, and removes the legacy matrix and
+suite-results console endpoints. This is a breaking public-surface change, so
+`API_VERSION` changes from `"5"` to `"6"`. By owner decision the private repository keeps
+no matrix compatibility layer. Acceptance of adapters with an exact
+`api_version: "5"` declaration is intentionally removed; update them to `"6"` or to a
+`min_api_version` range. The bundled browser/cua extension manifests declare
+`api_version: "6"` with `min_api_version: "4"`. The 0.2.0 → 0.3.0 bump from 4 to 5
 happened before this policy was written; it is not repeated for additive-only releases.
 
 ## Configuration surface

@@ -6,7 +6,7 @@
 
 ## 适配器 API 契约
 
-`flowwright.API_VERSION`（`flowwright.api.API_VERSION`）当前为 `"5"`。它为项目适配器、外部扩展包和嵌入式项目运行器定义稳定的 Python API 版本。`flowwright.PUBLIC_MODULES` 和 `flowwright.PUBLIC_SYMBOLS` 是机器可读契约。`tests/test_public_api.py` 冻结这些定义，并验证每个声明符号均可导入。修改此 API 时同步更新 API 版本和契约测试。列表之外的模块属于实现细节。
+`flowwright.API_VERSION`（`flowwright.api.API_VERSION`）当前为 `"6"`。它为项目适配器、外部扩展包和嵌入式项目运行器定义稳定的 Python API 版本。`flowwright.PUBLIC_MODULES` 和 `flowwright.PUBLIC_SYMBOLS` 是机器可读契约。`tests/test_public_api.py` 冻结这些定义，并验证每个声明符号均可导入。修改此 API 时同步更新 API 版本和契约测试。列表之外的模块属于实现细节。
 
 参见 [API 版本与配置面策略](../api-version-policy.md)。增量公开变更保持 `flowwright.API_VERSION`。破坏性变更提升该版本号。
 
@@ -108,7 +108,7 @@ extensions/       独立的 flowwright-extensions 包（Playwright browser + cua
 
 ## 打包与安装
 
-本仓库包含独立的 `flowwright` 核心包和 `extensions/` 下的独立 `flowwright-extensions` 包。`pyproject.toml` 静态声明核心版本。打包测试对照 `flowwright/__init__.py` 检查该版本。wheel 以 package data 包含 schema、editor prototype 资源和 contrib process descriptor。`flowwright` console script 分派到 `flowwright.cli:main`。`python -m flowwright` 等价。支持的 Python 版本为 3.12–3.13。唯一运行时依赖是 PyYAML。发布历史见 [CHANGELOG.md](../../CHANGELOG.md) 和 [0.4.1 发布说明](../release-notes-0.4.1.md)。
+本仓库包含独立的 `flowwright` 核心包和 `extensions/` 下的独立 `flowwright-extensions` 包。`pyproject.toml` 静态声明核心版本。打包测试对照 `flowwright/__init__.py` 检查该版本。wheel 以 package data 包含 schema、editor prototype 资源和 contrib process descriptor。`flowwright` console script 分派到 `flowwright.cli:main`。`python -m flowwright` 等价。支持的 Python 版本为 3.12–3.13。唯一运行时依赖是 PyYAML。发布历史见 [CHANGELOG.md](../../CHANGELOG.md) 和 [0.4.2 发布说明](../release-notes-0.4.2.md)。
 
 React Console 前端是 `web/` 下的源码树构建。`npm ci && npm run build` 生成 `web/dist/`。Node/npm 仅用于该构建和开发。`npm run dev` 将 `/api` 代理到 `FLOWWRIGHT_CONSOLE_URL`（默认 `http://127.0.0.1:25331`）。启动 console 或运行 Console 测试前，先构建 `web/dist/`。
 
@@ -158,7 +158,7 @@ python scripts/check_wheel.py dist
 
 项目专属验证属于该项目仓库中项目适配器的 adapter README。
 
-本地 pre-push hook：每个 clone 用 `git config core.hooksPath .githooks` 启用一次 `.githooks/pre-push`。可选地，用 `git config flowwright.python <python>` 指定支持 PyYAML 的解释器。该 hook 运行两个静态门禁和核心 unittest 套件。pre-commit hook 拒绝超过 5,000 估计 token（bytes / 4，约 20 KB）的暂存文件。按功能拆分文件后重新提交。锁文件、生成快照、构建产物和二进制资源会被跳过。
+本地 pre-push hook：每个 clone 用 `git config core.hooksPath .githooks` 启用一次 `.githooks/pre-push`。可选地，用 `git config flowwright.python <python>` 指定支持 PyYAML 的解释器。该 hook 运行两个静态门禁和核心 unittest 套件。pre-commit hook 拒绝超过 5,000 估计 token（bytes / 4，约 20 KB）的暂存文件。按功能拆分文件后重新提交。HEAD 中已超限的文件、锁文件、生成快照、构建产物和二进制资源会被跳过。
 
 ## 相关文档
 

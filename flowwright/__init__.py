@@ -6,6 +6,6 @@ logs, UI or project paths; those are project-registered Actions.
 
 from .api import API_VERSION, PUBLIC_MODULES, PUBLIC_SYMBOLS
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 __all__ = ["__version__", "API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS"]

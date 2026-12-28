@@ -12,8 +12,8 @@ Actions for static tools. The static tools and the Console read the snapshot and
 workspace metadata only. A Suite owns test plans, input axes, lifecycle, defaults,
 modifiers and reports.
 
-Current release: 0.4.1, API version 5.
-See [release notes](docs/release-notes-0.4.1.md) and [CHANGELOG.md](CHANGELOG.md).
+Current release: 0.4.2, API version 6.
+See [release notes](docs/release-notes-0.4.2.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Start here
 

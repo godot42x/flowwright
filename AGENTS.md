@@ -92,7 +92,7 @@ contexts under `contexts/<name>/`).
   reference ([中文](README.zh-CN.md)).
 - [API version policy](docs/api-version-policy.md) — when `API_VERSION` changes.
 - [Extension packages](extensions/README.md) — optional browser/CUA adapters.
-- [Changelog](CHANGELOG.md) and [0.4.1 release notes](docs/release-notes-0.4.1.md).
+- [Changelog](CHANGELOG.md) and [0.4.2 release notes](docs/release-notes-0.4.2.md).
 - [i18n coverage](docs/i18n-coverage.md) and
   [GhostTown handoff](docs/ghosttown-handoff.md).
 - Source entry points: `flowwright/sdk.py` (adapter starter/conformance),
