@@ -231,25 +231,6 @@ class ConsoleBrowserSmokeTests(unittest.TestCase):
             ]),
             encoding="utf-8",
         )
-        write_json(evidence / "matrix-1" / "summary.json", {
-            "schema": "flowwright.matrix-summary/v1",
-            "matrix_id": "c" * 64,
-            "matrix": {"flows": ["console.root"], "axes": [{"name": "mode", "values": ["a", "b"]}]},
-            "cells": [{
-                "id": "console.root#0",
-                "flow_id": "console.root",
-                "inputs": {"mode": "a"},
-                "status": "failed",
-                "exit_code": 1,
-                "error": "assert broke",
-                "error_category": "assertion",
-                "attempts": [],
-                "duration_s": 0.5,
-                "artifacts": None,
-            }],
-            "totals": {"cells": 1, "passed": 0, "failed": 1, "error": 0, "flaky": 0},
-            "exit_code": 1,
-        })
         write_json(evidence / "suite-smoke" / "summary.json", {
             "schema": "flowwright.suite-summary/v1",
             "suite": {"id": "smoke", "title": "Smoke", "tags": ["quick"]},
@@ -510,20 +491,11 @@ class ConsoleBrowserSmokeTests(unittest.TestCase):
     def test_history_plans_and_plan_details(self):
         with running(self.root / "workspace.json") as base:
             plans = self.dump(base, "?view=history&tab=plans&lang=en", entry="/")
-            matrix = self.dump(base, "?view=matrix&plan=matrix-1&lang=en", entry="/")
             suite = self.dump(base, "?plan=suite-smoke&lang=en", entry="/")
-            matrix_zh = self.dump(base, "?view=matrix&plan=matrix-1&lang=zh", entry="/")
         self.assertIn("Test plan results", plans)
-        self.assertIn("c" * 16, plans)
         self.assertIn("suite-smoke", plans)
-        self.assertIn("legacy matrix", plans)
         self.assertIn("Test plan (suite)", plans)
-        self.assertIn("Cells", matrix)
-        self.assertIn("console.root#0", matrix)
-        self.assertIn("assert broke", matrix)
-        self.assertIn("assertion", matrix)
-        self.assertIn("Legacy matrix summary JSON", matrix)
-        self.assertIn("Test plan result (legacy matrix)", matrix)
+        self.assertNotIn("legacy matrix", plans)
         self.assertIn("Test plan result", suite)
         self.assertIn("suite-smoke", suite)
         self.assertIn("smoke", suite)
@@ -531,8 +503,6 @@ class ConsoleBrowserSmokeTests(unittest.TestCase):
         self.assertIn("1.25 s", suite)
         self.assertIn("assert broke", suite)
         self.assertIn("Suite summary JSON", suite)
-        self.assertIn("测试计划结果（旧 matrix）", matrix_zh)
-        self.assertIn("旧 matrix 摘要 JSON", matrix_zh)
 
     @unittest.skipUnless(NPM, "npm is required to build the React frontend")
     def test_actions_view_shows_localized_descriptions(self):

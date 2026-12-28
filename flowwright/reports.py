@@ -1,4 +1,4 @@
-"""Turn a run, matrix or suite verdict into JUnit XML, Markdown, HTML and CI annotations."""
+"""Turn a run or suite verdict into JUnit XML, Markdown, HTML and CI annotations."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from ._execution import status_bucket
 from .contexts import named_context_outcomes_payload
 from .errors import ConfigurationError, InputError
-from .matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA
 from .redaction import Redactor
 from .suite import SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA
 from .trace import trace_duration_s
@@ -73,15 +73,7 @@ def _totals(cases: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     totals = {"cases": 0, "passed": 0, "failed": 0, "error": 0, "skipped": 0, "flaky": 0}
     for case in cases:
         totals["cases"] += 1
-        status = str(case.get("status", "error"))
-        if status in ("failed", "xpassed"):
-            totals["failed"] += 1
-        elif status == "error":
-            totals["error"] += 1
-        elif status in ("skipped", "xfailed", "quarantined"):
-            totals["skipped"] += 1
-        elif status == "passed":
-            totals["passed"] += 1
+        totals[status_bucket(str(case.get("status", "error")))] += 1
         if case.get("flaky"):
             totals["flaky"] += 1
     return totals
@@ -125,69 +117,6 @@ def from_result(
         contexts=named_context_outcomes_payload(getattr(result, "contexts", ())),
     )
     return _document(kind, name or str(result.flow_id), result.exit_code, [case], result.status)
-
-
-def from_matrix_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
-    cases: list[dict[str, Any]] = []
-    for cell in summary.get("cells", []):
-        attempts = cell.get("attempts") or []
-        duration = cell.get("duration_s")
-        if duration is None and attempts:
-            duration = attempts[-1].get("duration_s")
-        cases.append(_case(
-            group="matrix",
-            name=str(cell.get("id") or cell.get("flow_id") or "cell"),
-            status=str(cell.get("status", "error")),
-            exit_code=int(cell.get("exit_code", 2)),
-            error=cell.get("error"),
-            error_category=cell.get("error_category"),
-            cleanup_error=cell.get("cleanup_error"),
-            cleanup_category=cell.get("cleanup_category"),
-            failure_capture=cell.get("failure_capture"),
-            soft_failures=cell.get("soft_failures") or (),
-            artifacts=cell.get("artifacts"),
-            duration_s=duration,
-            inputs=cell.get("inputs"),
-            attempts=len(attempts),
-            flaky=bool(cell.get("flaky")),
-            modifier=cell.get("modifier"),
-            reason=cell.get("reason"),
-            contexts=named_context_outcomes_payload(cell.get("contexts") or []),
-            axis_values=(
-                dict(cell["inputs"])
-                if isinstance(cell.get("inputs"), Mapping) and cell.get("inputs")
-                else None
-            ),
-        ))
-    lifecycle = summary.get("lifecycle")
-    if isinstance(lifecycle, Mapping):
-        for phase in ("setup", "teardown"):
-            entries = lifecycle.get(phase)
-            if not isinstance(entries, list):
-                continue
-            for entry in entries:
-                if not isinstance(entry, Mapping):
-                    continue
-                cases.append(_case(
-                    group=phase,
-                    name=str(entry.get("id") or entry.get("flow_id") or phase),
-                    status=str(entry.get("status", "error")),
-                    exit_code=int(entry.get("exit_code", 2)),
-                    error=entry.get("error"),
-                    error_category=entry.get("error_category"),
-                    cleanup_error=entry.get("cleanup_error"),
-                    cleanup_category=entry.get("cleanup_category"),
-                    failure_capture=entry.get("failure_capture"),
-                    soft_failures=entry.get("soft_failures") or (),
-                    artifacts=entry.get("artifacts"),
-                    duration_s=entry.get("duration_s"),
-                    modifier=entry.get("modifier"),
-                    reason=entry.get("reason"),
-                    contexts=named_context_outcomes_payload(entry.get("contexts") or []),
-                ))
-    exit_code = int(summary.get("exit_code", 0))
-    matrix_id = str(summary.get("matrix_id") or "matrix")
-    return _document("matrix", matrix_id, exit_code, cases)
 
 
 def from_suite_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
@@ -290,8 +219,6 @@ def load_report_source(path: Path, *, redactor: Redactor | None = None) -> dict[
     schema = document.get("schema")
     if schema == REPORT_SCHEMA:
         report = document
-    elif schema == MATRIX_SUMMARY_SCHEMA:
-        report = from_matrix_summary(document)
     elif schema == SUITE_SUMMARY_SCHEMA:
         report = from_suite_summary(document)
     else:
@@ -356,13 +283,8 @@ def _details_lines(case: Mapping[str, Any]) -> list[str]:
 
 
 def _junit_kind(status: str) -> str:
-    if status == "passed":
-        return "passed"
-    if status in ("failed", "xpassed"):
-        return "failure"
-    if status == "error":
-        return "error"
-    return "skipped"
+    bucket = status_bucket(status)
+    return "failure" if bucket == "failed" else bucket
 
 
 def _seconds(value: Any) -> str:
@@ -498,13 +420,7 @@ def render_markdown(document: Mapping[str, Any]) -> str:
 
 
 def _html_status_class(status: str) -> str:
-    if status in ("passed",):
-        return "passed"
-    if status in ("failed", "xpassed"):
-        return "failed"
-    if status == "error":
-        return "error"
-    return "skipped"
+    return status_bucket(status)
 
 
 def render_html(document: Mapping[str, Any]) -> str:
@@ -589,7 +505,7 @@ def render_annotations(document: Mapping[str, Any]) -> list[str]:
         title = _annotation_escape(
             f"Flowwright {document.get('kind', 'run')} {name}", property_value=True
         )
-        if status in ("failed", "error", "xpassed"):
+        if status_bucket(status) in ("failed", "error"):
             message_parts: list[str] = []
             if case.get("error_category"):
                 message_parts.append(f"[{case['error_category']}]")

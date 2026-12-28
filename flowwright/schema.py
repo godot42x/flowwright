@@ -17,7 +17,7 @@ from typing import Any
 
 from .errors import Diagnostic
 
-SCHEMA_NAMES = ("flow", "actions", "workspace", "recording", "matrix", "suite", "provider", "extension")
+SCHEMA_NAMES = ("flow", "actions", "workspace", "recording", "suite", "provider", "extension")
 _TYPES = frozenset({"object", "array", "string", "number", "integer", "boolean", "null"})
 _SCHEMA_KEYWORDS = frozenset({
     "$schema", "$id", "title", "description", "$defs", "$ref",

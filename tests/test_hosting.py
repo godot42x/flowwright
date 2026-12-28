@@ -516,7 +516,6 @@ class PreStopGuardTests(unittest.TestCase):
         self.now = 1000.0
         self.state = driver_state()
         self.refusals: list[str] = []
-        driver = self.guarded_driver()
 
     def guarded_driver(self):
         refusals = self.refusals
@@ -572,7 +571,7 @@ class PreStopGuardTests(unittest.TestCase):
 
     def test_expired_lease_sweep_refusal_clears_lease_and_keeps_record(self):
         manager = self.manager()
-        lease = manager.acquire("pool", lease_ttl_s=10.0)
+        manager.acquire("pool", lease_ttl_s=10.0)
         self.now += 11.0
         self.refusals.append("waiting for human")
         self.assertEqual(manager.sweep(), [])

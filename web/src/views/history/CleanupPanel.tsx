@@ -63,13 +63,13 @@ export function CleanupPanel({
   const { t, lang } = useI18n();
   const [days, setDays] = useState("");
   const [keep, setKeep] = useState("");
-  const [kinds, setKinds] = useState<Record<string, boolean>>({ run: true, suite: true, matrix: true });
+  const [kinds, setKinds] = useState<Record<string, boolean>>({ run: true, suite: true });
   const [preview, setPreview] = useState<PruneReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const byKind = info.by_kind || {};
   const kindSummary =
-    ["run", "suite", "matrix"]
+    ["run", "suite"]
       .filter((kind) => byKind[kind])
       .map((kind) => `${kind}: ${byKind[kind].count} (${formatBytes(byKind[kind].bytes)})`)
       .join(" · ") || t("none");
@@ -129,7 +129,7 @@ export function CleanupPanel({
       <Panel title="History cleanup" hint="preview first, then delete">
         <KV rows={summaryRows} />
       </Panel>
-      <Panel title="Cleanup rule" hint="runs, suites and matrix results under artifact_root">
+      <Panel title="Cleanup rule" hint="runs and suites results under artifact_root">
         <p className="muted cleanup-hint">
           {t("Combined rules keep the newest N per kind and only remove entries older than the age threshold. Nothing outside artifact_root is touched.")}
         </p>
@@ -164,7 +164,7 @@ export function CleanupPanel({
           </label>
           <div className="cleanup-kinds">
             <span className="faint">{t("Kinds")}</span>
-            {["run", "suite", "matrix"].map((kind) => (
+            {["run", "suite"].map((kind) => (
               <label key={kind} className="check-label">
                 <input
                   type="checkbox"

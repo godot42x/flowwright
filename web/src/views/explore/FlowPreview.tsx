@@ -109,7 +109,7 @@ export function FlowPreview({
             ? collections.map((collection) => (
                 <Pill
                   key={collection.key}
-                  text={`${t(collection.kind === "matrix" ? "Matrix" : "Suite")} · ${collection.id}`}
+                  text={`${t("Suite")} · ${collection.id}`}
                   tone="mono"
                 />
               ))
@@ -183,10 +183,7 @@ export function FlowPreview({
                 t("Collections"),
                 collections.length ? (
                   <ChipList
-                    values={collections.map(
-                      (collection) =>
-                        `${t(collection.kind === "matrix" ? "Matrix" : "Suite")} · ${collection.id}`,
-                    )}
+                    values={collections.map((collection) => `${t("Suite")} · ${collection.id}`)}
                   />
                 ) : (
                   <Chip text={t("none")} className="blank" />

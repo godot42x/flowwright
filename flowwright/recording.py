@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from . import schema
-from .actions import ActionContext, ActionRegistry, ActionSpec
+from .actions import ActionContext, ActionSpec
 from .catalog import flow_documents
 from .contexts import named_context_outcomes_payload, parse_run_contexts
 from .errors import ActionError, ActionTimeout, ConfigurationError, ExecutionError, InputError
@@ -24,7 +24,7 @@ from .provider import BaseProvider, CloseOutcome
 from .redaction import Redactor
 from .runner import FlowRunner, RunResult
 from .trace import TraceEvent
-from .workspace import ActionCatalog, Workspace, load_workspace
+from .workspace import ActionCatalog, Workspace
 
 SCHEMA = "flowwright.recording/v1"
 
@@ -389,7 +389,6 @@ def replay(
             f"Action registry differs from the recording (recording {recording.get('registry_hash')}, "
             f"workspace {rhash}); regenerate the snapshot or record a new run"
         )
-    provider = str(recording.get("provider", "replay"))
     redactor = redactor or workspace.redactor
     registry = ReplayActionRegistry(recording, workspace.catalog, redactor=redactor)
     contexts = parse_run_contexts(document.get("run") or {})

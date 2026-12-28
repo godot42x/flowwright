@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from ..history import HISTORY_SCHEMA, history_report, prune_history
@@ -45,7 +44,7 @@ class HistoryQueriesMixin:
             raise ConsoleError(400, f"artifacts directory does not exist: {root}")
         kinds = document.get("kinds")
         if kinds is not None and not isinstance(kinds, list):
-            raise ConsoleError(400, "'kinds' must be a list of run/suite/matrix")
+            raise ConsoleError(400, "'kinds' must be a list of run/suite")
         dry_run = document.get("dry_run", False)
         if not isinstance(dry_run, bool):
             raise ConsoleError(400, "'dry_run' must be a boolean")

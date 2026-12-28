@@ -1,4 +1,4 @@
-"""Run evidence, recordings, OTel, test-plan, matrix and suite-result queries."""
+"""Run evidence, recordings, OTel, test-plan and suite-result queries."""
 
 from __future__ import annotations
 
@@ -9,20 +9,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from ..catalog import build_graph, build_inventory, flow_documents, iter_steps, load_flow
-from ..matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA, load_matrix
 from ..otel import build_document, validate as validate_otel
-from ..suite import SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA, load_suite, resolve_suite
+from ..suite import SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA
 from ..trace import TraceEvent
 from .common import (
     _CONTENT_TYPES,
     ConsoleError,
     Response,
-    _display_relative,
     _read_json,
     _read_trace,
-    _tail,
-    _text_value,
 )
 
 
@@ -326,21 +321,6 @@ class RunsQueriesMixin:
             rows.append(({"directory": directory.name, "modified": modified}, document))
         rows.sort(key=lambda item: (item[0]["modified"], item[0]["directory"]), reverse=True)
         return rows
-    def _matrix_rows(self) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for meta, summary in self._summary_rows(MATRIX_SUMMARY_SCHEMA):
-            rows.append({
-                "name": meta["directory"],
-                "modified": meta["modified"],
-                "matrix_id": summary.get("matrix_id"),
-                "exit_code": summary.get("exit_code"),
-                "totals": summary.get("totals"),
-                "shard": summary.get("shard"),
-                "suite": summary.get("suite"),
-                "flows": (summary.get("matrix") or {}).get("flows", []),
-                "cell_count": len(summary.get("cells", [])),
-            })
-        return rows
     def _suite_result_rows(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for meta, summary in self._summary_rows(SUITE_SUMMARY_SCHEMA):
@@ -364,70 +344,21 @@ class RunsQueriesMixin:
                 **row,
                 "kind": "suite",
                 "plan_id": row.get("id"),
-                "legacy_matrix": False,
                 "entry_count": row.get("entry_count", 0),
                 "flows": row.get("flows", []),
                 "tags": row.get("tags", []),
-            })
-        for row in self._matrix_rows():
-            rows.append({
-                "name": row["name"],
-                "modified": row["modified"],
-                "kind": "legacy-matrix",
-                "plan_id": row.get("matrix_id"),
-                "title": "Legacy matrix",
-                "legacy_matrix": True,
-                "suite": row.get("suite"),
-                "exit_code": row.get("exit_code"),
-                "totals": row.get("totals"),
-                "shard": row.get("shard"),
-                "flows": row.get("flows", []),
-                "tags": [],
-                "entry_count": row.get("cell_count", 0),
             })
         rows.sort(key=lambda row: (row.get("modified", 0.0), row.get("name", "")), reverse=True)
         return {"schema": "flowwright.console.test-plans/v1", "plans": rows}
     def test_plan_detail(self, name: str) -> dict[str, Any]:
         directory = self._run_directory(name)
         summary = _read_json(directory / "summary.json")
-        if not isinstance(summary, dict) or summary.get("schema") not in (
-            MATRIX_SUMMARY_SCHEMA,
-            SUITE_SUMMARY_SCHEMA,
-        ):
+        if not isinstance(summary, dict) or summary.get("schema") != SUITE_SUMMARY_SCHEMA:
             raise ConsoleError(404, f"unknown test plan: {name}")
-        legacy = summary.get("schema") == MATRIX_SUMMARY_SCHEMA
         return {
             "schema": "flowwright.console.test-plan/v1",
             "name": directory.name,
-            "kind": "legacy-matrix" if legacy else "suite",
-            "legacy_matrix": legacy,
-            "summary": summary,
-        }
-    def matrices(self) -> dict[str, Any]:
-        return {"schema": "flowwright.console.matrices/v1", "matrices": self._matrix_rows()}
-    def suite_results(self) -> dict[str, Any]:
-        return {
-            "schema": "flowwright.console.suite-results/v1",
-            "suites": self._suite_result_rows(),
-        }
-    def matrix_detail(self, name: str) -> dict[str, Any]:
-        directory = self._run_directory(name)
-        summary = _read_json(directory / "summary.json")
-        if not isinstance(summary, dict) or summary.get("schema") != MATRIX_SUMMARY_SCHEMA:
-            raise ConsoleError(404, f"unknown matrix: {name}")
-        return {
-            "schema": "flowwright.console.matrix/v1",
-            "name": directory.name,
-            "summary": summary,
-        }
-    def suite_result_detail(self, name: str) -> dict[str, Any]:
-        directory = self._run_directory(name)
-        summary = _read_json(directory / "summary.json")
-        if not isinstance(summary, dict) or summary.get("schema") != SUITE_SUMMARY_SCHEMA:
-            raise ConsoleError(404, f"unknown suite result: {name}")
-        return {
-            "schema": "flowwright.console.suite-result/v1",
-            "name": directory.name,
+            "kind": "suite",
             "summary": summary,
         }
     def _snapshot(self, name: str) -> dict[str, Any]:

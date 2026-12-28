@@ -129,11 +129,10 @@ class StagedFlowHookTests(unittest.TestCase):
             "steps": [{"call": "hook.wait", "args": {}}],
         }, "yaml")
         git(self.root, "add", "flows/new.flow.yaml")
-        code, out, err = invoke([
-            "hook-step-descriptions",
-            "--root", str(self.root),
-            "--workspace", "flowwright.workspace.json",
-        ])
+        code, out, err = invoke(
+            ["lint", "--staged", "--workspace", "flowwright.workspace.json"],
+            cwd=self.root,
+        )
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertIn("FLOW-035", err)
@@ -149,19 +148,17 @@ class StagedFlowHookTests(unittest.TestCase):
             }],
         }), "yaml"), encoding="utf-8")
         git(self.root, "add", "flows/new.flow.yaml")
-        code, out, err = invoke([
-            "hook-step-descriptions",
-            "--root", str(self.root),
-            "--workspace", "flowwright.workspace.json",
-        ])
+        code, out, err = invoke(
+            ["lint", "--staged", "--workspace", "flowwright.workspace.json"],
+            cwd=self.root,
+        )
         self.assertEqual(code, 0, err)
         self.assertIn("1 staged workspace Flow(s) lint clean", out)
 
-        code, _out, err = invoke([
-            "hook-step-descriptions",
-            "--root", str(self.root),
-            "--workspace", "missing.workspace.json",
-        ])
+        code, _out, err = invoke(
+            ["lint", "--staged", "--workspace", "missing.workspace.json"],
+            cwd=self.root,
+        )
         self.assertEqual(code, 2)
         self.assertIn("workspace file not found", err)
 

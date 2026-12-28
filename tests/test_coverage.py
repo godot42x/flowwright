@@ -99,7 +99,7 @@ class CoverageWorkspaceTests(unittest.TestCase):
                 [item["action"] for item in inventory["coverage"]["waived"]], ["cov.optional"]
             )
             self.assertEqual(inventory["coverage"]["unmatched_required"], [])
-            code, out, err = invoke(["coverage", "--workspace", str(workspace), "--check"])
+            code, out, err = invoke(["catalog", "--workspace", str(workspace), "--coverage", "--check"])
             self.assertEqual(code, 0, err)
             payload = json.loads(out)
             self.assertEqual(payload["required_uncovered"], [])
@@ -116,7 +116,7 @@ class CoverageWorkspaceTests(unittest.TestCase):
                     "expires": "2000-01-01",
                 }],
             })
-            code, out, _err = invoke(["coverage", "--workspace", str(workspace), "--check"])
+            code, out, _err = invoke(["catalog", "--workspace", str(workspace), "--coverage", "--check"])
             self.assertEqual(code, 1)
             payload = json.loads(out)
             self.assertEqual(payload["required_uncovered"], ["cov.optional"])

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import importlib
-import inspect
 import unittest
 
 import flowwright
-from flowwright import api, cli, matrix
+from flowwright import api, cli
 
 EXPECTED_API_VERSION = "5"
 EXPECTED_PUBLIC_MODULES = {
@@ -22,7 +21,6 @@ EXPECTED_PUBLIC_MODULES = {
     "flowwright.hosting",
     "flowwright.image",
     "flowwright.lint",
-    "flowwright.matrix",
     "flowwright.process_control",
     "flowwright.provider",
     "flowwright.redaction",
@@ -55,23 +53,6 @@ class PublicApiContractTests(unittest.TestCase):
                     hasattr(module, symbol),
                     f"{module_name} is missing declared public symbol {symbol}",
                 )
-
-    def test_execute_matrix_has_one_implementation_and_a_cli_alias(self):
-        self.assertIs(cli.execute_matrix, matrix.execute_matrix)
-        self.assertEqual(matrix.execute_matrix.__module__, "flowwright.matrix")
-        parameters = inspect.signature(matrix.execute_matrix).parameters
-        self.assertEqual(list(parameters), [
-            "workspace_path", "matrix_path", "artifacts", "shard", "repeat",
-            "flake_budget", "allow_danger", "suite_path", "flow_patterns",
-            "suite_patterns", "tags", "on_cell",
-        ])
-        for name, parameter in parameters.items():
-            expected = (
-                inspect.Parameter.POSITIONAL_OR_KEYWORD
-                if name in ("workspace_path", "matrix_path")
-                else inspect.Parameter.KEYWORD_ONLY
-            )
-            self.assertEqual(parameter.kind, expected, name)
 
     def test_cli_keeps_suite_execution_and_main_entrypoints(self):
         self.assertIs(cli.main, importlib.import_module("flowwright.cli").main)

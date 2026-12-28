@@ -18,10 +18,6 @@ from typing import Any
 DEFAULT_LANGUAGE = "zh"
 
 
-def is_localized(value: Any) -> bool:
-    return isinstance(value, Mapping)
-
-
 def texts(value: Any) -> list[str]:
     """Return every string carried by a localized value (in declaration order)."""
     if isinstance(value, str):

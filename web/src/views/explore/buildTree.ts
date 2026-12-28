@@ -61,7 +61,7 @@ function groupFlows(
             `${prefix}:collection:__unclassified`,
             t("Unclassified"),
             section,
-            t("Flows that belong to no matrix or suite"),
+            t("Flows that belong to no suite or test plan"),
           );
           root.children.push(node);
         }
@@ -71,10 +71,9 @@ function groupFlows(
         const path = `${prefix}:collection:${collection.key}`;
         let node = root.children.find((item) => item.path === path);
         if (!node) {
-          const suffix = collection.legacy_matrix ? ` (${t("legacy matrix")})` : "";
           node = makeNode(
             path,
-            `${t("Test plan")} · ${collection.id}${suffix}`,
+            `${t("Test plan")} · ${collection.id}`,
             section,
             collection.path || collection.id,
           );

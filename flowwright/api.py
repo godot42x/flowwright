@@ -91,7 +91,6 @@ PUBLIC_MODULES: Final = (
     "flowwright.hosting",
     "flowwright.image",
     "flowwright.lint",
-    "flowwright.matrix",
     "flowwright.process_control",
     "flowwright.provider",
     "flowwright.redaction",
@@ -112,7 +111,7 @@ PUBLIC_SYMBOLS: Final = {
         "API_VERSION", "PUBLIC_MODULES", "PUBLIC_SYMBOLS", "check_api_compatibility",
     ),
     "flowwright.artifacts": ("EvidencePolicy", "truncate_text"),
-    "flowwright.cli": ("main", "execute_matrix", "execute_suite"),
+    "flowwright.cli": ("main", "execute_suite"),
     "flowwright.coverage": ("CoveragePolicy", "CoverageWaiver"),
     "flowwright.errors": (
         "Diagnostic", "FlowwrightError", "UsageError", "InputError", "ConfigurationError",
@@ -138,11 +137,6 @@ PUBLIC_SYMBOLS: Final = {
         "read_png_bytes", "stats", "diff", "describe", "write_heatmap",
     ),
     "flowwright.lint": ("lint_files", "Linter"),
-    "flowwright.matrix": (
-        "MatrixCell", "execute_matrix", "load_matrix", "matrix_id", "expand", "parse_shard",
-        "select_shard", "totals", "exit_code_for", "summary_document", "merge_summaries",
-        "SCHEMA", "SUMMARY_SCHEMA",
-    ),
     "flowwright.process_control": (
         "new_process_group_kwargs", "signal_process_tree", "terminate_process_tree",
         "terminate_process_id",

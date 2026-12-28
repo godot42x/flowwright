@@ -18,7 +18,7 @@ interface HistoryViewProps {
   initialTab: HistoryTab;
   onTabChange: (tab: HistoryTab) => void;
   onOpenRun: (name: string, origin: "runs" | "plans") => void;
-  onOpenPlan: (kind: "matrix" | "suite", name: string) => void;
+  onOpenPlan: (kind: "suite", name: string) => void;
 }
 
 export function HistoryView({ initialTab, onTabChange, onOpenRun, onOpenPlan }: HistoryViewProps) {

@@ -52,11 +52,6 @@ class HistoryTests(unittest.TestCase):
         })
         set_age(self.root / "suite-new", 1, now=self.now)
 
-        write_json(self.root / "matrix-old" / "summary.json", {
-            "schema": "flowwright.matrix-summary/v1", "matrix_id": "m1", "status": "passed",
-        })
-        set_age(self.root / "matrix-old", 40, now=self.now)
-
         (self.root / "unrelated").mkdir()
         (self.root / "unrelated" / "keep.txt").write_text("keep", encoding="utf-8")
         (self.root / "loose.txt").write_text("keep", encoding="utf-8")
@@ -65,7 +60,7 @@ class HistoryTests(unittest.TestCase):
         rows = scan_history(self.root, now=self.now)
         self.assertEqual(
             [row["name"] for row in rows],
-            ["suite-new", "flow-new", "suite-old", "flow-old", "matrix-old"],
+            ["suite-new", "flow-new", "suite-old", "flow-old"],
         )
         by_name = {row["name"]: row for row in rows}
         self.assertEqual(by_name["flow-old"]["kind"], "run")
@@ -74,14 +69,13 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(by_name["flow-old"]["files"], 2)
         self.assertEqual(by_name["flow-old"]["flow_id"], "flow.a")
         self.assertEqual(by_name["suite-old"]["kind"], "suite")
-        self.assertEqual(by_name["matrix-old"]["kind"], "matrix")
         self.assertNotIn("unrelated", by_name)
         self.assertNotIn("loose.txt", by_name)
 
     def test_history_report_totals(self):
         report = history_report(self.root, now=self.now)
         self.assertEqual(report["schema"], "flowwright.history/v1")
-        self.assertEqual(report["total"], 5)
+        self.assertEqual(report["total"], 4)
         rows = scan_history(self.root, now=self.now)
         total = sum(row["bytes"] for row in rows)
         self.assertEqual(report["total_bytes"], total)
@@ -90,7 +84,6 @@ class HistoryTests(unittest.TestCase):
             {"count": 2, "bytes": sum(row["bytes"] for row in rows if row["kind"] == "run")},
         )
         self.assertEqual(report["by_kind"]["suite"]["count"], 2)
-        self.assertEqual(report["by_kind"]["matrix"]["count"], 1)
 
     def test_prune_requires_a_selector(self):
         with self.assertRaises(ValueError):
@@ -107,11 +100,10 @@ class HistoryTests(unittest.TestCase):
         self.assertTrue(report["dry_run"])
         self.assertEqual(
             sorted(row["name"] for row in report["candidates"]),
-            ["flow-old", "matrix-old", "suite-old"],
+            ["flow-old", "suite-old"],
         )
         self.assertEqual(report["bytes_freed"], 0)
         self.assertTrue((self.root / "flow-old").is_dir())
-        self.assertTrue((self.root / "matrix-old").is_dir())
 
     def test_prune_keep_is_per_kind_and_keeps_unrelated(self):
         report = prune_history(self.root, keep=1, now=self.now)
@@ -120,7 +112,6 @@ class HistoryTests(unittest.TestCase):
             sorted(row["name"] for row in report["deleted"]),
             ["flow-old", "suite-old"],
         )
-        self.assertTrue((self.root / "matrix-old").is_dir())
         self.assertTrue((self.root / "flow-new").is_dir())
         self.assertTrue((self.root / "suite-new").is_dir())
         self.assertTrue((self.root / "unrelated" / "keep.txt").is_file())
@@ -139,17 +130,17 @@ class HistoryTests(unittest.TestCase):
 
     def test_prune_kind_filter(self):
         report = prune_history(
-            self.root, keep=0, kinds=["suite", "matrix"], dry_run=True, now=self.now
+            self.root, keep=0, kinds=["suite"], dry_run=True, now=self.now
         )
         self.assertEqual(
             sorted(row["name"] for row in report["candidates"]),
-            ["matrix-old", "suite-new", "suite-old"],
+            ["suite-new", "suite-old"],
         )
 
     def test_prune_keep_zero_removes_all_recognized_directories(self):
         total = sum(row["bytes"] for row in scan_history(self.root, now=self.now))
         report = prune_history(self.root, keep=0, now=self.now)
-        self.assertEqual(report["deleted_count"], 5)
+        self.assertEqual(report["deleted_count"], 4)
         self.assertEqual(report["bytes_freed"], total)
         self.assertTrue((self.root / "unrelated").is_dir())
         self.assertTrue((self.root / "loose.txt").is_file())

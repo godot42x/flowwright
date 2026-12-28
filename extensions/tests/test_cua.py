@@ -30,7 +30,6 @@ from flowwright_extensions.cua.cua_actions import (
     REGISTRY_VERSION,
     create_registry,
 )
-from flowwright_extensions.cua.cua_driver import CuaSession
 from flowwright_extensions.cua.cua_provider import CuaProvider, create_provider
 
 from .helpers import png_rgb

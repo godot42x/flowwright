@@ -33,7 +33,6 @@ from .errors import (
     ActionError,
     ActionTimeout,
     AssertionFailure,
-    EvaluationError,
     ExecutionError,
     RetryError,
 )
@@ -2089,7 +2088,6 @@ class FlowRunner:
         context_name = opened.context.name
         provider_id = opened.context.provider
         legacy = getattr(session, "legacy", True)
-        recorded_context = None if legacy else context_name
         spec = self.actions.get(action_name)
         if (
             not legacy

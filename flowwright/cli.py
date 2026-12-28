@@ -20,12 +20,14 @@ from typing import Any
 from . import __version__, source
 from .artifacts import EvidencePolicy
 from ._execution import (
+    apply_flake_budget,
     execute_suite_plan,
     filter_flow_ids,
     load_flow_runtime,
+    resolve_artifact_root,
     suite_totals,
+    validate_run_controls,
 )
-from .contexts import parse_run_contexts
 from .catalog import build_graph, build_inventory, flow_documents, load_flow
 from .console import serve as serve_console
 from .errors import ConfigurationError, FlowwrightError, InputError, UsageError
@@ -35,12 +37,10 @@ from .fmt import format_text
 from .history import KINDS as HISTORY_KINDS, prune_history
 from .hooks import check_staged_flow_descriptions
 from .lint import lint_files
-from .matrix import execute_matrix, merge_summaries
 from .otel import load_and_validate, write_otel
 from .recording import Recorder, load_recording, recording_for, replay as replay_run, write_recording
 from .redaction import Redactor
 from .reports import (
-    from_matrix_summary,
     from_result,
     from_suite_summary,
     load_report_source,
@@ -51,7 +51,6 @@ from .reports import (
 )
 from .runner import FlowRunner
 from .sdk import write_adapter_template
-from .trace import trace_duration_s
 from .suite import (
     SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA,
     SuitePlan,
@@ -145,7 +144,35 @@ def _cmd_fmt(args: argparse.Namespace) -> int:
     return 1 if errors or (args.check and changed) else 0
 
 
+def _cmd_staged_lint(args: argparse.Namespace) -> int:
+    checked, findings = check_staged_flow_descriptions(
+        workspace=Path(args.workspace) if args.workspace else None,
+    )
+    if not checked:
+        print("flowwright: no staged new or modified workspace Flows")
+        return 0
+    if not findings:
+        print(f"flowwright: {checked} staged workspace Flow(s) lint clean")
+        return 0
+    for finding in findings:
+        print(finding.render(), file=sys.stderr)
+    print(
+        "flowwright: staged workspace Flow lint failed; every step in a new or edited "
+        "Flow needs a description",
+        file=sys.stderr,
+    )
+    print(
+        "  fix: add descriptions (what, why, expected), run `flowwright fmt`, stage, and retry",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def _cmd_lint(args: argparse.Namespace) -> int:
+    if args.staged:
+        if args.paths:
+            raise UsageError("lint --staged does not accept PATH arguments")
+        return _cmd_staged_lint(args)
     files = _expand(args.paths)
     catalog, roots, provider_capabilities, provider_targets = _load_catalog(
         args.workspace, args.actions
@@ -169,43 +196,6 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         for finding in findings:
             print(finding.render())
     return 1 if findings else 0
-
-
-def _cmd_hook_step_descriptions(args: argparse.Namespace) -> int:
-    checked, findings = check_staged_flow_descriptions(
-        root=Path(args.root) if args.root else None,
-        workspace=Path(args.workspace) if args.workspace else None,
-    )
-    if not checked:
-        print("flowwright: no staged new or modified workspace Flows")
-        return 0
-    if not findings:
-        print(f"flowwright: {checked} staged workspace Flow(s) lint clean")
-        return 0
-    for finding in findings:
-        print(finding.render(), file=sys.stderr)
-    print(
-        "flowwright: staged workspace Flow lint failed; every step in a new or edited "
-        "Flow needs a description",
-        file=sys.stderr,
-    )
-    print(
-        "  fix: add descriptions (what, why, expected), run `flowwright fmt`, stage, and retry",
-        file=sys.stderr,
-    )
-    return 1
-
-
-def _cmd_actions(args: argparse.Namespace) -> int:
-    catalog, _roots, _capabilities, _targets = _load_catalog(args.workspace, args.actions)
-    snapshot = catalog.snapshot() if catalog is not None else {
-        "schema": "flowwright.actions/v1",
-        "registry_version": "",
-        "actions": [],
-    }
-    json.dump(snapshot, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return 0
 
 
 def _cmd_snapshot(args: argparse.Namespace) -> int:
@@ -249,55 +239,6 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_matrix(args: argparse.Namespace) -> int:
-    if args.merge:
-        if not args.out:
-            raise UsageError("matrix --merge needs --out FILE")
-        documents = []
-        for value in args.merge:
-            path = Path(value)
-            try:
-                documents.append(json.loads(path.read_text(encoding="utf-8")))
-            except OSError as error:
-                raise InputError(f"cannot read matrix summary {path}: {error}") from error
-            except json.JSONDecodeError as error:
-                raise UsageError(f"{path}: invalid JSON: {error}") from error
-        merged = merge_summaries(documents)
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        if args.report_dir:
-            redactor = _report_redactor(args.workspace)
-            document = redactor.redact(from_matrix_summary(merged))
-            write_report_bundle(Path(args.report_dir), document)
-        json.dump(merged, sys.stdout, indent=2, ensure_ascii=False)
-        sys.stdout.write("\n")
-        return int(merged["exit_code"])
-
-    if not args.workspace or not args.matrix_file:
-        raise UsageError("matrix needs --workspace and --matrix (or --merge summaries --out FILE)")
-    summary = execute_matrix(
-        args.workspace,
-        args.matrix_file,
-        artifacts=args.artifacts,
-        shard=args.shard,
-        repeat=args.repeat,
-        flake_budget=args.flake_budget,
-        allow_danger=args.allow_danger,
-        suite_path=args.suite,
-        flow_patterns=args.flow_patterns,
-        suite_patterns=args.suite_patterns,
-        tags=args.tags,
-    )
-    if args.report_dir:
-        redactor = _report_redactor(args.workspace)
-        document = redactor.redact(from_matrix_summary(summary))
-        write_report_bundle(Path(args.report_dir), document)
-    json.dump(summary, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return int(summary["exit_code"])
-
-
 def execute_suite(
     workspace_path: str | Path,
     suite_path: str | Path,
@@ -316,10 +257,7 @@ def execute_suite(
     Setup and teardown Flows each get their own provider session, separate from every
     selected Flow. Environment values apply only around the suite execution.
     """
-    if repeat < 1:
-        raise UsageError("--repeat must be positive")
-    if not 0 <= flake_budget <= 1:
-        raise UsageError("--flake-budget must be between 0 and 1")
+    validate_run_controls(repeat, flake_budget)
     workspace = load_workspace(Path(workspace_path))
     suite = load_suite(Path(suite_path))
     flows = flow_documents(workspace)
@@ -335,9 +273,7 @@ def execute_suite(
         raise ConfigurationError("test plan CLI filters select no Flows")
     plan = SuitePlan(tuple(filtered_flows), plan.setup, plan.teardown)
     cases = expand(suite, flows, flow_ids=filtered_flows)
-    artifact_root = Path(artifacts) if artifacts else workspace.artifact_root
-    if artifact_root is None:
-        raise UsageError("--artifacts or workspace artifact_root is required")
+    artifact_root = resolve_artifact_root(workspace, artifacts)
     suite_dir = run_directory(
         artifact_root, f"suite-{suite.id}", keep=workspace.evidence_policy.keep_runs
     )
@@ -359,10 +295,9 @@ def execute_suite(
     entries = result["entries"]
     cases = result["cases"]
     flaky_count = sum(1 for entry in cases if entry.get("flaky"))
-    flake_rate = flaky_count / len(cases) if cases else 0.0
-    exit_code = int(result["exit_code"])
-    if exit_code == 0 and flake_rate > flake_budget:
-        exit_code = 1
+    exit_code, flake_rate = apply_flake_budget(
+        int(result["exit_code"]), flaky_count, len(cases), flake_budget
+    )
     summary = {
         "schema": SUITE_SUMMARY_SCHEMA,
         "suite": {
@@ -486,43 +421,48 @@ def _cmd_console(args: argparse.Namespace) -> int:
 
 
 def _cmd_catalog(args: argparse.Namespace) -> int:
-    workspace = load_workspace(Path(args.workspace))
-    inventory = build_inventory(
-        workspace,
-        flow_patterns=args.flow_patterns,
-        suite_patterns=args.suite_patterns,
-        tags=args.tags,
-    )
-    json.dump(inventory, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    return 0
-
-
-def _cmd_coverage(args: argparse.Namespace) -> int:
-    workspace = load_workspace(Path(args.workspace))
-    inventory = build_inventory(
-        workspace,
-        flow_patterns=args.flow_patterns,
-        suite_patterns=args.suite_patterns,
-        tags=args.tags,
-    )
-    payload = {"schema": "flowwright.coverage/v1", **inventory["coverage"]}
-    json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
-    sys.stdout.write("\n")
-    if args.check:
-        problems = (
-            payload["required_uncovered"]
-            or payload["expired_waivers"]
-            or payload["unmatched_required"]
+    if args.graph:
+        workspace = load_workspace(Path(args.workspace)) if args.workspace else None
+        document, workspace = load_flow(args.graph, workspace)
+        json.dump(build_graph(document, workspace), sys.stdout, indent=2, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
+    if args.actions:
+        catalog, _roots, _capabilities, _targets = _load_catalog(
+            args.workspace, args.manifest
         )
-        return 1 if problems else 0
-    return 0
-
-
-def _cmd_graph(args: argparse.Namespace) -> int:
-    workspace = load_workspace(Path(args.workspace)) if args.workspace else None
-    document, workspace = load_flow(args.flow, workspace)
-    json.dump(build_graph(document, workspace), sys.stdout, indent=2, ensure_ascii=False)
+        snapshot = catalog.snapshot() if catalog is not None else {
+            "schema": "flowwright.actions/v1",
+            "registry_version": "",
+            "actions": [],
+        }
+        json.dump(snapshot, sys.stdout, indent=2, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 0
+    if not args.workspace:
+        raise UsageError("catalog needs --workspace (or --graph FLOW, or --actions with --manifest)")
+    workspace = load_workspace(Path(args.workspace))
+    inventory = build_inventory(
+        workspace,
+        flow_patterns=args.flow_patterns,
+        suite_patterns=args.suite_patterns,
+        tags=args.tags,
+    )
+    if args.coverage:
+        payload = {"schema": "flowwright.coverage/v1", **inventory["coverage"]}
+        json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+        sys.stdout.write("\n")
+        if args.check:
+            problems = (
+                payload["required_uncovered"]
+                or payload["expired_waivers"]
+                or payload["unmatched_required"]
+            )
+            return 1 if problems else 0
+        return 0
+    if args.check:
+        raise UsageError("catalog --check requires --coverage")
+    json.dump(inventory, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0
 
@@ -542,12 +482,7 @@ def _parse_inputs(values: list[str]) -> dict[str, object]:
 
 
 def _artifact_root(args, workspace) -> Path:
-    root = Path(args.artifacts) if args.artifacts else (
-        workspace.artifact_root if workspace is not None else None
-    )
-    if root is None:
-        raise UsageError("--artifacts or workspace artifact_root is required")
-    return root
+    return resolve_artifact_root(workspace, args.artifacts)
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -800,7 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
     fmt.set_defaults(func=_cmd_fmt)
 
     lint = subparsers.add_parser("lint", help="Validate Flow JSON or YAML, bindings and references.")
-    lint.add_argument("paths", nargs="+", metavar="PATH")
+    lint.add_argument("paths", nargs="*", metavar="PATH")
     lint.add_argument("--actions", action="append", default=[], metavar="MANIFEST",
                       help="Action manifest snapshot (repeatable).")
     lint.add_argument("--workspace", metavar="FILE", help="flowwright.workspace.json.")
@@ -813,26 +748,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Report steps without a non-blank description as FLOW-035.",
     )
     lint.add_argument("--json", action="store_true", help="Print diagnostics as JSON.")
+    lint.add_argument(
+        "--staged", action="store_true",
+        help="Commit-hook mode: lint staged new or modified workspace Flows with FLOW-035.",
+    )
     lint.set_defaults(func=_cmd_lint)
-
-    hook = subparsers.add_parser(
-        "hook-step-descriptions",
-        help="Commit-time check: lint staged new/modified workspace Flows with FLOW-035.",
-    )
-    hook.add_argument(
-        "--workspace", metavar="FILE",
-        help="Workspace file; defaults to flowwright.workspace.json at the repository root.",
-    )
-    hook.add_argument(
-        "--root", metavar="DIR",
-        help="Repository root; defaults to the git top-level directory.",
-    )
-    hook.set_defaults(func=_cmd_hook_step_descriptions)
-
-    actions = subparsers.add_parser("actions", help="Print the merged Action manifest snapshot.")
-    actions.add_argument("--actions", action="append", default=[], metavar="MANIFEST")
-    actions.add_argument("--workspace", metavar="FILE")
-    actions.set_defaults(func=_cmd_actions)
 
     snapshot = subparsers.add_parser(
         "snapshot", help="Write or check the Action manifest snapshot built from code."
@@ -843,27 +763,6 @@ def build_parser() -> argparse.ArgumentParser:
                           help="Snapshot only the Action source with this module name.")
     snapshot.add_argument("--check", action="store_true", help="Exit 1 when the file is stale.")
     snapshot.set_defaults(func=_cmd_snapshot)
-
-    matrix = subparsers.add_parser(
-        "matrix",
-        help="Run a legacy matrix document as a suite test plan or merge shard summaries.",
-    )
-    matrix.add_argument("--workspace", metavar="FILE")
-    matrix.add_argument("--matrix", dest="matrix_file", metavar="FILE")
-    matrix.add_argument("--artifacts", metavar="DIR")
-    matrix.add_argument("--shard", metavar="I/N")
-    matrix.add_argument("--repeat", type=int, default=1, metavar="N")
-    matrix.add_argument("--flake-budget", type=float, default=0.0, metavar="RATIO")
-    matrix.add_argument("--allow-danger", action="append", default=[], metavar="ACTION")
-    matrix.add_argument("--merge", nargs="+", default=None, metavar="SUMMARY")
-    matrix.add_argument("--out", metavar="FILE")
-    matrix.add_argument(
-        "--suite", metavar="FILE",
-        help="Filter legacy matrix flows by a suite test plan and apply its lifecycle.",
-    )
-    _add_flow_filters(matrix)
-    _add_report_dir(matrix)
-    matrix.set_defaults(func=_cmd_matrix)
 
     suite = subparsers.add_parser(
         "suite", help="Run a test plan (suite) document's selected Flows."
@@ -922,7 +821,7 @@ def build_parser() -> argparse.ArgumentParser:
     otel_check.set_defaults(func=_cmd_otel_check)
 
     prune = subparsers.add_parser(
-        "prune", help="Delete old or surplus run, suite and matrix result directories."
+        "prune", help="Delete old or surplus run and suite result directories."
     )
     prune.add_argument("--workspace", metavar="FILE",
                        help="Workspace file; its artifact_root is the default root.")
@@ -945,26 +844,33 @@ def build_parser() -> argparse.ArgumentParser:
     console.add_argument("--open", action="store_true", help="Open the page in the default browser.")
     console.set_defaults(func=_cmd_console)
 
-    catalog = subparsers.add_parser("catalog", aliases=["inventory"],
-                                    help="Print the read-only Flow/Action inventory and coverage.")
-    catalog.add_argument("--workspace", required=True, metavar="FILE")
+    catalog = subparsers.add_parser(
+        "catalog",
+        help="Print the read-only Flow/Action inventory, coverage, graph or Action manifest.",
+    )
+    catalog.add_argument("--workspace", metavar="FILE")
+    catalog.add_argument(
+        "--actions", action="store_true",
+        help="Print the merged Action manifest snapshot instead of the inventory.",
+    )
+    catalog.add_argument(
+        "--manifest", action="append", default=[], metavar="MANIFEST",
+        help="Action manifest for --actions when no workspace is given (repeatable).",
+    )
+    catalog.add_argument(
+        "--coverage", action="store_true",
+        help="Print coverage derived from Actions and covers.",
+    )
+    catalog.add_argument(
+        "--check", action="store_true",
+        help="With --coverage, exit 1 when required Actions are uncovered, waivers expired or required patterns match nothing.",
+    )
+    catalog.add_argument(
+        "--graph", metavar="FLOW",
+        help="Print one Flow's static graph as JSON (Flow id under the workspace roots, or a flow file).",
+    )
     _add_flow_filters(catalog, suite_flag="--suite")
     catalog.set_defaults(func=_cmd_catalog)
-
-    coverage = subparsers.add_parser("coverage", help="Print coverage derived from Actions and covers.")
-    coverage.add_argument("--workspace", required=True, metavar="FILE")
-    coverage.add_argument(
-        "--check",
-        action="store_true",
-        help="Exit 1 when required Actions are uncovered, waivers expired or required patterns match nothing.",
-    )
-    _add_flow_filters(coverage, suite_flag="--suite")
-    coverage.set_defaults(func=_cmd_coverage)
-
-    graph = subparsers.add_parser("graph", help="Print one Flow's static graph as JSON.")
-    graph.add_argument("flow", metavar="FLOW", help="Flow id under the workspace roots, or a flow file.")
-    graph.add_argument("--workspace", metavar="FILE")
-    graph.set_defaults(func=_cmd_graph)
 
     run = subparsers.add_parser("run", help="Run a Flow with its provider and write evidence.")
     run.add_argument("flow", metavar="FLOW", help="Flow id under the workspace roots, or a flow file.")
@@ -1043,8 +949,6 @@ def _cmd_prune(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
-    if "--list-actions" in raw:
-        raw = ["actions", *[item for item in raw if item != "--list-actions"]]
     parser = build_parser()
     args = parser.parse_args(raw)
     if not hasattr(args, "func"):

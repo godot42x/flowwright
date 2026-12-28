@@ -158,11 +158,6 @@ class ConsoleTests(unittest.TestCase):
         )
         (evidence / "run-1" / "shots").mkdir(parents=True)
         (evidence / "run-1" / "shots" / "viewport.png").write_bytes(PNG)
-        write_json(evidence / "matrix-1" / "summary.json", {
-            "schema": "flowwright.matrix-summary/v1",
-            "matrix_id": "c" * 64,
-            "cells": [],
-        })
         write_json(self.root / "workspace.json", {
             "schema": "flowwright.workspace/v1",
             "roots": ["flows"],
@@ -175,11 +170,6 @@ class ConsoleTests(unittest.TestCase):
             "id": "console.smoke",
             "tags": ["smoke"],
             "flows": ["console.root"],
-        })
-        write_json(self.root / "suites" / "matrix-one.matrix.json", {
-            "schema": "flowwright.matrix/v1",
-            "flows": ["console.root"],
-            "axes": [{"name": "mode", "values": ["a", "b"]}],
         })
         self.workspace = load_workspace(self.root / "workspace.json")
 
@@ -240,14 +230,9 @@ class ConsoleTests(unittest.TestCase):
             collections = get_json(base + "/api/collections")
             self.assertEqual(collections["schema"], "flowwright.console.collections/v1")
             by_id = {row["id"]: row for row in collections["collections"]}
-            self.assertEqual(set(by_id), {"console.smoke", "matrix-one"})
+            self.assertEqual(set(by_id), {"console.smoke"})
             self.assertTrue(all(row["kind"] == "suite" for row in by_id.values()))
-            self.assertFalse(by_id["console.smoke"]["legacy_matrix"])
             self.assertEqual(by_id["console.smoke"]["flows"], ["console.root"])
-            self.assertTrue(by_id["matrix-one"]["legacy_matrix"])
-            self.assertEqual(by_id["matrix-one"]["flows"], ["console.root"])
-            self.assertEqual(by_id["matrix-one"]["flow_count"], 1)
-            self.assertEqual(by_id["matrix-one"]["axes"], ["mode"])
             self.assertEqual(suites["suites"][0]["flows"], ["console.root"])
 
             actions = get_json(base + "/api/actions")
@@ -541,7 +526,7 @@ def create_provider(options=None):
     def test_runs_trace_and_evidence_file(self):
         with running(self.root / "workspace.json") as base:
             runs = get_json(base + "/api/runs")["runs"]
-            self.assertEqual([run["name"] for run in runs], ["run-1"], "matrix summaries are not runs")
+            self.assertEqual([run["name"] for run in runs], ["run-1"], "suite summaries are not runs")
             self.assertEqual(runs[0]["status"], "passed")
 
             detail = get_json(base + "/api/runs/run-1")
@@ -628,7 +613,6 @@ def create_provider(options=None):
             names = {row["name"] for row in history["entries"]}
             self.assertIn("old-run", names)
             self.assertIn("run-1", names)
-            self.assertIn("matrix-1", names)
             old_row = next(row for row in history["entries"] if row["name"] == "old-run")
             self.assertEqual(old_row["kind"], "run")
             self.assertEqual(old_row["flow_id"], "console.root")
@@ -675,25 +659,7 @@ def create_provider(options=None):
             status, _error = post_json(base + "/api/history/prune", b"not json")
             self.assertEqual(status, 400)
 
-    def test_matrix_and_suite_result_views(self):
-        write_json(self.root / "evidence" / "matrix-1" / "summary.json", {
-            "schema": "flowwright.matrix-summary/v1",
-            "matrix_id": "c" * 64,
-            "matrix": {"flows": ["console.root"], "axes": [{"name": "mode", "values": ["a", "b"]}]},
-            "cells": [{
-                "id": "console.root#0",
-                "flow_id": "console.root",
-                "inputs": {"mode": "a"},
-                "status": "failed",
-                "exit_code": 1,
-                "error": "assert broke",
-                "error_category": "assertion",
-                "attempts": [],
-                "artifacts": None,
-            }],
-            "totals": {"cells": 1, "passed": 0, "failed": 1, "error": 0, "flaky": 0},
-            "exit_code": 1,
-        })
+    def test_test_plan_result_views(self):
         write_json(self.root / "evidence" / "suite-smoke" / "summary.json", {
             "schema": "flowwright.suite-summary/v1",
             "suite": {"id": "smoke", "title": "Smoke", "tags": ["quick"]},
@@ -710,32 +676,23 @@ def create_provider(options=None):
         })
         with running(self.root / "workspace.json") as base:
             overview = get_json(base + "/api/overview")
-            self.assertEqual(overview["matrices"]["total"], 1)
-            self.assertEqual(overview["suite_results"]["total"], 1)
-            self.assertEqual(overview["test_plans"]["total"], 2)
+            self.assertNotIn("matrices", overview)
+            self.assertNotIn("suite_results", overview)
+            self.assertEqual(overview["test_plans"]["total"], 1)
             plans = get_json(base + "/api/test-plans")
             self.assertEqual(plans["schema"], "flowwright.console.test-plans/v1")
             by_name = {plan["name"]: plan for plan in plans["plans"]}
             self.assertEqual(by_name["suite-smoke"]["kind"], "suite")
-            self.assertFalse(by_name["suite-smoke"]["legacy_matrix"])
-            self.assertEqual(by_name["matrix-1"]["kind"], "legacy-matrix")
-            self.assertTrue(by_name["matrix-1"]["legacy_matrix"])
-            self.assertEqual(by_name["matrix-1"]["entry_count"], 1)
-            plan = get_json(base + "/api/test-plans/matrix-1")
+            self.assertNotIn("legacy_matrix", by_name["suite-smoke"])
+            self.assertEqual(by_name["suite-smoke"]["entry_count"], 1)
+            plan = get_json(base + "/api/test-plans/suite-smoke")
             self.assertEqual(plan["schema"], "flowwright.console.test-plan/v1")
-            self.assertTrue(plan["legacy_matrix"])
-            matrices = get_json(base + "/api/matrices")["matrices"]
-            self.assertEqual(matrices[0]["name"], "matrix-1")
-            self.assertEqual(matrices[0]["cell_count"], 1)
-            matrix = get_json(base + "/api/matrices/matrix-1")
-            self.assertEqual(matrix["schema"], "flowwright.console.matrix/v1")
-            self.assertEqual(matrix["summary"]["cells"][0]["error"], "assert broke")
-            suites = get_json(base + "/api/suite-results")["suites"]
-            self.assertEqual(suites[0]["id"], "smoke")
-            self.assertEqual(suites[0]["entry_count"], 1)
-            suite = get_json(base + "/api/suite-results/suite-smoke")
-            self.assertEqual(suite["schema"], "flowwright.console.suite-result/v1")
-            self.assertEqual(suite["summary"]["entries"][0]["reason"], "quarantined failure")
+            self.assertEqual(plan["kind"], "suite")
+            self.assertEqual(plan["summary"]["entries"][0]["reason"], "quarantined failure")
+            for removed in ("/api/matrices", "/api/matrices/x", "/api/suite-results", "/api/suite-results/x"):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    urllib.request.urlopen(base + removed, timeout=5)
+                self.assertEqual(caught.exception.code, 404, removed)
 
     def test_run_detail_shows_recording_otel_and_nested_cell_runs(self):
         run_dir = self.root / "evidence" / "run-1"
@@ -769,7 +726,7 @@ def create_provider(options=None):
             "\n".join(json.dumps(event.as_dict()) for event in events[:2]) + "\n",
             encoding="utf-8",
         )
-        nested = self.root / "evidence" / "matrix-1" / "flow-0-20260101T000000Z"
+        nested = self.root / "evidence" / "suite-batch" / "flow-0-20260101T000000Z"
         write_json(nested / "manifest.json", {
             "schema": "flowwright.manifest/v1", "flow_id": "console.nested", "provider": "fake",
         })

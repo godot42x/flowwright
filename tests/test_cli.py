@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,11 +15,17 @@ FIXTURES = Path(__file__).parent / "fixtures"
 WORKSPACE = FIXTURES / "workspace.json"
 
 
-def invoke(argv):
+def invoke(argv, cwd=None):
     stdout = io.StringIO()
     stderr = io.StringIO()
-    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-        code = main(argv)
+    previous = os.getcwd()
+    if cwd is not None:
+        os.chdir(cwd)
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(argv)
+    finally:
+        os.chdir(previous)
     return code, stdout.getvalue(), stderr.getvalue()
 
 
@@ -60,8 +67,8 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("FLOW-035", {item["code"] for item in json.loads(out)})
 
-    def test_list_actions(self):
-        code, out, _err = invoke(["--list-actions", "--workspace", str(WORKSPACE)])
+    def test_catalog_actions(self):
+        code, out, _err = invoke(["catalog", "--workspace", str(WORKSPACE), "--actions"])
         self.assertEqual(code, 0)
         snapshot = json.loads(out)
         self.assertEqual(snapshot["schema"], "flowwright.actions/v1")
@@ -74,7 +81,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(inventory["schema"], "flowwright.inventory/v1")
         self.assertIn("demo.ui.sweep", {flow["id"] for flow in inventory["flows"]})
 
-        code, out, err = invoke(["coverage", "--workspace", str(WORKSPACE)])
+        code, out, err = invoke(["catalog", "--workspace", str(WORKSPACE), "--coverage"])
         self.assertEqual(code, 0, err)
         coverage = json.loads(out)
         self.assertEqual(coverage["schema"], "flowwright.coverage/v1")
@@ -90,7 +97,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual([flow["id"] for flow in inventory["flows"]], ["demo.ui.sweep"])
 
         code, out, err = invoke([
-            "coverage", "--workspace", str(WORKSPACE), "--flow", "missing.*",
+            "catalog", "--workspace", str(WORKSPACE), "--coverage", "--flow", "missing.*",
         ])
         self.assertEqual(code, 0, err)
         coverage = json.loads(out)
@@ -121,7 +128,7 @@ class CliTests(unittest.TestCase):
 
     def test_graph(self):
         code, out, err = invoke([
-            "graph", "demo.ui.sweep", "--workspace", str(WORKSPACE),
+            "catalog", "--graph", "demo.ui.sweep", "--workspace", str(WORKSPACE),
         ])
         self.assertEqual(code, 0, err)
         graph = json.loads(out)

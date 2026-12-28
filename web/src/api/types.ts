@@ -25,7 +25,6 @@ export interface FlowRow {
 
 export interface CollectionRow {
   kind: string;
-  legacy_matrix?: boolean;
   id: string;
   key: string;
   title?: unknown;
@@ -137,7 +136,7 @@ export interface RunRow {
 
 export interface HistoryEntry {
   name: string;
-  kind: "run" | "suite" | "matrix" | string;
+  kind: "run" | "suite" | string;
   path?: string;
   modified?: number | null;
   age_days?: number | null;
@@ -159,7 +158,6 @@ export interface HistoryInfo {
 export interface TestPlanRow {
   name: string;
   kind?: string | null;
-  legacy_matrix?: boolean;
   plan_id?: string | null;
   title?: unknown;
   tags?: string[];
@@ -167,22 +165,7 @@ export interface TestPlanRow {
   totals?: Record<string, number>;
   exit_code?: number | null;
   modified?: number | null;
-  shard?: { index: number; count: number } | null;
   flows?: string[];
-  suite?: unknown;
-}
-
-export interface MatrixCell {
-  id?: string;
-  status?: string | null;
-  error_category?: string | null;
-  inputs?: Record<string, unknown>;
-  duration_s?: number | null;
-  attempts?: unknown[];
-  error?: string | null;
-  flaky?: boolean;
-  artifacts?: string | null;
-  [key: string]: unknown;
 }
 
 export interface SuiteEntry {

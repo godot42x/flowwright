@@ -7,7 +7,6 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from flowwright.console import create_server
 from flowwright.fmt import format_text
 
 from .test_console import get_json, post_json, running

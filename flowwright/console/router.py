@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import mimetypes
-from pathlib import Path
-from typing import Any
 from urllib.parse import parse_qs, unquote
 
 from .common import ASSETS, WEB_DIST, ConsoleError, Response
@@ -86,16 +84,6 @@ def respond_get(state: ConsoleState, path: str, query: str = "") -> Response:
     if path.startswith("/api/test-plans/"):
         return state._respond_json(
             state.test_plan_detail(unquote(path[len("/api/test-plans/"):]))
-        )
-    if path == "/api/matrices":
-        return state._respond_json(state.matrices())
-    if path.startswith("/api/matrices/"):
-        return state._respond_json(state.matrix_detail(unquote(path[len("/api/matrices/"):])))
-    if path == "/api/suite-results":
-        return state._respond_json(state.suite_results())
-    if path.startswith("/api/suite-results/"):
-        return state._respond_json(
-            state.suite_result_detail(unquote(path[len("/api/suite-results/"):]))
         )
     if path.startswith("/api/runs/"):
         rest = path[len("/api/runs/"):]

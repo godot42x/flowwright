@@ -6,10 +6,9 @@ provider matches its descriptor and to scaffold a workspace-ready adapter direct
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 

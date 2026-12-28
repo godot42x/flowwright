@@ -9,7 +9,7 @@ from flowwright.api import API_VERSION, check_api_compatibility
 from flowwright.descriptor import ProviderDescriptor
 from flowwright.errors import ConfigurationError
 from flowwright.lint import lint_files
-from flowwright.provider import BaseProvider, CloseOutcome
+from flowwright.provider import BaseProvider
 from flowwright.sdk import check_provider_contract, write_adapter_template
 
 

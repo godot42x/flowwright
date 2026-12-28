@@ -103,7 +103,7 @@ export function TestPlansTable({
   rows: TestPlanRow[];
   t: Translate;
   lang: "zh" | "en";
-  onOpenPlan: (kind: "matrix" | "suite", name: string) => void;
+  onOpenPlan: (kind: "suite", name: string) => void;
 }) {
   if (!rows || rows.length === 0) {
     return <div className="empty">{t("No test plan results under artifact_root.")}</div>;
@@ -125,13 +125,11 @@ export function TestPlansTable({
       </thead>
       <tbody>
         {rows.map((row) => {
-          const legacy = row.kind === "legacy-matrix" || Boolean(row.legacy_matrix);
-          const shard = row.shard ? `${row.shard.index}/${row.shard.count}` : t("all");
           return (
             <tr
-              key={`${row.kind || "suite"}:${row.name}`}
+              key={`suite:${row.name}`}
               className="clickable"
-              onClick={() => onOpenPlan(legacy ? "matrix" : "suite", row.name)}
+              onClick={() => onOpenPlan("suite", row.name)}
             >
               <td>
                 <span className={`pill ${exitTone(row.exit_code)}`}>
@@ -139,11 +137,7 @@ export function TestPlansTable({
                 </span>
               </td>
               <td>
-                {legacy ? (
-                  <span className="pill yellow">{t("legacy matrix")}</span>
-                ) : (
-                  <span className="pill blue">{t("Test plan (suite)")}</span>
-                )}
+                <span className="pill blue">{t("Test plan (suite)")}</span>
               </td>
               <td className="mono">{row.plan_id || "—"}</td>
               <td>{localizeText(lang, row.title) || "—"}</td>
@@ -152,7 +146,7 @@ export function TestPlansTable({
               </td>
               <td className="num">{row.entry_count ?? 0}</td>
               <td>{totalsText(row.totals, t)}</td>
-              <td className="mono">{legacy ? shard : row.name || "—"}</td>
+              <td className="mono">{row.name || "—"}</td>
               <td className="muted">{formatTime(row.modified, lang)}</td>
             </tr>
           );

@@ -374,14 +374,11 @@ export function ExploreView({ onNavigate }: ExploreViewProps) {
                     onChange={(event) => setCollectionFilter(event.target.value || null)}
                   >
                     <option value="">{t("All flows ({count})", { count: flows.length })}</option>
-                    {collections.map((collection) => {
-                      const suffix = collection.legacy_matrix ? ` (${t("legacy matrix")})` : "";
-                      return (
-                        <option key={collection.key} value={collection.key}>
-                          {`${t("Test plan")} · ${collection.id}${suffix} (${collectionCounts.map.get(collection.key) ?? 0})`}
-                        </option>
-                      );
-                    })}
+                    {collections.map((collection) => (
+                      <option key={collection.key} value={collection.key}>
+                        {`${t("Test plan")} · ${collection.id} (${collectionCounts.map.get(collection.key) ?? 0})`}
+                      </option>
+                    ))}
                     {collectionCounts.unclassified > 0 ? (
                       <option value="unclassified">
                         {`${t("Unclassified")} (${collectionCounts.unclassified})`}

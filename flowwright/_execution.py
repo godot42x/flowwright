@@ -30,6 +30,55 @@ from .trace import trace_duration_s
 from .workspace import ActionCatalog, load_action_registry, load_provider
 
 
+def status_bucket(status: str) -> str:
+    """Classify a case status into passed, failed, error or skipped."""
+    if status == "passed":
+        return "passed"
+    if status in ("failed", "xpassed"):
+        return "failed"
+    if status in ("skipped", "xfailed", "quarantined"):
+        return "skipped"
+    return "error"
+
+
+def flake_rate(flaky: int, total: int) -> float:
+    return flaky / total if total else 0.0
+
+
+def apply_flake_budget(
+    exit_code: int, flaky: int, total: int, flake_budget: float
+) -> tuple[int, float]:
+    """Return the adjusted exit code and the flake rate for a run."""
+    rate = flake_rate(flaky, total)
+    if exit_code == 0 and rate > flake_budget:
+        exit_code = 1
+    return exit_code, rate
+
+
+def validate_repeat(repeat: int) -> None:
+    if repeat < 1:
+        raise UsageError("--repeat must be positive")
+
+
+def validate_flake_budget(flake_budget: float) -> None:
+    if not 0 <= flake_budget <= 1:
+        raise UsageError("--flake-budget must be between 0 and 1")
+
+
+def validate_run_controls(repeat: int, flake_budget: float) -> None:
+    validate_repeat(repeat)
+    validate_flake_budget(flake_budget)
+
+
+def resolve_artifact_root(workspace: Any, artifacts: str | Path | None) -> Path:
+    root = Path(artifacts) if artifacts else (
+        workspace.artifact_root if workspace is not None else None
+    )
+    if root is None:
+        raise UsageError("--artifacts or workspace artifact_root is required")
+    return root
+
+
 def filter_flow_ids(
     flow_ids: Iterable[str],
     flows: Mapping[str, Mapping[str, Any]],
@@ -417,8 +466,7 @@ def execute_suite_plan(
     on_case: Callable[[str, SuiteCase, Mapping[str, Any] | None], None] | None = None,
     collect_attempts: bool = False,
 ) -> dict[str, Any]:
-    if repeat < 1:
-        raise UsageError("--repeat must be positive")
+    validate_repeat(repeat)
     shared_inputs = merge_inputs(suite, cli_inputs)
     expose_cases = bool(suite.axes or suite.cases or suite.groups)
     entries: list[dict[str, Any]] = []

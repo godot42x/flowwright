@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from flowwright.api import API_VERSION, check_api_compatibility
+from flowwright.api import check_api_compatibility
 
 DOCS = Path(__file__).parent.parent / "docs"
 

@@ -22,7 +22,7 @@ function initialPlan(): PlanRef | null {
     const params = new URLSearchParams(window.location.search);
     const name = params.get("plan");
     if (!name) return null;
-    return { kind: params.get("view") === "matrix" ? "matrix" : "suite", name };
+    return { kind: "suite", name };
   } catch {
     return null;
   }

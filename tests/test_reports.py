@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 from flowwright.reports import (
     from_evidence_directory,
-    from_matrix_summary,
     from_result,
     from_suite_summary,
     load_report_source,
@@ -85,52 +84,6 @@ class ReportDocumentTests(unittest.TestCase):
         self.assertIn("boom &amp; &lt;tag&gt;", html_text)
         self.assertNotIn("<tag>", html_text)
         self.assertIn("<style>", html_text)
-
-    def test_matrix_summary_reports_inputs_and_flaky_attempts(self):
-        summary = {
-            "schema": "flowwright.matrix-summary/v1",
-            "matrix_id": "abc123",
-            "cells": [
-                {
-                    "id": "flow.a#0",
-                    "flow_id": "flow.a",
-                    "inputs": {"mode": "fast"},
-                    "status": "passed",
-                    "exit_code": 0,
-                    "flaky": True,
-                    "attempts": [{"attempt": 1}, {"attempt": 2}],
-                    "duration_s": 1.25,
-                    "artifacts": "/tmp/a",
-                },
-                {
-                    "id": "flow.b#1",
-                    "flow_id": "flow.b",
-                    "inputs": {"mode": "slow"},
-                    "status": "error",
-                    "exit_code": 2,
-                    "error": "infra down",
-                    "error_category": "infrastructure",
-                    "flaky": False,
-                    "attempts": [],
-                    "artifacts": None,
-                },
-            ],
-            "exit_code": 2,
-        }
-        document = from_matrix_summary(summary)
-        self.assertEqual(document["kind"], "matrix")
-        self.assertEqual(document["name"], "abc123")
-        self.assertEqual(document["totals"], {
-            "cases": 2, "passed": 1, "failed": 0, "error": 1, "skipped": 0, "flaky": 1,
-        })
-        markdown = render_markdown(document)
-        self.assertIn('"mode": "fast"', markdown)
-        self.assertIn("flaky (2 attempts)", markdown)
-        self.assertIn("infra down", markdown)
-        annotations = render_annotations(document)
-        self.assertEqual(len(annotations), 2)
-        self.assertTrue(annotations[0].startswith("::warning title="))
-        self.assertTrue(annotations[1].startswith("::error title="))
 
     def test_suite_summary_maps_expected_outcomes_to_junit_skipped(self):
         summary = {
@@ -242,7 +195,7 @@ class ReportDocumentTests(unittest.TestCase):
         self.assertEqual(loaded["cases"][0]["error"], "password=[REDACTED]")
         self.assertIn("[REDACTED]", render_markdown(loaded))
 
-    def test_suite_and_matrix_summary_files_can_be_loaded(self):
+    def test_suite_summary_files_can_be_loaded(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "summary.json"
             path.write_text(json.dumps({
@@ -307,13 +260,13 @@ class ReportCliTests(unittest.TestCase):
             self.assertEqual(code, 1, err)
             self.assertIn("# Flowwright run report: report.cli", out)
 
-    def test_matrix_and_suite_commands_write_report_dirs(self):
+    def test_suite_command_writes_report_dir(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "flows").mkdir()
             (root / "flows" / "pass.flow.json").write_text(json.dumps({
                 "schema": "flowwright.flow/v1",
-                "id": "report.matrix",
+                "id": "report.flow",
                 "run": {"provider": "fake"},
                 "steps": [{"call": "fake.echo", "args": {"value": 1}}],
             }), encoding="utf-8")
@@ -329,25 +282,11 @@ class ReportCliTests(unittest.TestCase):
                 "actions": [{"manifest": "actions.json"}],
                 "artifact_root": "artifacts",
             }), encoding="utf-8")
-            matrix = root / "smoke.matrix.json"
-            matrix.write_text(json.dumps({
-                "schema": "flowwright.matrix/v1",
-                "flows": ["report.matrix"],
-            }), encoding="utf-8")
-            matrix_reports = root / "matrix-reports"
-            code, out, err = invoke([
-                "matrix", "--workspace", str(workspace), "--matrix", str(matrix),
-                "--report-dir", str(matrix_reports),
-            ])
-            self.assertEqual(code, 0, err)
-            self.assertTrue((matrix_reports / "junit.xml").is_file())
-            self.assertIn("Flowwright matrix report", (matrix_reports / "summary.md").read_text(encoding="utf-8"))
-
             suite = root / "smoke.suite.json"
             suite.write_text(json.dumps({
                 "schema": "flowwright.suite/v1",
                 "id": "smoke",
-                "flows": ["report.matrix"],
+                "flows": ["report.flow"],
             }), encoding="utf-8")
             suite_reports = root / "suite-reports"
             code, out, err = invoke([

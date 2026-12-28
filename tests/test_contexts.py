@@ -713,7 +713,6 @@ class ContextFailureProvider(RecordingProvider):
         self.events.append(("abort", reason))
 
     def capture_failure(self, session, failure):
-        import json
         from pathlib import Path
 
         self.events.append(("capture", failure.error))
@@ -1127,7 +1126,7 @@ class ContextsObservationTests(unittest.TestCase):
         self.assertNotIn("contexts", legacy)
         self.assertNotIn("context", legacy["actions"][0])
 
-    def test_suite_and_matrix_summaries_and_reports_keep_contexts(self):
+    def test_suite_summary_and_reports_keep_contexts(self):
         workspace = self.write_fake_workspace()
         suite_path = self.root / "smoke.suite.json"
         self.write_json(suite_path, {
@@ -1153,23 +1152,3 @@ class ContextsObservationTests(unittest.TestCase):
         self.assertIn("context ue [fake]", (suite_reports / "junit.xml").read_text(encoding="utf-8"))
         self.assertIn("artifacts=contexts/web", (suite_reports / "summary.md").read_text(encoding="utf-8"))
         self.assertIn("context web [fake]", (suite_reports / "summary.html").read_text(encoding="utf-8"))
-
-        matrix_path = self.root / "smoke.matrix.json"
-        self.write_json(matrix_path, {
-            "schema": "flowwright.matrix/v1",
-            "flows": ["contexts.record"],
-        })
-        matrix_reports = self.root / "matrix-reports"
-        code, out, err = invoke([
-            "matrix", "--workspace", str(workspace), "--matrix", str(matrix_path),
-            "--artifacts", str(self.root / "matrix-artifacts"),
-            "--report-dir", str(matrix_reports),
-        ])
-        self.assertEqual(code, 0, err)
-        matrix_summary = json.loads(out)
-        cell = matrix_summary["cells"][0]
-        self.assertEqual([row["name"] for row in cell["contexts"]], ["ue", "web"])
-        self.assertEqual(cell["contexts"][0]["artifacts"], "contexts/ue")
-        self.assertEqual([row["name"] for row in cell["attempts"][0]["contexts"]], ["ue", "web"])
-        self.assertIn("context ue [fake]", (matrix_reports / "summary.md").read_text(encoding="utf-8"))
-        self.assertIn("artifacts=contexts/ue", (matrix_reports / "summary.html").read_text(encoding="utf-8"))

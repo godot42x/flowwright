@@ -5,18 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
 
-from .. import fmt, ir, schema, source
-from ..catalog import build_graph, build_inventory, flow_documents, iter_steps, load_flow
+from ..catalog import build_graph, flow_documents, load_flow
 from ..errors import FlowwrightError, InputError
-from ..history import HISTORY_SCHEMA, history_report, prune_history
-from ..lint import lint_files
-from ..matrix import SUMMARY_SCHEMA as MATRIX_SUMMARY_SCHEMA, load_matrix
-from ..otel import build_document, validate as validate_otel
-from ..suite import SUMMARY_SCHEMA as SUITE_SUMMARY_SCHEMA, load_suite, resolve_suite
-from ..trace import TraceEvent
-from .common import ConsoleError, Response, _display_relative, _read_json, _read_trace, _tail, _text_value
+from ..suite import load_suite, resolve_suite
+from .common import ConsoleError, _display_relative
 from .instances_service import InstanceService
 
 
@@ -24,7 +17,6 @@ class WorkspaceQueriesMixin:
     def overview(self) -> dict[str, Any]:
         flows = self.inventory["flows"]
         runs = self._run_rows()
-        matrices = self._matrix_rows()
         suite_results = self._suite_result_rows()
         by_status: dict[str, int] = {}
         for run in runs:
@@ -66,16 +58,8 @@ class WorkspaceQueriesMixin:
                 "by_status": by_status,
                 "recent": runs[:8],
             },
-            "matrices": {
-                "total": len(matrices),
-                "items": matrices[:8],
-            },
-            "suite_results": {
-                "total": len(suite_results),
-                "items": suite_results[:8],
-            },
             "test_plans": {
-                "total": len(matrices) + len(suite_results),
+                "total": len(suite_results),
                 "items": self.test_plans()["plans"][:8],
             },
         }
@@ -117,7 +101,6 @@ class WorkspaceQueriesMixin:
             flows = [flow_id for flow_id in suite.get("flows", []) if flow_id in known]
             rows.append({
                 "kind": "suite",
-                "legacy_matrix": False,
                 "id": suite_id,
                 "key": f"suite:{suite.get('path') or suite_id}",
                 "title": suite_id,
@@ -147,42 +130,11 @@ class WorkspaceQueriesMixin:
                 relative = _display_relative(path, self.workspace.root)
                 rows.append({
                     "kind": "suite",
-                    "legacy_matrix": False,
                     "id": suite.id,
                     "key": f"suite:{relative}",
                     "title": suite.id,
                     "path": relative,
                     "tags": list(suite.tags),
-                    "flows": flows,
-                    "flow_count": len(flows),
-                })
-        for directory in directories:
-            for path in sorted(directory.glob("*.matrix.json")):
-                try:
-                    document = load_matrix(path)
-                except FlowwrightError:
-                    continue
-                relative = _display_relative(path, self.workspace.root)
-                matrix_id = path.name[: -len(".matrix.json")]
-                flows = [
-                    flow_id for flow_id in document.get("flows", [])
-                    if isinstance(flow_id, str) and flow_id in known
-                ]
-                axes = [
-                    str(axis.get("name"))
-                    for axis in document.get("axes", [])
-                    if isinstance(axis, Mapping) and isinstance(axis.get("name"), str)
-                ]
-                rows.append({
-                    "kind": "suite",
-                    "legacy_matrix": True,
-                    "source": "matrix",
-                    "id": matrix_id,
-                    "key": f"suite:{relative}",
-                    "title": matrix_id,
-                    "path": relative,
-                    "tags": [],
-                    "axes": axes,
                     "flows": flows,
                     "flow_count": len(flows),
                 })

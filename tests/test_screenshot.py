@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from flowwright.actions import ActionRegistry
 from flowwright.evidence import write_evidence
 from flowwright.fake import FakeActionRegistry, FakeProvider
 from flowwright.fmt import format_text

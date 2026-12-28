@@ -1,6 +1,6 @@
 """Flow suites: select Flows, shared defaults and lifecycle policies.
 
-A suite is a JSON document separate from Workspace and matrix files. It selects
+A suite is a JSON document separate from the Workspace file. It selects
 runnable Flows by id glob, optional metadata and tags; carries defaults, shared input
 variables and environment; and declares setup/teardown Flows plus skip/xfail/quarantine
 policies. The runner executes each Flow in its own provider session, including setup and

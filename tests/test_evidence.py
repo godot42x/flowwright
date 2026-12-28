@@ -8,7 +8,6 @@ from pathlib import Path
 from flowwright.artifacts import EvidencePolicy
 from flowwright.evidence import flow_hash, registry_hash, run_directory, write_evidence
 from flowwright.fake import FakeActionRegistry, FakeProvider
-from flowwright.redaction import Redactor
 from flowwright.runner import FlowRunner
 from flowwright.workspace import ActionCatalog
 

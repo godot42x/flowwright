@@ -2,8 +2,8 @@
 
 The console and ``flowwright prune`` operate on the top-level result directories
 under a workspace ``artifact_root``: run evidence directories (``outcome.json`` or
-``manifest.json``), suite summaries (``flowwright.suite-summary/v1``) and legacy
-matrix summaries (``flowwright.matrix-summary/v1``). Everything else is left alone,
+``manifest.json``) and suite summaries (``flowwright.suite-summary/v1``). Everything
+else is left alone,
 and deletion only ever removes a direct, non-symlink child of the resolved root.
 """
 
@@ -18,10 +18,9 @@ from typing import Any, Iterable, Mapping
 
 HISTORY_SCHEMA = "flowwright.history/v1"
 PRUNE_SCHEMA = "flowwright.prune/v1"
-KINDS = ("run", "suite", "matrix")
+KINDS = ("run", "suite")
 _SUMMARY_KINDS = {
     "flowwright.suite-summary/v1": "suite",
-    "flowwright.matrix-summary/v1": "matrix",
 }
 
 
@@ -53,8 +52,7 @@ def classify_directory(directory: Path) -> tuple[str, dict[str, Any]] | None:
             kind = _SUMMARY_KINDS.get(str(summary.get("schema") or ""))
             if kind is not None:
                 return kind, {
-                    "flow_id": summary.get("id") or summary.get("suite_id")
-                    or summary.get("matrix_id"),
+                    "flow_id": summary.get("id") or summary.get("suite_id"),
                     "status": summary.get("status"),
                 }
     return None

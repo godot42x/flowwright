@@ -115,11 +115,6 @@ def iter_step_pairs(
                     )
 
 
-def flow_step_pairs(document: Mapping[str, Any]) -> Iterator[tuple[str, Mapping[str, Any]]]:
-    yield from iter_step_pairs(document.get("steps", []), "/steps")
-    yield from iter_step_pairs(document.get("finally", []), "/finally")
-
-
 def canonical_step(step: Mapping[str, Any]) -> dict[str, Any]:
     """Return a copy of *step* with an explicit ``kind`` when one can be inferred."""
     if "kind" in step:
