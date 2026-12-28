@@ -1,0 +1,41 @@
+#!/bin/sh
+# Reject staged files over 5,000 estimated tokens (bytes / 4, about 20 KB).
+# Lockfiles, generated snapshots, build artifacts and binary assets are skipped.
+set -eu
+
+LIMIT_BYTES=20000
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+
+NAMES=$(mktemp)
+trap 'rm -f "$NAMES"' EXIT
+git -c core.quotepath=false diff --cached --name-only --diff-filter=ACM > "$NAMES"
+
+failed=0
+while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    case "$file" in
+        package-lock.json|*/package-lock.json|yarn.lock|pnpm-lock.yaml|*.lock)
+            continue ;;
+        *.actions.json)
+            continue ;;
+        dist/*|*/dist/*|build/*|*/build/*|node_modules/*|*/node_modules/*|__pycache__/*|*/__pycache__/*)
+            continue ;;
+        *.min.js|*.min.css|*.png|*.jpg|*.jpeg|*.gif|*.ico|*.webp|*.woff|*.woff2|*.ttf|*.otf|*.pdf|*.zip|*.tar|*.gz|*.tgz|*.whl|*.svg)
+            continue ;;
+    esac
+    [ -f "$file" ] || continue
+    head_bytes=$(git cat-file -s "HEAD:$file" 2>/dev/null || true)
+    case "$head_bytes" in ''|*[!0-9]*) head_bytes=0 ;; esac
+    if [ "$head_bytes" -gt "$LIMIT_BYTES" ]; then
+        continue
+    fi
+    bytes=$(git cat-file -s ":$file" 2>/dev/null || wc -c < "$file" | tr -d ' ')
+    if [ "$bytes" -gt "$LIMIT_BYTES" ]; then
+        tokens=$((bytes / 4))
+        echo "flowwright-pre-commit: $file is $bytes bytes (~$tokens tokens), over 5,000 tokens (~20 KB)." >&2
+        echo "  Split it into smaller files by feature, then commit again." >&2
+        failed=1
+    fi
+done < "$NAMES"
+exit "$failed"
