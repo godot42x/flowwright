@@ -154,7 +154,7 @@ git config core.hooksPath .githooks
 
 pre-commit 钩子拒绝超过 5,000 估算 token（字节数 ÷ 4，约 20 KB）的暂存文件。按功能拆分文件后再提交。lockfile、生成的快照、构建产物和二进制资源跳过检查。
 
-pre-push 钩子运行边界与可移植性检查，以及核心单元测试。也可以直接运行完整检查：
+pre-push 钩子运行与 GitHub Actions test 作业相同的检查：前端构建、边界/可移植性门禁、核心与扩展单元测试、wheel 构建及 wheel 检查。也可以直接运行完整检查：
 
 ```sh
 python -m unittest discover -s tests -t .

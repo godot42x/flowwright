@@ -79,7 +79,7 @@ contexts under `contexts/<name>/`).
 - If the pre-commit hook rejects a file as too large, follow the error and split the
   file by feature before committing. It rejects files over 5,000 tokens (~20 KB).
 - Before writing a new function or rule, search the project for an existing one.
-- The pre-push hook runs boundary/portability gates and core unit tests.
+- The pre-push hook runs `scripts/check_release.py`: frontend build, boundary/portability gates, core and extension unit tests, wheel builds and wheel checks.
 - Set `git config flowwright.python <python>` when the default interpreter lacks PyYAML.
 
 ## Deeper docs

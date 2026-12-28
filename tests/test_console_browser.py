@@ -327,7 +327,7 @@ class ConsoleBrowserSmokeTests(unittest.TestCase):
         self.assertIn("Instances", document)
         self.assertIn("History", document)
         self.assertIn("Actions", document)
-        self.assertIn(str(self.root), document)
+        self.assertIn(str(self.root.resolve()), document)
         self.assertIn("探索", zh_document)
         self.assertIn("动作", zh_document)
         self.assertIn("Action 注册表", zh_document)

@@ -166,8 +166,9 @@ The pre-commit hook rejects a staged file over 5,000 estimated tokens (bytes / 4
 20 KB). Split the file by feature and commit again. Lockfiles, generated snapshots,
 build artifacts and binary assets are skipped.
 
-The pre-push hook runs the boundary and portability checks and the core unit tests. Run
-the full checks directly:
+The pre-push hook runs the same checks as the GitHub Actions test job: frontend build,
+boundary/portability gates, core and extension unit tests, wheel builds and wheel
+checks. Run the full checks directly:
 
 ```sh
 python -m unittest discover -s tests -t .

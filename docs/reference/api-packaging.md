@@ -138,7 +138,7 @@ python scripts/check_release.py
 python scripts/check_release.py --dist dist
 ```
 
-`scripts/check_release.py` builds the React Console frontend first. It runs `npm ci` when `web/node_modules` is missing, then runs `npm run build`. It runs boundary/portability gates with their mutation self-tests, core and extension unit tests. When `--dist DIR` names a directory with both wheels, it installs and checks both wheels.
+`scripts/check_release.py` builds the React Console frontend first. It runs `npm ci` when `web/node_modules` is missing, then runs `npm run build`. It runs boundary/portability gates with their mutation self-tests, core and extension unit tests, builds both wheels into a temporary directory, then runs both wheel checks and the external project gate. When `--dist DIR` names an existing directory with both wheels, it checks those wheels directly.
 
 Real-browser smoke tests also run `npm run build` in `ConsoleBrowserSmokeTests.setUpClass` when npm is available. Core tests include real headless-browser console smoke tests in `tests/test_console_browser.py`. They cover Explore/History/Actions/Cleanup deep links. They discover Chrome/Chromium/Edge locally or through `FLOWWRIGHT_BROWSER`. They skip when no browser is installed.
 
@@ -159,7 +159,7 @@ python scripts/check_wheel.py dist
 
 Project-specific verification belongs to the adapter README of the project adapter in that project's repository.
 
-Local pre-push hook: enable `.githooks/pre-push` once per clone with `git config core.hooksPath .githooks`. Optionally, set a PyYAML-capable interpreter with `git config flowwright.python <python>`. The hook runs both static gates and the core unittest suite. The pre-commit hook rejects staged files over 5,000 estimated tokens (bytes / 4, about 20 KB). Split the file by feature and commit again. Files already over the limit at HEAD, lockfiles, generated snapshots, build artifacts and binary assets are skipped.
+Local pre-push hook: enable `.githooks/pre-push` once per clone with `git config core.hooksPath .githooks`. Optionally, set a PyYAML-capable interpreter with `git config flowwright.python <python>`. The hook runs `scripts/check_release.py`, which mirrors the GitHub Actions test job: frontend build, static gates, core and extension tests, wheel builds and wheel checks. The pre-commit hook rejects staged files over 5,000 estimated tokens (bytes / 4, about 20 KB). Split the file by feature and commit again. Files already over the limit at HEAD, lockfiles, generated snapshots, build artifacts and binary assets are skipped.
 
 ## Related documents
 

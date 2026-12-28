@@ -150,9 +150,10 @@ frontend template errors.
 
 `git config core.hooksPath .githooks` gives the local commit and push gates. The
 pre-commit hook rejects staged files over 5,000 estimated tokens (bytes / 4, about
-20 KB); split the file by feature and commit again. Lockfiles, generated snapshots,
-build artifacts and binary assets are skipped. The pre-push hook runs the boundary and
-portability gates and the core unit tests.
+20 KB); split the file by feature and commit again. Files already over the limit at
+HEAD, lockfiles, generated snapshots, build artifacts and binary assets are skipped. The
+pre-push hook runs `scripts/check_release.py`: frontend build, boundary/portability
+gates, core and extension unit tests, wheel builds and wheel checks.
 
 `scripts/check_portability.py` rejects test writes outside temporary/artifacts
 directories; negative escape tests must return the outside path without writing it

@@ -137,7 +137,7 @@ python scripts/check_release.py
 python scripts/check_release.py --dist dist
 ```
 
-`scripts/check_release.py` 先构建 React Console 前端。`web/node_modules` 缺失时，它运行 `npm ci`，然后运行 `npm run build`。它运行 boundary/portability 门禁及其 mutation self-test，以及核心和扩展单元测试。当 `--dist DIR` 指定包含两个 wheel 的目录时，它安装并检查两个 wheel。
+`scripts/check_release.py` 先构建 React Console 前端。`web/node_modules` 缺失时，它运行 `npm ci`，然后运行 `npm run build`。它运行 boundary/portability 门禁及其 mutation self-test、核心和扩展单元测试，把两个 wheel 构建到临时目录，再运行两个 wheel 检查和外部项目门禁。当 `--dist DIR` 指定已有两个 wheel 的目录时，它直接检查这些 wheel。
 
 有 npm 时，真实浏览器 smoke 测试在 `ConsoleBrowserSmokeTests.setUpClass` 中也运行 `npm run build`。核心测试包含 `tests/test_console_browser.py` 中的真实无头浏览器 console smoke 测试。它们覆盖 Explore/History/Actions/Cleanup 深链。它们从本地或通过 `FLOWWRIGHT_BROWSER` 发现 Chrome/Chromium/Edge。无浏览器安装时跳过。
 
@@ -158,7 +158,7 @@ python scripts/check_wheel.py dist
 
 项目专属验证属于该项目仓库中项目适配器的 adapter README。
 
-本地 pre-push hook：每个 clone 用 `git config core.hooksPath .githooks` 启用一次 `.githooks/pre-push`。可选地，用 `git config flowwright.python <python>` 指定支持 PyYAML 的解释器。该 hook 运行两个静态门禁和核心 unittest 套件。pre-commit hook 拒绝超过 5,000 估计 token（bytes / 4，约 20 KB）的暂存文件。按功能拆分文件后重新提交。HEAD 中已超限的文件、锁文件、生成快照、构建产物和二进制资源会被跳过。
+本地 pre-push hook：每个 clone 用 `git config core.hooksPath .githooks` 启用一次 `.githooks/pre-push`。可选地，用 `git config flowwright.python <python>` 指定支持 PyYAML 的解释器。该 hook 运行 `scripts/check_release.py`，覆盖 GitHub Actions test 作业：前端构建、静态门禁、核心和扩展测试、wheel 构建与 wheel 检查。pre-commit hook 拒绝超过 5,000 估计 token（bytes / 4，约 20 KB）的暂存文件。按功能拆分文件后重新提交。HEAD 中已超限的文件、锁文件、生成快照、构建产物和二进制资源会被跳过。
 
 ## 相关文档
 

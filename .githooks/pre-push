@@ -1,7 +1,7 @@
 #!/bin/sh
-# Local pre-push gate: static portability/boundary checks plus the core unit tests.
-# Cross-platform assumptions (e.g. POSIX permissions) are caught by the test-portability
-# lint in check_portability.py; the GitHub Actions matrix remains the full OS check.
+# Local pre-push gate: mirror the GitHub Actions test job locally (frontend build,
+# boundary/portability gates, core + extension tests, wheel builds and wheel checks).
+# The GitHub Actions OS matrix remains the final cross-OS check.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -24,22 +24,4 @@ PY=$(pick_python) || {
     exit 1
 }
 
-"$PY" scripts/check_boundary.py --self-test
-"$PY" scripts/check_boundary.py
-"$PY" scripts/check_portability.py --self-test
-"$PY" scripts/check_portability.py
-
-if command -v npm >/dev/null 2>&1; then
-    if [ ! -d web/node_modules ]; then
-        (cd web && npm ci)
-    fi
-    (cd web && npm run build)
-else
-    echo "flowwright-pre-push: skipped frontend build (npm not found); web/dist must already exist"
-fi
-
-if "$PY" -c "import yaml" >/dev/null 2>&1; then
-    "$PY" -m unittest discover -s tests -t .
-else
-    echo "flowwright-pre-push: skipped core unit tests (Python has no PyYAML); set 'git config flowwright.python <python>' to a project interpreter"
-fi
+"$PY" scripts/check_release.py

@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +40,30 @@ def _extension_environment() -> dict[str, str]:
     return environment
 
 
+def _check_wheels(python: str, dist: Path) -> None:
+    _run([python, "scripts/check_wheel.py", str(dist)], cwd=ROOT)
+    _run([python, "extensions/scripts/check_wheel.py", str(dist)], cwd=ROOT)
+    _run([python, "scripts/check_external_project.py", str(dist)], cwd=ROOT)
+
+
+def _pip_python(python: str) -> str:
+    candidates = [python]
+    base = Path(sys.base_prefix)
+    base_python = base / ("python.exe" if os.name == "nt" else "bin/python")
+    if base_python.is_file():
+        candidates.append(str(base_python))
+    for candidate in candidates:
+        completed = subprocess.run(
+            [candidate, "-m", "pip", "--version"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode == 0:
+            return candidate
+    raise SystemExit("release check needs pip in the gate interpreter or its base interpreter")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -64,11 +89,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.dist:
         dist = Path(args.dist).resolve()
-        _run([python, "scripts/check_wheel.py", str(dist)], cwd=ROOT)
-        _run([python, "extensions/scripts/check_wheel.py", str(dist)], cwd=ROOT)
-        _run([python, "scripts/check_external_project.py", str(dist)], cwd=ROOT)
+        _check_wheels(python, dist)
     else:
-        print("release-check: source gates and tests passed; pass --dist DIR to verify wheels")
+        wheel_python = _pip_python(python)
+        with tempfile.TemporaryDirectory(prefix="flowwright-release-dist-") as temporary:
+            dist = Path(temporary)
+            _run(
+                [wheel_python, "-m", "pip", "wheel", ".", "--no-deps", "-w", str(dist)],
+                cwd=ROOT,
+            )
+            _run(
+                [
+                    wheel_python,
+                    "-m",
+                    "pip",
+                    "wheel",
+                    "./extensions",
+                    "--no-deps",
+                    "-w",
+                    str(dist),
+                ],
+                cwd=ROOT,
+            )
+            _check_wheels(python, dist)
     print("release-check: passed")
     return 0
 
