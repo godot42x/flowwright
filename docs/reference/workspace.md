@@ -2,7 +2,7 @@
 
 [English](workspace.md) | [中文](workspace.zh-CN.md) · [README](../../README.md)
 
-Use this reference for the Workspace document, workspace commands, evidence policies, coverage policy and Flow source formats. For contrib Providers, contrib Actions and external Extension packages, see [extensions.md](extensions.md).
+Use this reference for the Workspace document, workspace commands, evidence policies, coverage policy, localization policy and Flow source formats. For contrib Providers, contrib Actions and external Extension packages, see [extensions.md](extensions.md).
 
 ## Commands
 
@@ -24,6 +24,8 @@ flowwright snapshot --workspace path/to/flowwright.workspace.json --out path/to/
 flowwright catalog --workspace path/to/flowwright.workspace.json
 flowwright catalog --workspace path/to/flowwright.workspace.json --coverage
 flowwright catalog --workspace path/to/flowwright.workspace.json --coverage --check
+flowwright catalog --workspace path/to/flowwright.workspace.json --localization
+flowwright catalog --workspace path/to/flowwright.workspace.json --localization --check
 flowwright catalog --graph example.flow --workspace path/to/flowwright.workspace.json
 flowwright run example.flow --workspace path/to/flowwright.workspace.json --artifacts artifacts/flowwright
 flowwright run example.flow --workspace path/to/flowwright.workspace.json \
@@ -46,9 +48,9 @@ flowwright console --workspace path/to/flowwright.workspace.json --port 8765 --o
 | Command | Purpose | Flags and rules |
 | --- | --- | --- |
 | `fmt` | Canonicalize JSON or YAML Flow source in its own format. | `PATH...`, `--check`, `--stdout`. `--check` does not write and exits 1 if a file would change. YAML formatting rewrites the document and does not preserve comments. |
-| `lint` | Validate Flow source, bindings and references from static data. | `PATH...`, `--workspace`, `--actions` (repeatable), `--root` (repeatable), `--no-format`, `--require-step-descriptions`, `--json`. `--staged` runs the commit-hook check on staged new or modified Workspace Flows with `--workspace` and reports `FLOW-035` and `FLOW-046`. Lint never imports project code. |
-| `snapshot` | Build or check the Action snapshot from the code registry. | `--workspace`, `--out`, `--source MODULE`, `--check`. `--check` exits 1 when the file is stale. |
-| `catalog` | Print the read-only Flow and Action inventory. | `--workspace`. `--actions` (with optional repeatable `--manifest`) prints the merged Action manifest snapshot. `--coverage` prints coverage; add `--check` to exit 1 on coverage problems. `--graph FLOW` prints one Flow static graph as JSON. |
+| `lint` | Validate Flow source, bindings and references from static data. | `PATH...`, `--workspace`, `--actions` (repeatable), `--root` (repeatable), `--no-format`, `--require-step-descriptions`, `--json`. `--staged` runs the commit-hook check on staged new or modified Workspace Flows with `--workspace` and reports `FLOW-035`, `FLOW-046` and `FLOW-047`. Lint applies workspace `localization.required_locales` and reports `FLOW-047`. Lint never imports project code. |
+| `snapshot` | Build or check the Action snapshot from the code registry. | `--workspace`, `--out`, `--source MODULE`, `--check`. `--check` exits 1 when the file is stale. Generation and `--check` exit 1 when Action descriptions miss workspace `localization.required_locales`. |
+| `catalog` | Print the read-only Flow and Action inventory. | `--workspace`. `--actions` (with optional repeatable `--manifest`) prints the merged Action manifest snapshot. `--coverage` prints coverage; add `--check` to exit 1 on coverage problems. `--localization` prints the localization policy report for Flows, suites and Actions; add `--check` to exit 1 on localization problems. `--graph FLOW` prints one Flow static graph as JSON. |
 | `run` | Run a Flow with its Provider and write Evidence. | `FLOW`, `--workspace`, `--artifacts`, `--record FILE`, `--otel FILE`, `--allow-danger ACTION`. |
 | `replay` | Reproduce an Action stream without the original engine. | `RECORDING`, `--workspace`, `--artifacts`, `--otel FILE`. |
 | `suite` | Run selected Flows in a Suite test plan. | `suite`, `--workspace`, `--artifacts`, `--report-dir`. |
@@ -104,6 +106,9 @@ A Workspace is a JSON document. It lists Flow roots, Providers, Action sources, 
         "expires": "2027-03-31"
       }
     ]
+  },
+  "localization": {
+    "required_locales": ["zh-CN", "en"]
   }
 }
 ```
@@ -120,6 +125,7 @@ A Workspace is a JSON document. It lists Flow roots, Providers, Action sources, 
 | `redaction` | `flowwright.workspace.json` | Optional evidence redaction policy. |
 | `evidence` | `flowwright.workspace.json` | Optional evidence retention and truncation policy. |
 | `coverage` | `flowwright.workspace.json` | Project-owned coverage policy. |
+| `localization` | `flowwright.workspace.json` | Optional required-locale policy for localized titles, step/branch descriptions and Action descriptions. |
 | `extensions` | `flowwright.workspace.json` | Optional Extension collection block. See [extensions.md](extensions.md). |
 
 The Action manifest is a snapshot, not a second registration mechanism. Lint reads the snapshot instead of importing project code. This keeps static tools and the executor consistent about each Action. All static tools (`lint`, `catalog` and Console) read `actions.json` snapshots and Workspace metadata only. `flowwright snapshot` builds the snapshot from the code registry named by the Workspace. Commit the snapshot and keep it current with a drift check. Do not edit `actions.json` by hand. If a Flow fails lint or snapshot `--check`, regenerate the snapshot from the registry. Keep Action `args` and `result` schemas identical to runtime behavior.
@@ -183,6 +189,24 @@ Coverage output includes `required`, `required_uncovered`, `waived`, `expired_wa
 
 `catalog --coverage --check` exits 1 when `required_uncovered`, `expired_waivers` or `unmatched_required` is non-empty. It exits 0 otherwise. Without `--check`, `catalog --coverage` only reports inventory. The Console overview and gaps view show waived, expired-waiver and unmatched-pattern counts.
 
+## Localization policy
+
+`localization` is the optional project-owned required-locale contract. `localization.required_locales` is a non-empty list of locale tags such as `["zh-CN", "en"]`. Tags are matched case-insensitively; `_` and `-` are equivalent. Normalized duplicates are rejected when the workspace loads. Without `localization`, plain-string descriptions and any non-blank locale remain valid.
+
+When `localization.required_locales` is set, every localized field must include each required locale as a non-blank entry:
+
+- Every Flow declares `title` and `description` locale maps.
+- Every Flow step description declares a locale map, including nested `then`/`else`/`steps`/`finally` and parallel branch steps. Parallel branch object `description` is checked when present.
+- Every Workspace Suite declares `title` and `description` locale maps.
+- Every Action snapshot `description` is a locale map.
+
+Enforcement surfaces:
+
+- `lint` with `--workspace` and `lint --staged` report `FLOW-047` for missing required locales or missing required localized fields. `FLOW-035` still reports other missing step descriptions; `FLOW-046` reports Actions without descriptions.
+- `flowwright catalog --workspace FILE --localization --check` scans all workspace Flows, suites and Action snapshot descriptions and exits 1 when any problem is reported. Without `--check`, it prints the report (`schema: flowwright.localization/v1`) and exits 0.
+- `snapshot` generation and `--check` exit 1 when registry Action descriptions miss a required locale.
+- Console editor saves apply the workspace policy and reject nonconforming Flow documents.
+
 ## Lint error codes
 
 | Code | Rule |
@@ -195,8 +219,9 @@ Coverage output includes `required`, `required_uncovered`, `waived`, `expired_wa
 | `FLOW-044` | A forbidden Action or argument matches `ActionSpec.metadata`. |
 | `FLOW-045` | A runtime-derived or paired argument violates `ActionSpec.metadata`. |
 | `FLOW-046` | A referenced Action has no description. |
+| `FLOW-047` | A localized field misses a locale required by workspace `localization.required_locales`, or a required localized field is missing. |
 
-Descriptions accept a string or a locale map, for example `{"zh-CN": "...", "en": "..."}`. `FLOW-035` and `FLOW-046` require at least one non-blank locale. `fmt`, graph, `flow_hash` and lint keep the map intact. Every registered Action sets `ActionSpec.description`. The snapshot stores it as `description`. The Console Actions view renders and searches descriptions.
+Descriptions accept a string or a locale map, for example `{"zh-CN": "...", "en": "..."}`. `FLOW-035` and `FLOW-046` require at least one non-blank locale. When workspace `localization.required_locales` is set, every required locale must be present and Flow/suite titles and descriptions are required (`FLOW-047`). `fmt`, graph, `flow_hash` and lint keep the map intact. Every registered Action sets `ActionSpec.description`. The snapshot stores it as `description`. The Console Actions view renders and searches descriptions.
 
 ## Flow source formats
 

@@ -142,5 +142,6 @@ def check_staged_flow_descriptions(
         texts=texts,
         provider_capabilities=loaded.provider_capabilities or None,
         provider_targets=provider_targets or None,
+        localization_policy=loaded.localization_policy,
     )
     return len(relative_paths), findings

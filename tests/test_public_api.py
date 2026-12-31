@@ -21,6 +21,7 @@ EXPECTED_PUBLIC_MODULES = {
     "flowwright.hosting",
     "flowwright.image",
     "flowwright.lint",
+    "flowwright.localization",
     "flowwright.process_control",
     "flowwright.provider",
     "flowwright.redaction",

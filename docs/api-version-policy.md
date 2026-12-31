@@ -43,6 +43,10 @@ no matrix compatibility layer. Acceptance of adapters with an exact
 `min_api_version` range. The bundled browser/cua extension manifests declare
 `api_version: "6"` with `min_api_version: "4"`. The 0.2.0 → 0.3.0 bump from 4 to 5
 happened before this policy was written; it is not repeated for additive-only releases.
+After 0.4.2, the optional workspace `localization.required_locales` policy, the
+`flowwright.localization` public module, the `FLOW-047` lint rule and
+`catalog --localization` are additive; workspaces that omit `localization` keep the
+previous behavior, so `API_VERSION` stays at `"6"`.
 
 ## Configuration surface
 

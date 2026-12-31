@@ -61,8 +61,10 @@ contexts under `contexts/<name>/`).
 - **Polling is a step.** Use `wait` (or `retry.when` only for transient failures).
   Never put a `mutate`/`destructive` Action under `retry`/`wait` unless idempotent
   (`FLOW-040`).
-- **Action descriptions are linted** (`FLOW-046`), support locale maps (`FLOW-035`),
-  and new UI strings need entries in `web/src/i18n/zh.ts`.
+- **Action descriptions are linted** (`FLOW-046`), support locale maps (`FLOW-035`), and
+  workspace `localization.required_locales` enforces required locales (`FLOW-047`,
+  `catalog --localization --check`, `snapshot`); new UI strings need entries in
+  `web/src/i18n/zh.ts`.
 - **Action metadata drives constraints** (`FLOW-044`/`FLOW-045`); keep snapshots in
   sync with the registry.
 - **Console UI changes need real-browser coverage** in `tests/test_console_browser.py`.

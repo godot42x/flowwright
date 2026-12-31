@@ -2,7 +2,7 @@
 
 [English](workspace.md) | [中文](workspace.zh-CN.md) · [中文 README](../../README.zh-CN.md)
 
-本文件说明 Workspace 文档、Workspace 命令、Evidence 策略、覆盖率策略和 Flow 源格式。contrib Provider、contrib Action 和外部 Extension 包见 [extensions.zh-CN.md](extensions.zh-CN.md)。
+本文件说明 Workspace 文档、Workspace 命令、Evidence 策略、覆盖率策略、本地化策略和 Flow 源格式。contrib Provider、contrib Action 和外部 Extension 包见 [extensions.zh-CN.md](extensions.zh-CN.md)。
 
 ## 命令
 
@@ -24,6 +24,8 @@ flowwright snapshot --workspace path/to/flowwright.workspace.json --out path/to/
 flowwright catalog --workspace path/to/flowwright.workspace.json
 flowwright catalog --workspace path/to/flowwright.workspace.json --coverage
 flowwright catalog --workspace path/to/flowwright.workspace.json --coverage --check
+flowwright catalog --workspace path/to/flowwright.workspace.json --localization
+flowwright catalog --workspace path/to/flowwright.workspace.json --localization --check
 flowwright catalog --graph example.flow --workspace path/to/flowwright.workspace.json
 flowwright run example.flow --workspace path/to/flowwright.workspace.json --artifacts artifacts/flowwright
 flowwright run example.flow --workspace path/to/flowwright.workspace.json \
@@ -46,9 +48,9 @@ flowwright console --workspace path/to/flowwright.workspace.json --port 8765 --o
 | 命令 | 作用 | 参数与规则 |
 | --- | --- | --- |
 | `fmt` | 按源格式规范化 JSON 或 YAML Flow 源。 | `PATH...`、`--check`、`--stdout`。`--check` 不写入文件；需要修改时退出 1。YAML 格式化会重写文档，不保留注释。 |
-| `lint` | 用静态数据校验 Flow 源、绑定和引用。 | `PATH...`、`--workspace`、`--actions`（可重复）、`--root`（可重复）、`--no-format`、`--require-step-descriptions`、`--json`。`--staged` 用 `--workspace` 对已暂存的新建或修改 Workspace Flow 执行提交钩子检查，并报告 `FLOW-035` 和 `FLOW-046`。lint 不导入项目代码。 |
-| `snapshot` | 从代码注册表生成或检查 Action snapshot。 | `--workspace`、`--out`、`--source MODULE`、`--check`。文件过期时 `--check` 退出 1。 |
-| `catalog` | 打印只读 Flow 和 Action 清单。 | `--workspace`。`--actions`（可配套可重复的 `--manifest`）打印合并后的 Action manifest snapshot。`--coverage` 打印覆盖率；加 `--check` 在覆盖率有问题时退出 1。`--graph FLOW` 把一个 Flow 的静态图打印为 JSON。 |
+| `lint` | 用静态数据校验 Flow 源、绑定和引用。 | `PATH...`、`--workspace`、`--actions`（可重复）、`--root`（可重复）、`--no-format`、`--require-step-descriptions`、`--json`。`--staged` 用 `--workspace` 对已暂存的新建或修改 Workspace Flow 执行提交钩子检查，并报告 `FLOW-035`、`FLOW-046` 和 `FLOW-047`。lint 应用 workspace 的 `localization.required_locales` 并报告 `FLOW-047`。lint 不导入项目代码。 |
+| `snapshot` | 从代码注册表生成或检查 Action snapshot。 | `--workspace`、`--out`、`--source MODULE`、`--check`。文件过期时 `--check` 退出 1。Action 描述缺少 workspace `localization.required_locales` 时，生成和 `--check` 也退出 1。 |
+| `catalog` | 打印只读 Flow 和 Action 清单。 | `--workspace`。`--actions`（可配套可重复的 `--manifest`）打印合并后的 Action manifest snapshot。`--coverage` 打印覆盖率；加 `--check` 在覆盖率有问题时退出 1。`--localization` 打印 Flow、suite 和 Action 的本地化策略报告；加 `--check` 在本地化有问题时退出 1。`--graph FLOW` 把一个 Flow 的静态图打印为 JSON。 |
 | `run` | 用 Provider 运行 Flow 并写入 Evidence。 | `FLOW`、`--workspace`、`--artifacts`、`--record FILE`、`--otel FILE`、`--allow-danger ACTION`。 |
 | `replay` | 不启动原引擎，重放 Action 流。 | `RECORDING`、`--workspace`、`--artifacts`、`--otel FILE`。 |
 | `suite` | 运行 Suite 测试计划选择的 Flow。 | `suite`、`--workspace`、`--artifacts`、`--report-dir`。 |
@@ -104,6 +106,9 @@ Workspace 是 JSON 文档。它列出 Flow 根目录、Provider、Action 源、S
         "expires": "2027-03-31"
       }
     ]
+  },
+  "localization": {
+    "required_locales": ["zh-CN", "en"]
   }
 }
 ```
@@ -120,6 +125,7 @@ Workspace 是 JSON 文档。它列出 Flow 根目录、Provider、Action 源、S
 | `redaction` | `flowwright.workspace.json` | 可选的 Evidence 脱敏策略。 |
 | `evidence` | `flowwright.workspace.json` | 可选的 Evidence 保留和截断策略。 |
 | `coverage` | `flowwright.workspace.json` | 项目自有的覆盖率策略。 |
+| `localization` | `flowwright.workspace.json` | 可选的本地化标题、step/branch 描述和 Action 描述的必需 locale 策略。 |
 | `extensions` | `flowwright.workspace.json` | 可选的 Extension 收集配置块。见 [extensions.zh-CN.md](extensions.zh-CN.md)。 |
 
 Action manifest 是 snapshot，不是第二套注册机制。lint 读取 snapshot，不导入项目代码。这样静态工具和执行器对每个 Action 的判断保持一致。所有静态工具（`lint`、`catalog` 和 Console）只读取 `actions.json` snapshot 和 Workspace 元数据。`flowwright snapshot` 从 Workspace 指定的代码注册表生成 snapshot。提交 snapshot，并用漂移检查保持同步。不要手动修改 `actions.json`。如果 Flow 未通过 lint 或 snapshot `--check`，就从注册表重新生成 snapshot。Action 的 `args` 和 `result` schema 必须与运行时行为一致。
@@ -183,6 +189,24 @@ Coverage 输出包含 `required`、`required_uncovered`、`waived`、`expired_wa
 
 `required_uncovered`、`expired_waivers` 或 `unmatched_required` 非空时，`catalog --coverage --check` 退出 1。否则退出 0。不带 `--check` 时，`catalog --coverage` 只报告清单。Console 概览和 gaps 视图显示 waived、expired-waiver 和 unmatched-pattern 计数。
 
+## 本地化策略
+
+`localization` 是可选的、项目自有的必需 locale 契约。`localization.required_locales` 是非空的 locale 标签列表，例如 `["zh-CN", "en"]`。标签大小写不敏感，`_` 和 `-` 等价。加载 workspace 时拒绝规范化后重复的标签。没有 `localization` 时，纯字符串描述和任意非空 locale 仍然有效。
+
+设置 `localization.required_locales` 后，每个本地化字段都必须为每个必需 locale 提供非空条目：
+
+- 每个 Flow 声明 `title` 和 `description` locale map。
+- 每个 Flow step 描述声明 locale map，包括嵌套的 `then`/`else`/`steps`/`finally` 和并行分支 step。并行分支对象的 `description` 存在时也会检查。
+- 每个 Workspace suite 声明 `title` 和 `description` locale map。
+- 每个 Action snapshot 的 `description` 是 locale map。
+
+执行入口：
+
+- 带 `--workspace` 的 `lint` 和 `lint --staged` 在缺少必需 locale 或缺少必需本地化字段时报告 `FLOW-047`。`FLOW-035` 仍报告其他缺失的 step 描述；`FLOW-046` 报告没有描述的 Action。
+- `flowwright catalog --workspace FILE --localization --check` 扫描整个 workspace 的 Flow、suite 和 Action snapshot 描述，有问题时退出 1。不带 `--check` 时打印报告（`schema: flowwright.localization/v1`）并退出 0。
+- `snapshot` 生成和 `--check` 在注册表 Action 描述缺少必需 locale 时退出 1。
+- Console 编辑器保存会应用 workspace 策略并拒绝不符合要求的 Flow 文档。
+
 ## Lint 错误码
 
 | 错误码 | 规则 |
@@ -195,8 +219,9 @@ Coverage 输出包含 `required`、`required_uncovered`、`waived`、`expired_wa
 | `FLOW-044` | 禁止的 Action 或参数匹配 `ActionSpec.metadata`。 |
 | `FLOW-045` | 运行时派生参数或配对参数违反 `ActionSpec.metadata`。 |
 | `FLOW-046` | 被引用的 Action 没有描述。 |
+| `FLOW-047` | 本地化字段缺少 workspace `localization.required_locales` 要求的 locale，或缺少必需的本地化字段。 |
 
-描述接受字符串或 locale map，例如 `{"zh-CN": "...", "en": "..."}`。`FLOW-035` 和 `FLOW-046` 要求至少一个非空 locale。`fmt`、graph、`flow_hash` 和 lint 保留该 map。每个已注册 Action 都设置 `ActionSpec.description`。Snapshot 把它保存为 `description`。Console 的 Actions 视图显示并搜索描述。
+描述接受字符串或 locale map，例如 `{"zh-CN": "...", "en": "..."}`。`FLOW-035` 和 `FLOW-046` 要求至少一个非空 locale。设置 workspace `localization.required_locales` 后，每个必需 locale 都必须存在，且 Flow/suite 的 title 和 description 必须存在（`FLOW-047`）。`fmt`、graph、`flow_hash` 和 lint 保留该 map。每个已注册 Action 都设置 `ActionSpec.description`。Snapshot 把它保存为 `description`。Console 的 Actions 视图显示并搜索描述。
 
 ## Flow 源格式
 

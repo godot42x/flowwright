@@ -31,6 +31,13 @@ Notes:
 - `fmt` keeps locale-map key order and does not rewrite values.
 - `lint` treats a map as present when at least one locale is non-blank; blank-only maps
   are reported as missing (`FLOW-035` / `FLOW-046`).
+- Workspace `localization.required_locales` makes the contract explicit: each listed
+  locale must be present and non-blank on Flow/suite `title` and `description`, all step
+  descriptions, present parallel branch-object descriptions and Action snapshot
+  descriptions. Flow and suite titles/descriptions are required. `lint` and
+  `lint --staged` report `FLOW-047`; `catalog --localization --check` and `snapshot`
+  audit the workspace and Action registry; Console editor saves apply the policy.
+  Without `localization`, plain strings and any non-blank locale remain valid.
 - Static tools read the `actions.json` snapshot; they never import project code.
 
 ## Console surfaces
@@ -86,7 +93,10 @@ Notes:
 
 ```sh
 # Pure-Python + static coverage checks (no browser required)
-python -m unittest tests.test_i18n -v
+python -m unittest tests.test_i18n tests.test_localization -v
+
+# Workspace localization gate
+flowwright catalog --workspace flowwright.workspace.json --localization --check
 
 # Real-browser smoke (skipped if no Chromium/Chrome/Edge is installed)
 python -m unittest tests.test_console_browser -v

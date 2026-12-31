@@ -117,7 +117,7 @@ python -m flowwright --help
 | `flowwright fmt` | 写入或检查 Flow 规范格式。 | [Workspace 与格式](docs/reference/workspace.zh-CN.md) |
 | `flowwright lint` | 用 Workspace 快照执行 Flow 静态检查。加 `--staged` 在提交钩子中检查暂存 Flow 的描述。 | [Workspace 与格式](docs/reference/workspace.zh-CN.md) |
 | `flowwright snapshot` | 生成或检查 Action 快照。 | [Workspace 与格式](docs/reference/workspace.zh-CN.md) |
-| `flowwright catalog` | 输出 Workspace 清单。用 `--actions`、`--coverage`、`--check` 或 `--graph FLOW` 选择一种视图。 | [Workspace 与格式](docs/reference/workspace.zh-CN.md) |
+| `flowwright catalog` | 输出 Workspace 清单。用 `--actions`、`--coverage`、`--localization`、`--check` 或 `--graph FLOW` 选择一种视图。 | [Workspace 与格式](docs/reference/workspace.zh-CN.md) |
 | `flowwright run` | 运行一个 Flow 并写证据。 | [Flow 与运行时](docs/reference/flows-runtime.zh-CN.md) |
 | `flowwright replay` | 不用原引擎重放录制。 | [Suite 与报告](docs/reference/suites-reports.zh-CN.md) |
 | `flowwright suite` | 运行 Suite 计划、输入轴和报告。 | [Suite 与报告](docs/reference/suites-reports.zh-CN.md) |

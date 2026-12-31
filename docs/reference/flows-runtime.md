@@ -84,8 +84,9 @@ form with explicit `kind` and `id`.
 `ActionSpec.description` (snapshot `description`) documents each Action. Accept a string
 or a locale map such as `{"zh-CN": "读取数据", "en": "Read data"}`. `lint` emits `FLOW-046`
 when a referenced Action snapshot has no non-blank text in any locale. The commit hook
-covers this rule too. The console Actions view shows the active-language description
-and searches every locale.
+covers this rule too. Workspace `localization.required_locales` requires each listed
+locale (`FLOW-047`); `snapshot` and `catalog --localization --check` enforce it. The
+console Actions view shows the active-language description and searches every locale.
 
 Localized titles and descriptions:
 
@@ -95,10 +96,13 @@ Localized titles and descriptions:
   `{"zh-CN": "...", "en": "..."}`. `default` is also accepted.
 - Resolution order: active language, base language (`zh` matches `zh-CN`, `en-US` matches
   `en`), `default`, first non-blank value.
+- Workspace `localization.required_locales` requires its locales and Flow/suite
+  `title`/`description` (`FLOW-047`); `catalog --localization --check` audits the
+  workspace.
 - The console resolves values in JavaScript for English/中文. This includes the
   language toggle and `?lang=zh|en`.
-- `fmt`, `catalog --graph`, `lint` (`FLOW-035`, `FLOW-046`) and `flow_hash` keep the
-  localized map intact.
+- `fmt`, `catalog --graph`, `lint` (`FLOW-035`, `FLOW-046`, `FLOW-047`) and `flow_hash`
+  keep the localized map intact.
 
 `ActionSpec.metadata` (snapshot `metadata`) drives generic lint rules:
 
@@ -127,8 +131,9 @@ IR:
 - The console renders it under the step.
 
 `FLOW-035` reports every step whose `description` is missing, non-string, or blank.
-This includes nested `then`/`else`/`steps`/`parallel.branches`. Direct lint enables the
-rule with `flowwright lint --require-step-descriptions`.
+This includes nested `then`/`else`/`steps`/`parallel.branches`. Enable it with
+`flowwright lint --require-step-descriptions`. Workspace `localization.required_locales`
+adds `FLOW-047`; `lint --staged` applies both.
 
 The pre-commit `flow-step-descriptions` row lint-checks staged blobs of newly added or
 edited workspace Flows under workspace roots with this rule enabled. Untouched legacy

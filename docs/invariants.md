@@ -109,16 +109,22 @@ artifact index with `pointer`/`step_id`; Action-level screenshots must call
 
 **Action descriptions are linted.** Every registered Action sets
 `ActionSpec.description` (snapshot `description`); `FLOW-046` reports referenced
-Actions without one, including through `lint --staged`. The console Actions
+Actions without one, including through `lint --staged`. With workspace
+`localization.required_locales`, `FLOW-047`, `snapshot` and
+`catalog --localization --check` require every listed locale. The console Actions
 view renders and searches descriptions.
 
 **Descriptions support i18n.** Flow/suite `title` and `description`, step/branch
 `description` and `ActionSpec.description` accept a string or a locale map such as
 `{"zh-CN": "...", "en": "..."}` (`flowwright/i18n.py`; console resolves against its
 language toggle / `?lang=`). `FLOW-035`/`FLOW-046` require at least one non-blank
-locale; `fmt`, graph, hash and lint keep the map intact. Console Flow graph labels use
-the localized step description; add the matching Chinese entry to
-`web/src/i18n/zh.ts` for every new literal `t("...")` string in `web/src`
+locale; `fmt`, graph, hash and lint keep the map intact. Workspace
+`localization.required_locales` makes multilingual descriptions mandatory: every listed
+locale must be present and non-blank, Flow/suite titles and descriptions are required,
+and `lint`/`lint --staged` report `FLOW-047`. `catalog --localization --check`,
+`snapshot` and Console editor saves enforce the same policy.
+Console Flow graph labels use the localized step description; add the matching Chinese
+entry to `web/src/i18n/zh.ts` for every new literal `t("...")` string in `web/src`
 (`tests/test_i18n.py` enforces this statically). Runtime strings outside description
 fields (assertion/wait messages, artifact labels, prototype editor chrome, reports/CLI
 output) are not localized.

@@ -127,7 +127,7 @@ Commands print JSON to stdout. Reports are written to the requested report direc
 | `flowwright fmt` | Write or check canonical Flow format. | [Workspace and formats](docs/reference/workspace.md) |
 | `flowwright lint` | Run static Flow checks with the workspace snapshot. Add `--staged` for the commit-hook check of staged Flow descriptions. | [Workspace and formats](docs/reference/workspace.md) |
 | `flowwright snapshot` | Generate or check the Action snapshot. | [Workspace and formats](docs/reference/workspace.md) |
-| `flowwright catalog` | Print the workspace inventory. Use `--actions`, `--coverage`, `--check` or `--graph FLOW` to select one view. | [Workspace and formats](docs/reference/workspace.md) |
+| `flowwright catalog` | Print the workspace inventory. Use `--actions`, `--coverage`, `--localization`, `--check` or `--graph FLOW` to select one view. | [Workspace and formats](docs/reference/workspace.md) |
 | `flowwright run` | Run one Flow and write evidence. | [Flows and runtime](docs/reference/flows-runtime.md) |
 | `flowwright replay` | Replay a recording without the original engine. | [Suites and reports](docs/reference/suites-reports.md) |
 | `flowwright suite` | Run a suite plan, axes and reports. | [Suites and reports](docs/reference/suites-reports.md) |

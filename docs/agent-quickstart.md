@@ -77,6 +77,10 @@ file's directory:
 }
 ```
 
+- Optional `localization.required_locales` (for example `["zh-CN", "en"]`) enables the
+  multilingual contract: `lint`, `lint --staged`, `snapshot` and
+  `catalog --localization --check` enforce `FLOW-047` for Flow/suite metadata, step
+  descriptions and Action descriptions. Omit it to keep plain-string descriptions valid.
 - `descriptor` is `flowwright.provider/v1` (JSON Schema file described by
   `provider.schema.json`): declare `id`, `capabilities`, `target` schema and optional
   `options` schema. The provider `capabilities` set must cover descriptor capabilities.

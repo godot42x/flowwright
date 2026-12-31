@@ -3,6 +3,19 @@
 All notable changes to Flowwright are documented here. The `flowwright` core and the
 optional `flowwright-extensions` package are released together from this repository.
 
+## [Unreleased]
+
+### Added
+
+- Workspace localization contract: optional `localization.required_locales` in
+  `flowwright.workspace/v1` makes required locales mandatory for localized Flow/suite
+  `title`/`description`, step/branch descriptions and Action snapshot descriptions.
+  `lint` and `lint --staged` report `FLOW-047`; `catalog --localization [--check]`
+  audits workspace Flows, suites and Actions; `snapshot` and Console editor saves
+  enforce the same policy. The new `flowwright.localization` public module exposes
+  `LocalizationPolicy` and report helpers. Workspaces without `localization` keep the
+  previous plain-string behavior.
+
 ## [0.4.2] - 2026-12-28
 
 ### Added

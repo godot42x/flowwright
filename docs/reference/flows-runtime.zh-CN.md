@@ -79,8 +79,10 @@ modifier（`assert`、`retry`、`timeout_s`、`continue_on_failure`、`finally`�
 
 `ActionSpec.description`（snapshot 的 `description`）记录每个 Action。接受字符串或
 locale map，例如 `{"zh-CN": "读取数据", "en": "Read data"}`。若 Flow 引用的 Action
-snapshot 在所有 locale 中都没有非空文本，`lint` 报告 `FLOW-046`。commit hook 也覆盖
-此规则。console 的 Actions 视图按当前 UI 语言显示描述，并搜索所有 locale。
+snapshot 在所有 locale 中都没有非空文本，`lint` 报告 `FLOW-046`。commit hook 也检查。
+workspace `localization.required_locales` 要求每个列出的 locale（`FLOW-047`）；
+`snapshot` 和 `catalog --localization --check` 执行该检查。console 的 Actions 视图按
+UI 语言显示并搜索所有 locale。
 
 本地化标题和描述：
 
@@ -90,9 +92,11 @@ snapshot 在所有 locale 中都没有非空文本，`lint` 报告 `FLOW-046`。
   `{"zh-CN": "...", "en": "..."}`。也接受 `default`。
 - 解析顺序：当前语言、基础语言（`zh` 匹配 `zh-CN`，`en-US` 匹配 `en`）、`default`、
   第一个非空值。
+- workspace `localization.required_locales` 要求其 locale 及 Flow/suite
+  `title`/`description`（`FLOW-047`）；`catalog --localization --check` 审计 workspace。
 - console 用 JavaScript 解析所选英文/中文的值。包括语言切换和 `?lang=zh|en` 深链参数。
-- `fmt`、`catalog --graph`、`lint`（`FLOW-035`、`FLOW-046`）和 `flow_hash` 保留本地化
-  map 不变。
+- `fmt`、`catalog --graph`、`lint`（`FLOW-035`、`FLOW-046`、`FLOW-047`）和 `flow_hash`
+  保留本地化 map 不变。
 
 `ActionSpec.metadata`（snapshot 的 `metadata`）驱动通用 lint 规则：
 
@@ -118,9 +122,10 @@ suite 可声明显式 `cases`（`flow`、`id`、`variables`、`inputs`）。它�
 - `catalog --graph` 在 step 节点上携带它。
 - console 在 step 下渲染它。
 
-`FLOW-035` 报告 `description` 缺失、非字符串或为空的每个 step。包括嵌套的
+`FLOW-035` 报告 `description` 缺失、非字符串或为空的每个 step。含嵌套的
 `then`/`else`/`steps`/`parallel.branches`。直接 lint 用
-`flowwright lint --require-step-descriptions` 启用该规则。
+`flowwright lint --require-step-descriptions` 启用该规则。`localization.required_locales`
+增加 `FLOW-047`；`lint --staged` 也应用。
 
 pre-commit 的 `flow-step-descriptions` 行对已暂存的新增或编辑 workspace root 下 Flow
 运行 Flow lint。它从暂存 blob 运行 lint 并启用此规则。未改动的旧 Flow 不在该行 diff

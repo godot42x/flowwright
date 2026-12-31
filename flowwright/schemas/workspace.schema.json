@@ -115,6 +115,24 @@
           }
         }
       }
+    },
+    "localization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "required_locales"
+      ],
+      "properties": {
+        "required_locales": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2,8}(?:[-_][A-Za-z0-9]{1,8})*$"
+          },
+          "uniqueItems": true
+        }
+      }
     }
   },
   "$defs": {

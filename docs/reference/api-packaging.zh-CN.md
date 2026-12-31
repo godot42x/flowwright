@@ -33,7 +33,7 @@
 | API 兼容性 | `flowwright.api.check_api_compatibility`, `flowwright.API_VERSION` |
 | 执行入口 | `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `SuiteCase`, `load_suite`, `resolve_suite`, `expand`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider 编写 | `flowwright.actions`（`ActionContext`, `ActionRegistry`, `ActionSpec`）, `flowwright.provider`（`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`）, `flowwright.errors`, `flowwright.sdk`（`ProviderConformanceMixin`, `check_provider_contract`）, `flowwright.trace` |
-| 工作区与静态工具 | `flowwright.workspace`（`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`）, `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
+| 工作区与静态工具 | `flowwright.workspace`（`Workspace`, `ActionCatalog`, `load_workspace`, `load_localization_policy`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`）, `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.localization`（`LocalizationPolicy`, `localization_report`, `flow_localization_findings`）, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
 | 托管实例 | `flowwright.hosting`（`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostDiscovery`, `HostError`, `HostBusyError`, `HostConflictError`, `host_registry_directory`, `format_lease_owner`, `parse_lease_owner`, 所有权/范围常量, `HOSTS_SCHEMA`） |
 | 运行时与证据辅助 | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control`（`terminate_process_id`, 进程组辅助函数）, `flowwright.image`, `flowwright.web_driver` |
 
@@ -55,6 +55,7 @@ flowwright/
   source.py       Flow 源发现与严格 JSON/YAML 解码
   fmt.py          与 lint 格式检查共享的规范 JSON/YAML 序列化器
   lint.py         schema、步骤结构、绑定、Action 引用、调用图
+  localization.py workspace 必需 locale 策略和本地化报告
   hooks.py        基于 git index 的通用暂存 Flow 描述提交钩子
   expr.py         ${...} 提取与 CEL 子集根标识符
   eval.py         CEL 子集求值与插值

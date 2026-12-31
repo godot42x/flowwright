@@ -33,7 +33,7 @@ Static tools (`lint`, `catalog`, `coverage`, `graph`, console) never import proj
 | API compatibility | `flowwright.api.check_api_compatibility`, `flowwright.API_VERSION` |
 | Execution entries | `flowwright.cli.main`, `flowwright.cli.execute_suite`, `flowwright.suite.Suite`, `SuiteCase`, `load_suite`, `resolve_suite`, `expand`, `effective_flow`, `merge_inputs`, `modifier_for`, `suite_environment` |
 | Action/provider authoring | `flowwright.actions` (`ActionContext`, `ActionRegistry`, `ActionSpec`), `flowwright.provider` (`Provider`, `BaseProvider`, `CloseOutcome`, `FailureContext`), `flowwright.errors`, `flowwright.sdk` (`ProviderConformanceMixin`, `check_provider_contract`), `flowwright.trace` |
-| Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
+| Workspace and static tools | `flowwright.workspace` (`Workspace`, `ActionCatalog`, `load_workspace`, `load_localization_policy`, `load_provider`, `load_action_registry`, `load_action_sources`, `DEFAULT_EXTENSION_ROOT`), `flowwright.source`, `flowwright.fmt`, `flowwright.lint`, `flowwright.localization` (`LocalizationPolicy`, `localization_report`, `flow_localization_findings`), `flowwright.hooks`, `flowwright.schema`, `flowwright.coverage` |
 | Hosted instances | `flowwright.hosting` (`HostManager`, `HostLease`, `HostDriver`, `HostRecord`, `HostEndpoint`, `HostDiscovery`, `HostError`, `HostBusyError`, `HostConflictError`, `host_registry_directory`, `format_lease_owner`, `parse_lease_owner`, ownership/scope constants, `HOSTS_SCHEMA`) |
 | Runtime and evidence helpers | `flowwright.runner.FlowRunner`, `flowwright.fake`, `flowwright.artifacts`, `flowwright.redaction`, `flowwright.process_control` (`terminate_process_id`, process-group helpers), `flowwright.image`, `flowwright.web_driver` |
 
@@ -56,6 +56,7 @@ flowwright/
   source.py       Flow source discovery and strict JSON/YAML decoding
   fmt.py          canonical JSON/YAML serializer shared with lint's format check
   lint.py         schema, step shape, bindings, Action references, call graph
+  localization.py workspace required-locale policy and localization reports
   hooks.py        generic staged-Flow description commit hook over git's index
   expr.py         ${...} extraction and CEL-subset root identifiers
   eval.py         CEL-subset evaluation and interpolation

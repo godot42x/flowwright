@@ -19,7 +19,8 @@ fake executor 或 contrib provider 之外时，才需要真实应用验证。
 | 多组输入 | 带 `axes` 的 `flowwright suite` | 含 `axis_values` 的 suite 摘要 |
 | 外部工具中的 trace | `--otel FILE`、`flowwright otel-check FILE` | OTLP/JSON |
 | 报告/CI 注解 | `--report-dir DIR`、`flowwright report PATH` | JUnit/Markdown/HTML/annotations |
-| 提交时 step 描述 | `flowwright lint --staged` | FLOW-035 诊断 |
+| 提交时 step 描述 | `flowwright lint --staged` | FLOW-035/FLOW-047 诊断 |
+| 本地化契约 | `flowwright catalog --localization --check`、`flowwright snapshot --check` | 本地化报告和快照漂移 |
 | 合并前 | 包 unittest 套件加项目门禁 | 统一门禁结果 |
 
 项目专用 adapter 会增加自己的验证入口。行为级证明必须走用户路径，不得只用

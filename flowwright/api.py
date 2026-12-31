@@ -91,6 +91,7 @@ PUBLIC_MODULES: Final = (
     "flowwright.hosting",
     "flowwright.image",
     "flowwright.lint",
+    "flowwright.localization",
     "flowwright.process_control",
     "flowwright.provider",
     "flowwright.redaction",
@@ -137,6 +138,10 @@ PUBLIC_SYMBOLS: Final = {
         "read_png_bytes", "stats", "diff", "describe", "write_heatmap",
     ),
     "flowwright.lint": ("lint_files", "Linter"),
+    "flowwright.localization": (
+        "LOCALIZATION_SCHEMA", "LocalizationPolicy", "flow_localization_findings",
+        "is_locale_tag", "localization_report", "normalize_locale",
+    ),
     "flowwright.process_control": (
         "new_process_group_kwargs", "signal_process_tree", "terminate_process_tree",
         "terminate_process_id",
@@ -168,8 +173,8 @@ PUBLIC_SYMBOLS: Final = {
     ),
     "flowwright.workspace": (
         "Workspace", "ActionCatalog", "DEFAULT_EXTENSION_ROOT", "load_workspace",
-        "load_action_manifest", "load_action_manifests", "load_action_registry",
-        "load_action_sources", "load_provider",
+        "load_localization_policy", "load_action_manifest", "load_action_manifests",
+        "load_action_registry", "load_action_sources", "load_provider",
     ),
 }
 

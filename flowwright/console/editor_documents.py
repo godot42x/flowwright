@@ -82,6 +82,7 @@ class EditorDocumentsMixin:
             texts={path: formatted},
             check_format=True,
             provider_capabilities=self.workspace.provider_capabilities,
+            localization_policy=self.workspace.localization_policy,
         )
         diagnostics = [finding.as_dict() for finding in findings]
         if findings:

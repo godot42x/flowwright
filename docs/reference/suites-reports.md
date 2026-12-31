@@ -21,7 +21,8 @@ or contrib providers.
 | Multiple inputs | `flowwright suite` with `axes` | suite summary with `axis_values` |
 | Trace in external tooling | `--otel FILE`, `flowwright otel-check FILE` | OTLP/JSON |
 | Reports/CI annotations | `--report-dir DIR`, `flowwright report PATH` | JUnit/Markdown/HTML/annotations |
-| Commit-time step descriptions | `flowwright lint --staged` | FLOW-035 diagnostics |
+| Commit-time step descriptions | `flowwright lint --staged` | FLOW-035/FLOW-047 diagnostics |
+| Localization contract | `flowwright catalog --localization --check`, `flowwright snapshot --check` | localization report and snapshot drift |
 | Before landing | package unittest suite plus project gates | one gate result |
 
 Project-specific adapters add their own verification entries. A behavior-level

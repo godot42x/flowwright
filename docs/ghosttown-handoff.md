@@ -32,8 +32,11 @@ local tools; Flowwright core provides the framework contracts only.
    `metadata` (`FLOW-044`/`FLOW-045`) instead of project-side text scans. Keep local UE
    commands, editor/PIE launch details, debugger helpers and machine-specific tools inside
    the extension/provider rather than core or Flow files.
-4. Run `flowwright lint flows --workspace flowwright.workspace.json` and the adapter
-   conformance tests.
+4. Declare `localization.required_locales` (for example `["zh-CN", "en"]`) in the
+   workspace, then run `flowwright lint flows --workspace flowwright.workspace.json`,
+   `flowwright catalog --workspace flowwright.workspace.json --localization --check` and
+   the adapter conformance tests. `FLOW-047` enforces the required locales on Flow/suite
+   metadata, step descriptions and Action descriptions.
 
 ## 3. First real UE feature Flow
 

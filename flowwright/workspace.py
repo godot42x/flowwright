@@ -20,6 +20,7 @@ from .actions import ActionRegistry
 from .artifacts import EvidencePolicy
 from .coverage import CoveragePolicy
 from .descriptor import ProviderDescriptor
+from .localization import LocalizationPolicy
 from .api import check_api_compatibility
 from .errors import ConfigurationError, InputError
 from .provider import Provider
@@ -69,6 +70,9 @@ class Workspace:
         default_factory=dict
     )
     coverage_policy: CoveragePolicy = dataclasses.field(default_factory=CoveragePolicy)
+    localization_policy: LocalizationPolicy = dataclasses.field(
+        default_factory=LocalizationPolicy
+    )
 
     @property
     def provider_capabilities(self) -> dict[str, tuple[str, ...]]:
@@ -374,6 +378,18 @@ def load_action_sources(path: Path) -> tuple[dict[str, Any], ...]:
     return tuple(document.get("actions", [])) + extensions
 
 
+def load_localization_policy(path: Path) -> LocalizationPolicy:
+    path, document = _workspace_document(path)
+    return _localization_policy(document, path)
+
+
+def _localization_policy(document: Mapping[str, Any], path: Path) -> LocalizationPolicy:
+    try:
+        return LocalizationPolicy.from_config(document.get("localization"))
+    except ValueError as error:
+        raise ConfigurationError(f"{path}: localization: {error}") from error
+
+
 def _suite_files(base: Path, patterns: Iterable[str]) -> tuple[Path, ...]:
     files: list[Path] = []
     for pattern in patterns:
@@ -421,6 +437,7 @@ def load_workspace(path: Path) -> Workspace:
         coverage_policy = CoveragePolicy.from_config(document.get("coverage"))
     except ValueError as error:
         raise ConfigurationError(f"{path}: coverage: {error}") from error
+    localization_policy = _localization_policy(document, path)
     provider_entries = tuple(document.get("providers", [])) + extension_providers
     descriptors: dict[str, ProviderDescriptor] = {}
     provider_ids: set[str] = set()
@@ -458,4 +475,5 @@ def load_workspace(path: Path) -> Workspace:
         evidence_policy=evidence_policy,
         provider_descriptors=descriptors,
         coverage_policy=coverage_policy,
+        localization_policy=localization_policy,
     )

@@ -37,6 +37,11 @@ from .fmt import format_text
 from .history import KINDS as HISTORY_KINDS, prune_history
 from .hooks import check_staged_flow_descriptions
 from .lint import lint_files
+from .localization import (
+    LocalizationPolicy,
+    localization_report,
+    snapshot_localization_problems,
+)
 from .otel import load_and_validate, write_otel
 from .recording import Recorder, load_recording, recording_for, replay as replay_run, write_recording
 from .redaction import Redactor
@@ -63,6 +68,7 @@ from .workspace import (
     load_action_manifest,
     load_action_registry,
     load_action_sources,
+    load_localization_policy,
     load_workspace,
 )
 
@@ -90,11 +96,13 @@ def _load_catalog(
     list[Path],
     dict[str, tuple[str, ...]],
     dict[str, Mapping[str, Any]],
+    LocalizationPolicy,
 ]:
     catalog: ActionCatalog | None = None
     roots: list[Path] = []
     capabilities: dict[str, tuple[str, ...]] = {}
     provider_targets: dict[str, Mapping[str, Any]] = {}
+    localization_policy = LocalizationPolicy()
     if workspace:
         loaded = load_workspace(Path(workspace))
         catalog = loaded.catalog
@@ -104,11 +112,12 @@ def _load_catalog(
             provider_id: descriptor.target_schema
             for provider_id, descriptor in loaded.provider_descriptors.items()
         }
+        localization_policy = loaded.localization_policy
     if manifests:
         catalog = catalog or ActionCatalog()
         for value in manifests:
             load_action_manifest(Path(value), catalog)
-    return catalog, roots, capabilities, provider_targets
+    return catalog, roots, capabilities, provider_targets, localization_policy
 
 
 def _cmd_fmt(args: argparse.Namespace) -> int:
@@ -157,12 +166,13 @@ def _cmd_staged_lint(args: argparse.Namespace) -> int:
     for finding in findings:
         print(finding.render(), file=sys.stderr)
     print(
-        "flowwright: staged workspace Flow lint failed; every step in a new or edited "
-        "Flow needs a description",
+        "flowwright: staged workspace Flow lint failed; every new or edited Flow "
+        "needs a description and workspace-required locales on its localized fields",
         file=sys.stderr,
     )
     print(
-        "  fix: add descriptions (what, why, expected), run `flowwright fmt`, stage, and retry",
+        "  fix: add descriptions (what, why, expected) in every required locale, "
+        "run `flowwright fmt`, stage, and retry",
         file=sys.stderr,
     )
     return 1
@@ -174,8 +184,8 @@ def _cmd_lint(args: argparse.Namespace) -> int:
             raise UsageError("lint --staged does not accept PATH arguments")
         return _cmd_staged_lint(args)
     files = _expand(args.paths)
-    catalog, roots, provider_capabilities, provider_targets = _load_catalog(
-        args.workspace, args.actions
+    catalog, roots, provider_capabilities, provider_targets, localization_policy = (
+        _load_catalog(args.workspace, args.actions)
     )
     roots.extend(Path(root) for root in args.root)
     if catalog is None:
@@ -188,6 +198,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         require_step_descriptions=args.require_step_descriptions,
         provider_capabilities=provider_capabilities or None,
         provider_targets=provider_targets or None,
+        localization_policy=localization_policy,
     )
     if args.json:
         json.dump([finding.as_dict() for finding in findings], sys.stdout, indent=2, ensure_ascii=False)
@@ -216,7 +227,21 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
     registry = load_action_registry(sources, workspace_path.parent)
     if not registry.names():
         raise UsageError("workspace Action sources define no module-backed Actions")
-    text = json.dumps(registry.snapshot(), indent=2, ensure_ascii=False) + "\n"
+    snapshot = registry.snapshot()
+    localization_policy = load_localization_policy(workspace_path)
+    localization_problems = snapshot_localization_problems(
+        snapshot, localization_policy
+    )
+    if localization_problems:
+        for problem in localization_problems:
+            print(f"{args.out}: {problem}", file=sys.stderr)
+        print(
+            "flowwright: Action descriptions do not satisfy workspace "
+            "localization.required_locales",
+            file=sys.stderr,
+        )
+        return 1
+    text = json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n"
     out = Path(args.out)
     if args.check:
         try:
@@ -428,7 +453,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
         sys.stdout.write("\n")
         return 0
     if args.actions:
-        catalog, _roots, _capabilities, _targets = _load_catalog(
+        catalog, _roots, _capabilities, _targets, _localization = _load_catalog(
             args.workspace, args.manifest
         )
         snapshot = catalog.snapshot() if catalog is not None else {
@@ -442,6 +467,13 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
     if not args.workspace:
         raise UsageError("catalog needs --workspace (or --graph FLOW, or --actions with --manifest)")
     workspace = load_workspace(Path(args.workspace))
+    if args.localization:
+        payload = localization_report(workspace)
+        json.dump(payload, sys.stdout, indent=2, ensure_ascii=False)
+        sys.stdout.write("\n")
+        if args.check:
+            return 0 if payload["ok"] else 1
+        return 0
     inventory = build_inventory(
         workspace,
         flow_patterns=args.flow_patterns,
@@ -461,7 +493,7 @@ def _cmd_catalog(args: argparse.Namespace) -> int:
             return 1 if problems else 0
         return 0
     if args.check:
-        raise UsageError("catalog --check requires --coverage")
+        raise UsageError("catalog --check requires --coverage or --localization")
     json.dump(inventory, sys.stdout, indent=2, ensure_ascii=False)
     sys.stdout.write("\n")
     return 0
@@ -750,7 +782,10 @@ def build_parser() -> argparse.ArgumentParser:
     lint.add_argument("--json", action="store_true", help="Print diagnostics as JSON.")
     lint.add_argument(
         "--staged", action="store_true",
-        help="Commit-hook mode: lint staged new or modified workspace Flows with FLOW-035.",
+        help=(
+            "Commit-hook mode: lint staged new or modified workspace Flows with FLOW-035 "
+            "and workspace localization required locales."
+        ),
     )
     lint.set_defaults(func=_cmd_lint)
 
@@ -862,8 +897,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print coverage derived from Actions and covers.",
     )
     catalog.add_argument(
+        "--localization", action="store_true",
+        help="Print the workspace localization policy report for Flows, suites and Actions.",
+    )
+    catalog.add_argument(
         "--check", action="store_true",
-        help="With --coverage, exit 1 when required Actions are uncovered, waivers expired or required patterns match nothing.",
+        help=(
+            "With --coverage or --localization, exit 1 when the selected check "
+            "reports problems."
+        ),
     )
     catalog.add_argument(
         "--graph", metavar="FLOW",

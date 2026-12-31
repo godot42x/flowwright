@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from . import eval as flow_eval
-from . import expr, i18n, ir, schema, source
+from . import expr, i18n, ir, localization, schema, source
 from .contexts import parse_run_contexts
 from .errors import Diagnostic, ExecutionError, InputError
 from .fmt import format_text
+from .localization import LocalizationPolicy
 from .workspace import ActionCatalog
 
 COMMON_STEP_FIELDS = frozenset(
@@ -231,6 +232,7 @@ class Linter:
         require_step_descriptions: bool = False,
         provider_capabilities: Mapping[str, Iterable[str]] | None = None,
         provider_targets: Mapping[str, Mapping[str, Any]] | None = None,
+        localization_policy: LocalizationPolicy | None = None,
     ) -> None:
         self.catalog = catalog
         self.index = index or FlowIndex()
@@ -238,6 +240,7 @@ class Linter:
         self.require_step_descriptions = require_step_descriptions
         self.provider_capabilities = provider_capabilities
         self.provider_targets = provider_targets
+        self.localization_policy = localization_policy
         self.path = Path("<flow>")
         self._flow_contexts: dict[str, str] | None = None
         self._default_context: str | None = None
@@ -292,6 +295,15 @@ class Linter:
             if self.require_step_descriptions:
                 self._lint_step_descriptions(document.get("steps"), "/steps")
                 self._lint_step_descriptions(document.get("finally"), "/finally")
+            if self.localization_policy is not None and self.localization_policy.enabled:
+                self._findings.extend(
+                    localization.flow_localization_findings(
+                        document,
+                        self.localization_policy,
+                        path=str(path),
+                        require_step_description=self.require_step_descriptions,
+                    )
+                )
         return self._findings
 
     def _lint_step_descriptions(self, steps: Any, pointer: str) -> None:
@@ -1353,6 +1365,12 @@ class Linter:
                 f"Action {action_name!r} has no description; declare ActionSpec description",
                 pointer,
             )
+        elif self.localization_policy is not None and self.localization_policy.enabled:
+            message = self.localization_policy.problem(
+                description, label=f"Action {action_name!r} description"
+            )
+            if message is not None:
+                self._diag("FLOW-047", message, pointer)
         metadata = action.get("metadata")
         if not isinstance(metadata, dict):
             return
@@ -1478,6 +1496,7 @@ def lint_files(
     texts: Mapping[Path, str] | None = None,
     provider_capabilities: Mapping[str, Iterable[str]] | None = None,
     provider_targets: Mapping[str, Mapping[str, Any]] | None = None,
+    localization_policy: LocalizationPolicy | None = None,
 ) -> list[Diagnostic]:
     files = [Path(path).resolve() for path in paths]
     root_list = [Path(root).resolve() for root in roots]
@@ -1492,6 +1511,7 @@ def lint_files(
         require_step_descriptions=require_step_descriptions,
         provider_capabilities=provider_capabilities,
         provider_targets=provider_targets,
+        localization_policy=localization_policy,
     )
     findings: list[Diagnostic] = []
     for path in files:

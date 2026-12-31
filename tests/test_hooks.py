@@ -167,6 +167,48 @@ class StagedFlowHookTests(unittest.TestCase):
         self.assertEqual(staged_flow_paths(self.root), [])
         self.assertEqual(check_staged_flow_descriptions(root=self.root), (0, []))
 
+    def test_staged_flow_enforces_workspace_localization_policy(self):
+        (self.root / "actions.json").write_text(json.dumps({
+            "schema": "flowwright.actions/v1",
+            "registry_version": "hook-1",
+            "actions": [{
+                "name": "hook.wait",
+                "description": {"zh-CN": "等待", "en": "Wait"},
+                "args": {"type": "object"},
+                "effects": ["read"],
+                "danger": "none",
+            }],
+        }), encoding="utf-8")
+        (self.root / "flowwright.workspace.json").write_text(json.dumps({
+            "schema": "flowwright.workspace/v1",
+            "roots": ["flows"],
+            "actions": [{"manifest": "actions.json"}],
+            "localization": {"required_locales": ["zh-CN", "en"]},
+        }), encoding="utf-8")
+        flow = self.root / "flows" / "localized.flow.json"
+        document = {
+            "schema": "flowwright.flow/v1",
+            "id": "hook.localized",
+            "title": {"zh-CN": "本地化", "en": "Localized"},
+            "description": {"zh-CN": "本地化流程", "en": "Localized flow"},
+            "steps": [{
+                "description": "English step",
+                "call": "hook.wait",
+                "args": {},
+            }],
+        }
+        write_flow(flow, document)
+        git(self.root, "add", "flows/localized.flow.json")
+        checked, findings = check_staged_flow_descriptions(root=self.root)
+        self.assertEqual(checked, 1)
+        self.assertEqual([finding.code for finding in findings], ["FLOW-047"])
+        self.assertEqual(findings[0].pointer, "/steps/0/description")
+
+        document["steps"][0]["description"] = {"zh-CN": "等待步骤", "en": "Wait step"}
+        write_flow(flow, document)
+        git(self.root, "add", "flows/localized.flow.json")
+        self.assertEqual(check_staged_flow_descriptions(root=self.root), (1, []))
+
 
 if __name__ == "__main__":
     unittest.main()
